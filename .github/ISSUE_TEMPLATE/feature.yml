@@ -1,0 +1,27 @@
+name: 기능
+description: 새 기능 또는 작업
+title: "feat: "
+labels: ["feature"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 무엇을 만드나요
+      placeholder: 만들 기능을 한두 문장으로 설명해주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: todo
+    attributes:
+      label: 할 일
+      value: |
+        - [ ] 
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: 끝났다고 볼 기준
+      placeholder: 어떤 상태가 되면 완료인지 적어주세요.
+    validations:
+      required: true
