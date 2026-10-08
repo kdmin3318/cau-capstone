@@ -1,5 +1,5 @@
-name: 버그
-description: 버그 신고
+name: 버그 신고
+description: 잘못 동작하는 것 알리기
 title: "fix: "
 labels: ["bug"]
 body:
@@ -10,20 +10,14 @@ body:
       value: |
         1. 
         2. 
-    validations:
-      required: true
   - type: textarea
     id: expected
     attributes:
       label: 기대한 결과
-    validations:
-      required: true
   - type: textarea
     id: actual
     attributes:
       label: 실제 결과
-    validations:
-      required: true
   - type: textarea
     id: screenshot
     attributes:
