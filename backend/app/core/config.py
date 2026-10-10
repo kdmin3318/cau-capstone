@@ -1,0 +1,80 @@
+"""환경 변수 설정.
+
+레포 루트의 .env를 먼저 읽고, backend/.env가 있으면 그 값으로 덮어씁니다.
+값 목록은 레포 루트의 .env.example에 있습니다.
+"""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+DEV_SECRET_KEY = "dev-only-secret-key-do-not-use-in-production-0000"
+REPO_ROOT = BACKEND_DIR.parent
+
+
+def normalize_database_url(url: str) -> str:
+    """postgres:// 나 postgresql:// 로 적어도 psycopg 드라이버를 쓰도록 맞춥니다.
+
+    Render 같은 호스팅은 postgres:// 형식으로 주소를 줘서 그대로 붙여 넣어도 되게 합니다.
+    """
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=(REPO_ROOT / ".env", BACKEND_DIR / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        # .env에 DATABASE_URL= 처럼 값을 비워 두면 기본값을 씁니다.
+        env_ignore_empty=True,
+    )
+
+    # local: 내 컴퓨터, production: 배포 서버. production이면 SECRET_KEY를 꼭 바꿔야 서버가 뜹니다.
+    APP_ENV: str = "local"
+
+    DATABASE_URL: str = "postgresql+psycopg://capstone:capstone@localhost:5432/capstone_dev"
+    # 로그인 토큰 서명 키. 배포 때는 아래 명령으로 만든 값을 넣습니다.
+    #   python -c "import secrets; print(secrets.token_urlsafe(48))"
+    SECRET_KEY: str = DEV_SECRET_KEY
+
+    # 로그인 토큰 유효 시간 (분). 기본 24시간
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24
+    # 비밀번호 재설정 링크 유효 시간 (분)
+    PASSWORD_RESET_EXPIRE_MINUTES: int = 30
+    # 같은 이메일로 재설정 메일을 다시 보낼 수 있는 간격 (초)
+    PASSWORD_RESET_RESEND_SECONDS: int = 60
+
+    # 재설정 링크가 가리킬 프론트 주소, CORS 허용 주소 (쉼표로 여러 개)
+    FRONTEND_URL: str = "http://localhost:5173"
+    CORS_ORIGINS: str = "http://localhost:5173"
+
+    # 메일 발송 방식. 지금은 console(서버 로그에 출력)만 있음
+    EMAIL_BACKEND: str = "console"
+
+    @field_validator("DATABASE_URL")
+    @classmethod
+    def _normalize_db_url(cls, v: str) -> str:
+        return normalize_database_url(v)
+
+    @model_validator(mode="after")
+    def _check_production_secret(self) -> "Settings":
+        if self.APP_ENV == "production" and (
+            self.SECRET_KEY == DEV_SECRET_KEY or len(self.SECRET_KEY) < 32
+        ):
+            raise ValueError("배포 환경에서는 32자 이상의 SECRET_KEY를 새로 만들어 넣어야 해요.")
+        return self
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
