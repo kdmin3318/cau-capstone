@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.router import api_router
 from app.core.config import get_settings
-from app.core.errors import register_error_handlers
+from app.core.errors import UnexpectedErrorMiddleware, register_error_handlers
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
@@ -19,6 +19,8 @@ def create_app() -> FastAPI:
         version="0.1.0",
         description="캡스톤디자인(1) 팀 리트리버. 에러는 모두 {code, message} 형식입니다.",
     )
+    # 나중에 추가한 미들웨어가 바깥쪽입니다. 에러 응답에도 CORS 헤더가 붙도록 CORS를 바깥에 둡니다.
+    app.add_middleware(UnexpectedErrorMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,

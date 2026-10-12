@@ -5,10 +5,15 @@
     {"code": "EMAIL_TAKEN", "message": "이미 가입된 이메일이에요."}
 """
 
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+logger = logging.getLogger("app.errors")
 
 
 class AppError(Exception):
@@ -83,3 +88,41 @@ def register_error_handlers(app: FastAPI) -> None:
             content={"code": code, "message": message},
             headers=getattr(exc, "headers", None),
         )
+
+
+class UnexpectedErrorMiddleware:
+    """처리하지 못한 에러(DB 연결 끊김, 메일 발송 실패 등)도 {code, message} 형식으로 응답합니다.
+
+    @app.exception_handler(Exception)로 잡으면 CORS 미들웨어 바깥에서 응답이 나가서
+    CORS 헤더가 빠지고, 브라우저가 응답을 막아 프론트가 body.code를 읽지 못합니다.
+    그래서 CORS 미들웨어 안쪽에서 잡도록 미들웨어로 둡니다 (main.py에서 CORS보다 먼저 추가).
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        response_started = False
+
+        async def send_wrapper(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        except Exception:
+            logger.exception("처리하지 못한 에러: %s %s", scope.get("method"), scope.get("path"))
+            if response_started:
+                # 응답을 이미 보내기 시작했으면 바꿀 수 없으니 그대로 올립니다.
+                raise
+            response = JSONResponse(
+                status_code=500,
+                content={"code": "INTERNAL_ERROR", "message": "잠시 후 다시 시도해 주세요."},
+            )
+            await response(scope, receive, send)
