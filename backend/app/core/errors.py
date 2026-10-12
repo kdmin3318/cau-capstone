@@ -17,11 +17,29 @@ logger = logging.getLogger("app.errors")
 
 
 class AppError(Exception):
-    def __init__(self, status_code: int, code: str, message: str, headers: dict | None = None):
+    def __init__(
+        self,
+        status_code: int,
+        code: str,
+        message: str,
+        headers: dict | None = None,
+        errors: list[dict] | None = None,
+    ):
         self.status_code = status_code
         self.code = code
         self.message = message
         self.headers = headers
+        # 입력값 에러처럼 칸별 메시지가 있을 때: [{"field": "...", "message": "..."}]
+        self.errors = errors
+
+
+def field_error(field: str, message: str) -> AppError:
+    """요청 형식은 맞지만 값이 규칙에 어긋날 때 (예: 시작일 > 마감일). 422 VALIDATION_ERROR와 같은 모양."""
+    return AppError(422, "VALIDATION_ERROR", "입력값을 확인해 주세요.", errors=[{"field": field, "message": message}])
+
+
+def forbidden(message: str) -> AppError:
+    return AppError(403, "FORBIDDEN", message)
 
 
 def unauthorized(message: str = "로그인이 필요해요.") -> AppError:
@@ -52,11 +70,10 @@ def _korean_message(err: dict) -> str:
 def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _app_error(_: Request, exc: AppError) -> JSONResponse:
-        return JSONResponse(
-            status_code=exc.status_code,
-            content={"code": exc.code, "message": exc.message},
-            headers=exc.headers,
-        )
+        content: dict = {"code": exc.code, "message": exc.message}
+        if exc.errors is not None:
+            content["errors"] = exc.errors
+        return JSONResponse(status_code=exc.status_code, content=content, headers=exc.headers)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:

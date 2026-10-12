@@ -16,6 +16,7 @@ os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["APP_ENV"] = "local"
 os.environ["SECRET_KEY"] = "test-secret-key-for-pytest-only-0123456789"
 os.environ["EMAIL_BACKEND"] = "console"
+os.environ["SCHEDULER_ENABLED"] = "false"  # 테스트에서는 판정을 직접 호출합니다
 
 from pathlib import Path  # noqa: E402
 
@@ -26,7 +27,9 @@ from sqlalchemy import text  # noqa: E402
 
 from alembic import command  # noqa: E402
 from app.core.config import get_settings, normalize_database_url  # noqa: E402
+from app.db.base import Base  # noqa: E402
 from app.db.session import SessionLocal, engine  # noqa: E402
+import app.models  # noqa: E402,F401  모든 테이블을 Base.metadata에 등록
 from app.main import app  # noqa: E402
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -46,8 +49,9 @@ def _migrate_test_db():
 @pytest.fixture(autouse=True)
 def _clean_tables():
     yield
+    tables = ", ".join(t.name for t in Base.metadata.sorted_tables)
     with engine.begin() as conn:
-        conn.execute(text("TRUNCATE password_reset_tokens, users RESTART IDENTITY CASCADE"))
+        conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
 
 
 @pytest.fixture
@@ -91,3 +95,36 @@ def login(client: TestClient, email="junho@example.com", password="password123")
 
 def auth_header(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
+
+
+class Person:
+    """테스트용 사용자: 가입하고 토큰을 들고 있음."""
+
+    def __init__(self, client: TestClient, name: str, email: str):
+        res = signup(client, email=email, name=name)
+        assert res.status_code == 201, res.text
+        body = res.json()
+        self.id = body["user"]["id"]
+        self.name = name
+        self.headers = auth_header(body["access_token"])
+
+
+@pytest.fixture
+def people(client):
+    """minjun(조장 역할로 쓰기 좋음), seoyeon, hyunwoo, outsider 네 명."""
+    return {
+        key: Person(client, name, f"{key}@example.com")
+        for key, name in [("minjun", "민준"), ("seoyeon", "서연"), ("hyunwoo", "현우"), ("outsider", "외부인")]
+    }
+
+
+@pytest.fixture
+def project(client, people):
+    """민준이 만들고 서연·현우가 참여한 프로젝트."""
+    res = client.post("/api/projects", json={"name": "리트리버 팀", "description": "캡스톤"}, headers=people["minjun"].headers)
+    assert res.status_code == 201, res.text
+    body = res.json()
+    for key in ("seoyeon", "hyunwoo"):
+        r = client.post("/api/projects/join", json={"invite_code": body["invite_code"]}, headers=people[key].headers)
+        assert r.status_code == 200, r.text
+    return body
