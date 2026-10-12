@@ -9,11 +9,13 @@ import app.models  # noqa: F401  모든 모델을 불러와야 autogenerate가 �
 
 config = context.config
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # 테스트처럼 앱과 같은 프로세스에서 돌 때 앱 로거(app.errors 등)를 끄지 않도록 합니다.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 # 테스트처럼 코드에서 주소를 넘긴 경우가 아니면 .env의 DATABASE_URL을 씁니다.
 url = config.get_main_option("sqlalchemy.url") or get_settings().DATABASE_URL
-config.set_main_option("sqlalchemy.url", normalize_database_url(url))
+# alembic 설정 값은 %를 특수문자로 읽어서, 비밀번호가 p%40ss처럼 인코딩된 주소면 실패합니다. %%로 바꿔 둡니다.
+config.set_main_option("sqlalchemy.url", normalize_database_url(url).replace("%", "%%"))
 
 target_metadata = Base.metadata
 
