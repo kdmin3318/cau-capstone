@@ -101,10 +101,18 @@ def request_password_reset(db: Session, *, email: str) -> None:
             expires_at=now + timedelta(minutes=settings.PASSWORD_RESET_EXPIRE_MINUTES),
         )
     )
-    db.commit()
+    db.flush()
 
+    # 메일을 먼저 보내고, 성공했을 때만 저장합니다.
+    # 발송이 실패했는데 토큰과 재전송 대기시간이 먼저 저장되면, 다시 요청해도
+    # 대기시간에 걸려 메일은 안 가고 "보냈어요"만 받게 됩니다.
     link = f"{settings.FRONTEND_URL.rstrip('/')}/reset-password?token={quote(raw)}"
-    send_password_reset_email(user.email, link, settings.PASSWORD_RESET_EXPIRE_MINUTES)
+    try:
+        send_password_reset_email(user.email, link, settings.PASSWORD_RESET_EXPIRE_MINUTES)
+    except Exception:
+        db.rollback()
+        raise
+    db.commit()
 
 
 def confirm_password_reset(db: Session, *, token: str, new_password: str) -> None:

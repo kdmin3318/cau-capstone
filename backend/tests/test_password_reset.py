@@ -1,9 +1,11 @@
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
+from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 
 from app.core.security import hash_reset_token
+from app.main import app
 from app.models import PasswordResetToken
 from tests.conftest import auth_header, login, signup
 
@@ -125,3 +127,42 @@ def test_link_expiry_uses_setting(client, sent_emails, db, settings):
     row = db.scalar(select(PasswordResetToken))
     expected = before + timedelta(minutes=settings.PASSWORD_RESET_EXPIRE_MINUTES)
     assert abs((row.expires_at - expected).total_seconds()) < 5
+
+
+def test_failed_email_does_not_save_token_or_cooldown(client, db, monkeypatch):
+    """리뷰 4: 메일 발송이 실패하면 토큰도 대기시간도 남지 않아서, 바로 다시 요청할 수 있어야 함."""
+    signup(client)
+
+    def broken_send(*args, **kwargs):
+        raise ConnectionError("SMTP down")
+
+    monkeypatch.setattr("app.services.auth.send_password_reset_email", broken_send)
+    failing = TestClient(app, raise_server_exceptions=False)
+    res = failing.post(REQUEST, json={"email": "junho@example.com"})
+    assert res.status_code == 500
+    assert res.json()["code"] == "INTERNAL_ERROR"
+    assert db.scalar(select(PasswordResetToken)) is None
+
+    # 발송이 복구되면 대기시간 없이 바로 다시 요청해서 메일을 받을 수 있음
+    sent = []
+    monkeypatch.setattr(
+        "app.services.auth.send_password_reset_email",
+        lambda to, link, minutes: sent.append(link),
+    )
+    assert client.post(REQUEST, json={"email": "junho@example.com"}).status_code == 202
+    assert len(sent) == 1
+
+
+def test_failed_email_keeps_previous_link_valid(client, db, monkeypatch, settings, sent_emails):
+    """발송이 실패한 요청 때문에 이전에 받은 링크가 무효가 되면 안 됨."""
+    monkeypatch.setattr(settings, "PASSWORD_RESET_RESEND_SECONDS", 0)
+    signup(client)
+    client.post(REQUEST, json={"email": "junho@example.com"})
+    first = token_from(sent_emails[0])
+
+    def broken_send(*args, **kwargs):
+        raise ConnectionError("SMTP down")
+
+    monkeypatch.setattr("app.services.auth.send_password_reset_email", broken_send)
+    TestClient(app, raise_server_exceptions=False).post(REQUEST, json={"email": "junho@example.com"})
+    assert client.post(CONFIRM, json={"token": first, "new_password": "newpassword456"}).status_code == 204
