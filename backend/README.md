@@ -53,7 +53,10 @@ PowerShell에서 Activate.ps1이 막히면 한 번만 `Set-ExecutionPolicy -Scop
 alembic upgrade head
 ```
 
-설정은 레포 루트 `.env`를 읽습니다. `.env.example`을 복사만 해 두고 값을 비워 두면 위 docker DB에 연결됩니다.
+설정은 레포 루트 `.env`를 읽습니다. `.env.example`을 복사만 해 두면 위 docker DB에 연결됩니다.
+
+> **`APP_ENV=local`은 꼭 있어야 해요.** 비어 있거나 오타(`prod`, `Production` 등)면 서버가 뜨지 않습니다.
+> 예전에 `.env.example`을 복사해 둔 경우 `.env`에 `APP_ENV=local` 한 줄을 추가하세요.
 
 ## 실행
 
@@ -71,12 +74,14 @@ uvicorn app.main:app --reload
 pytest
 ```
 
-`capstone_test` DB에서 돌고, 테스트마다 테이블을 비웁니다. 개발 DB를 지우는 사고를 막으려고 DB 이름에 `test`가 없으면 실행을 거부합니다.
+`capstone_test` DB에서 돌고, 테스트마다 테이블을 비웁니다. 다른 DB를 쓰려면 `.env`나 환경 변수에 `TEST_DATABASE_URL`을 적으세요.
+개발 DB를 지우는 사고를 막으려고, DB 이름에 `test`가 없거나 `DATABASE_URL`과 같은 DB면 실행을 거부합니다.
 
 ## API 요약
 
 에러는 모두 `{"code": "...", "message": "..."}` 형식입니다. 프론트는 `code`로 분기하고 `message`는 그대로 보여주면 됩니다.
 입력값 에러(422)는 `errors: [{field, message}]`가 추가로 붙습니다.
+DB 연결 끊김처럼 예상 못 한 에러는 500 `INTERNAL_ERROR`("잠시 후 다시 시도해 주세요.")로 나가고, 자세한 내용은 서버 로그에 남습니다.
 
 | 메서드 | 경로 | 하는 일 | 성공 | 주요 에러 |
 | --- | --- | --- | --- | --- |
@@ -84,7 +89,7 @@ pytest
 | POST | `/api/auth/login` | 로그인 | 200 + 토큰 | 401 `INVALID_CREDENTIALS` |
 | POST | `/api/auth/logout` | 로그아웃 (토큰 확인만, 프론트가 토큰을 지움) | 204 | 401 `UNAUTHORIZED` |
 | GET | `/api/users/me` | 내 정보 | 200 | 401 `UNAUTHORIZED` |
-| POST | `/api/auth/password-reset/request` | 재설정 메일 요청. 가입 여부와 상관없이 같은 응답 | 202 | 422 |
+| POST | `/api/auth/password-reset/request` | 재설정 메일 요청. 가입 여부와 상관없이 같은 응답 | 202 | 422, 500 `INTERNAL_ERROR`(메일 발송 실패) |
 | POST | `/api/auth/password-reset/confirm` | 새 비밀번호 설정 | 204 | 400 `RESET_TOKEN_INVALID`, 422 |
 | GET | `/api/health` | 서버·DB 확인 | 200 | |
 
@@ -110,9 +115,10 @@ pytest
 | 로그인 실패 | 없는 이메일과 틀린 비밀번호를 같은 메시지로 응답 (가입 여부 노출 방지) |
 | 로그인 토큰 | JWT, 24시간 유효 (`ACCESS_TOKEN_EXPIRE_MINUTES`). 리프레시 토큰은 아직 없음 |
 | 로그아웃 | 서버는 토큰을 저장하지 않음. 프론트가 토큰을 지우면 끝 |
-| 비밀번호 재설정 | 링크 30분 유효, 한 번만 사용. 새로 요청하면 예전 링크는 무효. 같은 이메일은 60초에 한 번만 메일 발송. 재설정에 성공하면 다른 기기의 로그인도 모두 풀림 |
+| 비밀번호 재설정 | 링크 30분 유효, 한 번만 사용. 새로 요청하면 예전 링크는 무효. 같은 이메일은 60초에 한 번만 메일 발송. 메일 발송이 실패하면 아무것도 저장하지 않아 바로 다시 요청 가능. 재설정에 성공하면 다른 기기의 로그인도 모두 풀림 |
 | 메일 | 발송 서비스가 정해질 때까지 서버 로그에 내용을 찍음 (`EMAIL_BACKEND=console`) |
-| 탈퇴 회원 | `deleted_at`이 있으면 로그인·재설정·토큰 사용 모두 불가 |
+| 탈퇴 회원 | `deleted_at`이 있으면 로그인·재설정·토큰 사용 모두 불가. 같은 이메일로 재가입할 수 있는지는 아직 미정 |
+| 배포 설정 | `APP_ENV`는 `local`/`production`만 허용. `local`이 아니면 32자 이상 `SECRET_KEY` 필수 |
 
 ## 폴더 구조
 
