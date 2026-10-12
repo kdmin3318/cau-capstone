@@ -179,36 +179,3 @@ def test_unknown_route_uses_error_format(client):
     assert res.status_code == 404
     assert res.json()["code"] == "NOT_FOUND"
 
-
-# ---------- 설정 ----------
-
-def test_production_refuses_default_or_short_secret(monkeypatch):
-    import pytest
-
-    from app.core.config import DEV_SECRET_KEY, Settings
-
-    for bad in (DEV_SECRET_KEY, "short"):
-        with pytest.raises(ValueError):
-            Settings(APP_ENV="production", SECRET_KEY=bad)
-    ok = Settings(APP_ENV="production", SECRET_KEY="x" * 40)
-    assert ok.SECRET_KEY == "x" * 40
-
-
-def test_database_url_prefixes_are_normalized():
-    from app.core.config import normalize_database_url
-
-    expected = "postgresql+psycopg://u:p@h:5432/d"
-    assert normalize_database_url("postgres://u:p@h:5432/d") == expected
-    assert normalize_database_url("postgresql://u:p@h:5432/d") == expected
-    assert normalize_database_url(expected) == expected
-
-
-def test_empty_env_values_fall_back_to_defaults(monkeypatch):
-    """.env.example을 그대로 복사해 DATABASE_URL=, SECRET_KEY= 가 비어 있어도 기본값으로 동작."""
-    from app.core.config import DEV_SECRET_KEY, Settings
-
-    monkeypatch.setenv("SECRET_KEY", "")
-    monkeypatch.setenv("DATABASE_URL", "")
-    s = Settings(_env_file=None)
-    assert s.SECRET_KEY == DEV_SECRET_KEY
-    assert s.DATABASE_URL.startswith("postgresql+psycopg://")

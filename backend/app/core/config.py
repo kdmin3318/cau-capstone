@@ -6,8 +6,9 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
-from pydantic import field_validator, model_validator
+from pydantic import ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -35,8 +36,10 @@ class Settings(BaseSettings):
         env_ignore_empty=True,
     )
 
-    # local: 내 컴퓨터, production: 배포 서버. production이면 SECRET_KEY를 꼭 바꿔야 서버가 뜹니다.
-    APP_ENV: str = "local"
+    # local: 내 컴퓨터, production: 배포 서버.
+    # 기본값이 없어서 꼭 적어야 하고, 오타(prod, Production 등)면 서버가 뜨지 않습니다.
+    # local이 아니면 SECRET_KEY를 새로 만들어 넣어야 서버가 뜹니다.
+    APP_ENV: Literal["local", "production"]
 
     DATABASE_URL: str = "postgresql+psycopg://capstone:capstone@localhost:5432/capstone_dev"
     # 로그인 토큰 서명 키. 배포 때는 아래 명령으로 만든 값을 넣습니다.
@@ -63,8 +66,9 @@ class Settings(BaseSettings):
         return normalize_database_url(v)
 
     @model_validator(mode="after")
-    def _check_production_secret(self) -> "Settings":
-        if self.APP_ENV == "production" and (
+    def _check_secret(self) -> "Settings":
+        # production만 검사하면 값이 조금 달라도 개발용 키로 뜨므로, local이 아니면 모두 검사합니다.
+        if self.APP_ENV != "local" and (
             self.SECRET_KEY == DEV_SECRET_KEY or len(self.SECRET_KEY) < 32
         ):
             raise ValueError("배포 환경에서는 32자 이상의 SECRET_KEY를 새로 만들어 넣어야 해요.")
@@ -77,4 +81,11 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    try:
+        return Settings()
+    except ValidationError as e:
+        raise RuntimeError(
+            "설정 오류: 레포 루트의 .env를 확인해 주세요. "
+            "APP_ENV는 local 또는 production 중 하나로 꼭 적어야 해요 "
+            "(.env.example을 다시 복사하면 APP_ENV=local이 들어 있어요).\n" + str(e)
+        ) from e
