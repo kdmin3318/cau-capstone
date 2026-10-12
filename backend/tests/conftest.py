@@ -1,20 +1,19 @@
 """테스트 공통 설정.
 
 테스트는 실제 PostgreSQL의 테스트 전용 DB에서 돌립니다 (기본: capstone_test).
-다른 DB를 쓰려면 TEST_DATABASE_URL 환경 변수를 설정하세요.
-테스트마다 테이블을 비우므로, 이름에 test가 들어간 DB만 허용합니다.
+다른 DB를 쓰려면 환경 변수나 .env에 TEST_DATABASE_URL을 적으세요.
+테스트마다 테이블을 비우므로, 이름에 test가 들어간 DB만 허용합니다 (tests/db_guard.py).
 """
 
 import os
 
-TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL") or (
-    "postgresql+psycopg://capstone:capstone@localhost:5432/capstone_test"
-)
-if "test" not in TEST_DATABASE_URL.rsplit("/", 1)[-1]:
-    raise RuntimeError("TEST_DATABASE_URL의 DB 이름에 test가 들어가야 해요. 개발 DB를 지우지 않도록 막는 장치예요.")
+from tests.db_guard import read_dotenv, resolve_test_database_url
+
+TEST_DATABASE_URL = resolve_test_database_url(os.environ, read_dotenv())
 
 # app을 불러오기 전에 환경 변수를 맞춰야 설정과 DB 연결이 테스트 DB를 봅니다.
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
+os.environ["APP_ENV"] = "local"
 os.environ["SECRET_KEY"] = "test-secret-key-for-pytest-only-0123456789"
 os.environ["EMAIL_BACKEND"] = "console"
 
@@ -38,7 +37,7 @@ def _migrate_test_db():
     """테스트 DB를 비우고 마이그레이션을 처음부터 적용합니다. 마이그레이션 자체도 함께 검사됩니다."""
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))
     cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
-    cfg.set_main_option("sqlalchemy.url", normalize_database_url(TEST_DATABASE_URL))
+    cfg.set_main_option("sqlalchemy.url", normalize_database_url(TEST_DATABASE_URL).replace("%", "%%"))
     command.downgrade(cfg, "base")
     command.upgrade(cfg, "head")
     yield
