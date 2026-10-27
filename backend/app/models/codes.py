@@ -58,6 +58,13 @@ EDIT_FIELDS = (
 )
 
 
+# 3.16, 3.17 AI 확인
+LLM_PURPOSES = ("JUDGE", "PREVIEW")
+LLM_STATUSES = ("PENDING", "DONE", "FAILED", "SKIPPED")
+LLM_RESULTS = ("ALL_MET", "PARTIAL", "UNVERIFIABLE")
+LLM_ITEM_VERDICTS = ("MET", "NOT_MET", "UNDETERMINED")
+
+
 def sql_in(values: tuple[str, ...]) -> str:
     """CHECK 제약용 IN 목록 문자열. 예: ('A', 'B')"""
     return "(" + ", ".join(f"'{v}'" for v in values) + ")"
