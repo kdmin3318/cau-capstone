@@ -128,6 +128,10 @@ def judge_task(db: Session, task: Task, now: datetime) -> bool:
     elif has_content(db, task):
         sub = make_submission(db, task, kind="AUTO", submitted_by=None, now=now, is_late=False)
         set_status(db, task, SUBMITTED, "AUTO_SUBMITTED", changed_by=None, submission_id=sub.id)
+        # AI 판정은 걸어만 두고 1분 판정의 AI 단계에서 확인 (마감 판정이 AI 때문에 늦어지지 않게)
+        from app.services import ai_check
+
+        ai_check.queue_judgment(db, task, sub, now)
     else:
         set_status(db, task, MISSED, "DEADLINE_PASSED", changed_by=None)
     task.judged_at = now

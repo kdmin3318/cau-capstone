@@ -17,9 +17,9 @@ from app.core.config import get_settings
 from app.core.errors import AppError, field_error, forbidden
 from app.core.time import KST, due_at_from_date, kst_date, now_utc, today_kst
 from app.models import Attachment, Task, TaskAssignee, TaskEditLog, TaskPage, TaskStatusLog, TeamMember, User
-from app.models.codes import DONE_STATUSES, NOT_STARTED, SUBMITTED
+from app.models.codes import DONE_STATUSES, NEEDS_REVISION, NOT_STARTED, SUBMITTED, SUBMITTED_PARTIAL
 from app.schemas.task import TaskCreate, TaskUpdate
-from app.services import task_state
+from app.services import ai_check, task_state
 from app.services.projects import ProjectContext
 
 MAX_LINKS_PER_TASK = 30
@@ -336,9 +336,40 @@ def submit_task(db: Session, ctx: ProjectContext, task_id: int) -> Task:
         task_state.add_late_flag(db, task, source_id=sub.id, created_by=me)
         if task.judged_at is None:
             task.judged_at = now
+    # 조건이 맞으면 AI 판정을 걸어 두고, 이 요청 안에서 바로 확인 (늦거나 실패하면 '제출됨' 그대로)
+    ev = ai_check.queue_judgment(db, task, sub, now)
+    db.commit()
+    if ev is not None and ev.status == "PENDING":
+        ai_check.run_judgment_now(db, ev.id)
+    db.refresh(task)
+    return task
+
+
+def finish_as_is(db: Session, ctx: ProjectContext, task_id: int) -> Task:
+    """보완 필요에서 '이대로 마치기' → 제출됨(일부 미충족) (US-09 ②)."""
+    now = now_utc()
+    task = lock_and_judge(db, ctx, task_id, now)
+    _require_body_permission(db, ctx, task, "담당자만 마칠 수 있어요.")
+    if task.status != NEEDS_REVISION:
+        raise AppError(409, "NOT_NEEDS_REVISION", "보완 필요 상태일 때만 이대로 마칠 수 있어요.")
+    me = ctx.member.user_id
+    is_late = now > task.due_at
+    sub = task_state.make_submission(db, task, kind="AS_IS", submitted_by=me, now=now, is_late=is_late)
+    task_state.set_status(db, task, SUBMITTED_PARTIAL, "SUBMITTED_AS_IS", changed_by=me, submission_id=sub.id)
+    if is_late:
+        task_state.add_late_flag(db, task, source_id=sub.id, created_by=me)
     db.commit()
     db.refresh(task)
     return task
+
+
+def ai_preview(db: Session, ctx: ProjectContext, task_id: int):
+    """AI로 미리 확인. 담당자만, 상태는 그대로 (설계서 7.4)."""
+    task = get_task(db, ctx, task_id)
+    assignees = active_assignee_ids(db, task.id)
+    if not permissions_for(ctx, task, assignees).can_submit:
+        raise forbidden("담당자만 AI로 미리 확인할 수 있어요.")
+    return ai_check.preview(db, task, ctx.member.user_id, assignees)
 
 
 def users_by_id(db: Session, ids: set[int]) -> dict[int, User]:

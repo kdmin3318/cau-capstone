@@ -7,7 +7,19 @@ from sqlalchemy.orm import Session
 
 from app.core.time import kst_date
 from app.models import Attachment, Task, TaskAssignee, TaskFlag, TaskPage, User
-from app.schemas.task import LinkOut, PageOut, PersonRef, Permissions, TaskDetail, TaskSummary
+from app.core.config import get_settings
+from app.schemas.task import (
+    AiAvailability,
+    AiCheckOut,
+    AiItemOut,
+    LinkOut,
+    PageOut,
+    PersonRef,
+    Permissions,
+    TaskDetail,
+    TaskSummary,
+)
+from app.services import ai_check
 from app.services.projects import ProjectContext
 from app.services.tasks import permissions_for
 
@@ -93,6 +105,8 @@ def detail(db: Session, ctx: ProjectContext, task: Task) -> TaskDetail:
         ],
         permissions=Permissions(**perms.__dict__),
         judged_at=task.judged_at,
+        ai=ai_availability(db, task, [a.user_id for a in summary.assignees], page.content),
+        ai_check=ai_check_out(db, task) if ctx.member.user_id in {a.user_id for a in summary.assignees} else None,
         created_at=task.created_at,
         updated_at=task.updated_at,
     )
@@ -112,3 +126,46 @@ def page_out(page: TaskPage, people: dict[int, PersonRef] | None = None, db: Ses
 def link_out(db: Session, link: Attachment) -> LinkOut:
     who = _people(db, {link.uploader_id})[link.uploader_id]
     return LinkOut(id=link.id, url=link.url, title=link.original_name, created_by=who, created_at=link.created_at)
+
+
+def ai_availability(db: Session, task: Task, assignee_ids: list[int], content: str) -> AiAvailability:
+    used = ai_check.calls_today(db, task.id)
+    limit = get_settings().LLM_DAILY_LIMIT_PER_TASK
+    reason = ai_check.unavailable_reason(db, task, assignee_ids, content)
+    if reason is None and used >= limit:
+        reason = "DAILY_LIMIT"
+    return AiAvailability(
+        available=reason is None,
+        reason=reason,
+        message=ai_check.UNAVAILABLE_MESSAGES.get(reason) if reason else None,
+        used_today=used,
+        daily_limit=limit,
+    )
+
+
+def evaluation_out(db: Session, task: Task, ev) -> AiCheckOut:
+    return AiCheckOut(
+        id=ev.id,
+        purpose=ev.purpose,
+        status=ev.status,
+        result=ev.result,
+        items=[
+            AiItemOut(
+                index=it.criterion_index,
+                criterion=it.criterion_text,
+                verdict=it.verdict,
+                quote=it.quote,
+                quote_verified=it.quote_verified,
+                feedback=it.feedback,
+            )
+            for it in ai_check.items_of(db, ev.id)
+        ],
+        criteria_changed=list(ev.criteria_snapshot) != list(task.completion_criteria or []),
+        requested_at=ev.requested_at,
+        completed_at=ev.completed_at,
+    )
+
+
+def ai_check_out(db: Session, task: Task) -> AiCheckOut | None:
+    ev = ai_check.latest_check(db, task.id)
+    return evaluation_out(db, task, ev) if ev else None
