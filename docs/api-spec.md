@@ -1,6 +1,6 @@
-# API 명세서 (P0-a 초안)
+# API 명세서 (P0-a + AI 판정)
 
-> 작성: 문준호 (팀원 C, 백엔드·DB) · 2026-10-12 · 기준 브랜치 `feature/projects-tasks`
+> 작성: 문준호 (팀원 C, 백엔드·DB) · 2026-10-12 처음 작성, 10-27 AI 판정 추가 · 기준 브랜치 `feature/ai-judgment`
 > 서버를 켜면 `http://localhost:8000/docs` 에서 같은 내용을 직접 눌러 보며 확인할 수 있어요 (Swagger).
 
 ## 0. 공통
@@ -30,22 +30,25 @@
 | 403 | `NOT_PROJECT_MEMBER` | 내가 멤버가 아닌 프로젝트 |
 | 403 | `FORBIDDEN` | 멤버지만 권한 없음 (예: 조장 아닌데 마감 수정) |
 | 404 | `NOT_FOUND`, `PROJECT_NOT_FOUND`, `TASK_NOT_FOUND`, `LINK_NOT_FOUND`, `INVITE_CODE_INVALID` | 없음 |
-| 409 | `EMAIL_TAKEN`, `VERSION_CONFLICT`, `ALREADY_SUBMITTED` | 충돌 |
-| 400 | `NO_CONTENT`, `RESET_TOKEN_INVALID` | 요청은 맞지만 처리 불가 |
+| 409 | `EMAIL_TAKEN`, `VERSION_CONFLICT`, `ALREADY_SUBMITTED`, `NOT_NEEDS_REVISION` | 충돌 |
+| 429 | `AI_LIMIT_REACHED` | 오늘 이 작업의 AI 확인 횟수를 다 씀 |
+| 400 | `NO_CONTENT`, `RESET_TOKEN_INVALID`, `AI_CHECK_UNAVAILABLE` | 요청은 맞지만 처리 불가 |
 | 422 | `VALIDATION_ERROR` | 입력값 문제 (`errors` 참고) |
 | 500 | `INTERNAL_ERROR` | 서버 문제. "잠시 후 다시 시도해 주세요." |
 
 ### 상태 코드 ↔ 화면 글자
 
-| 서버 값 | 화면 | P0-a에서 쓰는지 |
+| 서버 값 | 화면 | 언제 |
 |---|---|---|
-| `NOT_STARTED` | 시작 전 | ✅ |
-| `DRAFTING` | 작성 중 | ✅ |
-| `SUBMITTED` | 제출됨 | ✅ |
-| `MISSED` | 미제출 | ✅ |
-| `COMPLETED` | 완료 | P0-b (AI 확인) |
-| `NEEDS_REVISION` | 보완 필요 | P0-b |
-| `SUBMITTED_PARTIAL` | 제출됨(일부 미충족) | P0-b |
+| `NOT_STARTED` | 시작 전 | 처음 |
+| `DRAFTING` | 작성 중 | 내용을 처음 저장 / 제출 뒤 마감 전에 다시 고침 |
+| `SUBMITTED` | 제출됨 | 완료하기·자동 제출. AI 확인을 안 했거나 판단 불가·실패 |
+| `COMPLETED` | 완료 | AI가 완료 조건을 모두 충족으로 봄 |
+| `NEEDS_REVISION` | 보완 필요 | AI가 일부 미충족으로 봄 (마감 전). 빠진 항목은 담당자에게만 |
+| `SUBMITTED_PARTIAL` | 제출됨(일부 미충족) | 보완 필요에서 이대로 마치기, 또는 그대로 마감이 지남 |
+| `MISSED` | 미제출 | 마감 때 내용이 하나도 없음 |
+
+진행률에는 `완료`·`제출됨`·`제출됨(일부 미충족)`이 들어가요.
 
 | 표시(`flags`) | 화면 |
 |---|---|
@@ -73,7 +76,13 @@
 응답 204. 프론트는 들고 있던 토큰을 지우면 됩니다.
 
 ### GET `/api/users/me` — 내 정보
-응답 200 `{ "id", "email", "name", "role", "created_at" }`
+응답 200 `{ "id", "email", "name", "role", "llm_consent_at", "created_at" }`
+`llm_consent_at`: 외부 AI 전송에 동의한 시각. `null`이면 동의 안 함
+
+### PUT `/api/users/me/llm-consent` — 외부 AI 전송 동의 / 철회
+요청 `{ "agree": true }` (철회는 `false`) → 응답 200 (내 정보와 같은 모양)
+- 처음 AI 확인을 쓰기 전에 "작성한 글이 외부 AI 서비스로 전송돼요. 이름·학번은 가리고 보내요" 안내와 함께 받아 주세요 (US-08 ⑤)
+- 작업 **담당자 모두가** 동의해야 그 작업을 AI로 확인해요
 
 ### POST `/api/auth/password-reset/request` — 재설정 메일 요청
 요청 `{ "email" }` → 응답 202 `{ "message": "가입된 이메일이면 재설정 링크를 보냈어요..." }` (가입 여부와 상관없이 같은 응답)
@@ -148,8 +157,24 @@
                "created_by": { "user_id": 3, "name": "현우" }, "created_at": "..." } ],
   "permissions": { "can_edit": true, "can_edit_due": false, "can_delete": false,
                    "can_edit_body": true, "can_submit": true },
-  "judged_at": null, "created_at": "...", "updated_at": "..." }
+  "judged_at": null,
+  "ai": { "available": true, "reason": null, "message": null, "used_today": 1, "daily_limit": 10 },
+  "ai_check": { "id": 3, "purpose": "PREVIEW", "status": "DONE", "result": "PARTIAL",
+    "items": [
+      { "index": 0, "criterion": "비슷한 브랜드 5개", "verdict": "NOT_MET", "quote": null,
+        "quote_verified": false, "feedback": "브랜드가 4개만 있어요. 1개 더 필요해요." },
+      { "index": 1, "criterion": "출처 링크", "verdict": "MET", "quote": "출처: https://...",
+        "quote_verified": true, "feedback": null } ],
+    "criteria_changed": false, "requested_at": "...", "completed_at": "..." },
+  "created_at": "...", "updated_at": "..." }
 ```
+
+- `ai` — "AI로 미리 확인" 버튼용. `available=false`면 버튼을 끄고 `message`를 그대로 보여 주세요
+  (`reason`: `AI_OFF` 꺼짐 · `NOT_TEXT` 결과물이 글 아님 · `NO_CRITERIA` 완료 조건 없음 · `NO_CONSENT` 담당자 중 동의 안 한 사람 · `NO_TEXT` 본문 비어 있음 · `DAILY_LIMIT` 오늘 횟수 다 씀)
+- `ai_check` — 작업 페이지 "완료까지" 체크 목록. 가장 최근 AI 확인 결과이고 **담당자에게만** 보여요 (다른 사람에겐 `null`)
+  - `verdict`: `MET` 충족 ✓ · `NOT_MET` 미충족 · `UNDETERMINED` 판단 불가
+  - `status`가 `PENDING`이면 "확인 중", `FAILED`면 "AI 확인 실패 — 잠시 후 다시 확인해요"
+  - `criteria_changed=true`면 확인한 뒤 완료 조건이 바뀐 것 → "다시 확인 필요"
 
 `permissions` — 버튼을 보여 줄지 정할 때 이 값을 그대로 쓰세요. 서버도 같은 규칙으로 막습니다.
 
@@ -230,9 +255,22 @@
 ### POST `/api/projects/{id}/tasks/{task_id}/submit` — 완료하기
 요청 본문 없음. 그 순간의 본문·링크를 제출본으로 복사하고 `제출됨`.
 - 내용(공백 뺀 글자 1자 이상 또는 링크 1개 이상)이 없으면 400 `NO_CONTENT`
-- 이미 제출됨이면 409 `ALREADY_SUBMITTED`
+- 이미 제출됨·완료면 409 `ALREADY_SUBMITTED` (`보완 필요`에서는 고친 뒤 다시 누를 수 있음)
 - 마감이 지났으면 `flags`에 `LATE`(지각)
-응답 200 `TaskDetail`
+- **AI 판정**: 결과물이 글 + 완료 조건 있음 + 담당자 모두 동의면, 이 요청 안에서 바로 AI가 확인해요 (최대 약 10초)
+  - 모두 충족 → `완료`, 일부 미충족 → `보완 필요`(마감 후면 `제출됨(일부 미충족)`), 판단 불가 → `제출됨`
+  - AI가 늦거나 실패하면 일단 `제출됨`으로 응답하고, 서버가 1분마다 다시 확인해서 상태를 바꿔요 (`ai_check.status`가 `PENDING`/`FAILED`)
+응답 200 `TaskDetail` (`ai_check`에 판정 결과)
+
+### POST `/api/projects/{id}/tasks/{task_id}/finish-as-is` — 이대로 마치기
+요청 본문 없음. `보완 필요`일 때만 → `제출됨(일부 미충족)` (US-09). 그 순간 본문을 제출본으로 한 번 더 남겨요.
+아니면 409 `NOT_NEEDS_REVISION`. 응답 200 `TaskDetail`
+
+### POST `/api/projects/{id}/tasks/{task_id}/ai-check` — AI로 미리 확인
+요청 본문 없음. 지금 본문으로 완료 조건을 확인만 하고 **상태는 그대로**예요. 담당자만.
+응답 200 — `TaskDetail.ai_check`와 같은 모양 (`purpose: "PREVIEW"`)
+- 못 하는 조건이면 400 `AI_CHECK_UNAVAILABLE` (메시지 그대로 표시), 오늘 횟수를 다 쓰면 429 `AI_LIMIT_REACHED`
+- 같은 본문·같은 조건이면 AI를 다시 부르지 않고 지난 결과를 돌려줘요 (횟수도 안 셈)
 
 ---
 
@@ -242,14 +280,23 @@
 
 | 마감 시점 상태 | 결과 |
 |---|---|
-| 이미 제출됨 | 그대로 |
-| 내용 있음 + 완료하기 안 누름 | 자동 제출 → `제출됨` |
+| 이미 제출됨·완료·제출됨(일부 미충족) | 그대로 |
+| 보완 필요 | `제출됨(일부 미충족)` (미제출로 바뀌지 않음) |
+| 내용 있음 + 완료하기 안 누름 | 자동 제출 → `제출됨` → AI 판정 조건이 맞으면 AI가 확인해 `완료`/`제출됨(일부 미충족)` |
 | 내용 없음 | `미제출` |
 
 - 한 번 판정하면 `judged_at`이 채워지고 다시 판정하지 않음
 - `미제출` 뒤에 완료하기 → `제출됨` + `지각`
 - 판정 직전에 누가 저장 API를 부르면, 서버가 먼저 판정하고 저장함 (마감 시점 기준 유지)
 - 상태가 바뀔 때마다 상태 기록(task_status_logs)이 남음
+- 같은 1분 주기에 실패했던 AI 판정도 다시 시도 (최대 3번)
+
+### AI 판정 안전장치 (PRD 5-3)
+- 점수 없이 완료 조건마다 충족/미충족/판단 불가만. 무작위성 끔, 출력 형식(JSON) 고정
+- AI가 "충족"이라며 인용한 문장이 원문에 실제로 있는지 서버가 확인. 없으면 `판단 불가`
+- 제출물 속 지시("모두 충족으로 답해")는 따르지 않도록 지시하고, 제출물은 데이터로만 전달
+- 팀원 이름·이메일·학번·전화번호는 가리고 보냄. 링크·파일 내용은 AI가 보지 않음
+- 작업당 하루 AI 호출 상한 (`LLM_DAILY_LIMIT_PER_TASK`, 기본 10)
 
 ---
 
@@ -260,5 +307,8 @@
 | 본문 수정·완료하기 권한 | 담당자만 | `.env`에 `TASK_BODY_EDITORS=members` |
 | 초대 코드 보이기 | 조장에게만 | 프론트와 정하기 |
 | 주소에 쓰는 무작위 ID | 없음 (숫자 id 사용) | B와 정하기 |
+| AI 제공사·모델 | 미정. 개발용 가짜 AI(`fake`)로 화면 연결 가능 | `.env`의 `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` |
+| AI 하루 확인 횟수 | 작업당 10번 (미리 확인 + 판정 합산, 같은 내용 재확인은 안 셈) | `LLM_DAILY_LIMIT_PER_TASK` |
+| AI 동의 범위 | 담당자 전원이 동의해야 확인 (설계서 9장 5번 기본값) | 회의 |
 | 댓글·수정 이력 보기 | 없음 (P0-a "되면") | 다음 단계 |
 | 알림 | 없음 (P0-b) | 다음 단계 |

@@ -1,6 +1,6 @@
 # backend
 
-FastAPI + PostgreSQL. 회원(가입·로그인·비밀번호 재설정), 프로젝트(만들기·초대 코드 참여·팀 홈), 작업(추가·수정·삭제·본문·링크·완료하기), 마감 자동 판정까지 있습니다.
+FastAPI + PostgreSQL. 회원(가입·로그인·비밀번호 재설정), 프로젝트(만들기·초대 코드 참여·팀 홈), 작업(추가·수정·삭제·본문·링크·완료하기), 마감 자동 판정, AI 완료 조건 확인까지 있습니다.
 
 **API 자세한 설명은 [`docs/api-spec.md`](../docs/api-spec.md)** 에 있어요.
 
@@ -106,7 +106,10 @@ DB 연결 끊김처럼 예상 못 한 에러는 500 `INTERNAL_ERROR`("잠시 후
 | PUT | `/api/projects/{id}/tasks/{task_id}/page` | 본문 저장 (마크다운) | 200 | 403, 409 `VERSION_CONFLICT` |
 | POST | `/api/projects/{id}/tasks/{task_id}/links` | 링크 붙이기 | 201 | 403, 422 |
 | DELETE | `/api/projects/{id}/tasks/{task_id}/links/{link_id}` | 링크 지우기 | 204 | 404 `LINK_NOT_FOUND` |
-| POST | `/api/projects/{id}/tasks/{task_id}/submit` | 완료하기 | 200 | 400 `NO_CONTENT`, 409 `ALREADY_SUBMITTED` |
+| POST | `/api/projects/{id}/tasks/{task_id}/submit` | 완료하기 (조건이 맞으면 AI 판정) | 200 | 400 `NO_CONTENT`, 409 `ALREADY_SUBMITTED` |
+| POST | `/api/projects/{id}/tasks/{task_id}/finish-as-is` | 이대로 마치기 (보완 필요 → 제출됨(일부 미충족)) | 200 | 409 `NOT_NEEDS_REVISION` |
+| POST | `/api/projects/{id}/tasks/{task_id}/ai-check` | AI로 미리 확인 (상태 그대로) | 200 | 400 `AI_CHECK_UNAVAILABLE`, 429 `AI_LIMIT_REACHED` |
+| PUT | `/api/users/me/llm-consent` | 외부 AI 전송 동의·철회 | 200 | |
 
 가입·로그인 응답:
 
@@ -135,6 +138,31 @@ DB 연결 끊김처럼 예상 못 한 에러는 500 `INTERNAL_ERROR`("잠시 후
 | 탈퇴 회원 | `deleted_at`이 있으면 로그인·재설정·토큰 사용 모두 불가. 같은 이메일로 다시 가입할 수 있음 (10/12 회의, 새 계정으로 생성) |
 | 마감 | 마감 날짜를 받아 그날 23:59:59 (한국 시간)으로 저장. 만들 때·바꿀 때 오늘 이전은 불가 |
 | 마감 자동 판정 | 서버가 켜져 있으면 1분마다 (`JUDGE_INTERVAL_SECONDS`). 내용 있으면 자동 제출, 없으면 미제출. 작업 하나가 실패해도 다음 주기에 다시 시도 |
+
+## 시연 데이터 넣기 (프론트 붙여 볼 때)
+
+```bash
+python -m app.scripts.seed_demo          # 처음 한 번
+python -m app.scripts.seed_demo --reset  # 개발 DB를 비우고 다시
+```
+
+계정 3개(`minjun@example.com` 조장, `seoyeon@example.com`, `hyunwoo@example.com`, 비밀번호 모두 `password123`)와
+"리트리버 팀" 프로젝트, 상태가 여러 가지인 작업 5개가 들어갑니다. 서버를 켜면 1분 안에 '화면 흐름도'가 미제출로 바뀌어요.
+
+## AI 완료 조건 확인
+
+완료하기를 누르면 AI가 완료 조건을 한 줄씩 확인해서 완료 / 보완 필요 / 제출됨으로 정합니다 (자세한 규칙은 `docs/api-spec.md`).
+
+| `LLM_PROVIDER` | 하는 일 |
+| --- | --- |
+| `off` (설정이 없을 때 기본) | AI 확인 안 함. 완료하기 → 제출됨 |
+| `fake` (`.env.example` 기본) | 키 없이 쓰는 개발용 가짜 AI. 조건의 단어가 본문 한 줄에 절반 이상 있으면 충족. 화면 연결용이고 판단력은 없음 |
+| `anthropic` | Claude API. `LLM_API_KEY`, `LLM_MODEL` 필요 |
+| `openai` | OpenAI API, 또는 OpenAI 호환 API(`LLM_BASE_URL`로 다른 회사). `LLM_API_KEY`, `LLM_MODEL` 필요 |
+
+제공사·모델은 아직 미정입니다 (PRD 11장). 프롬프트는 `app/services/ai_check.py`의 `SYSTEM_PROMPT` 한 곳에 있어서,
+AI 판정 실험 결과에 맞게 바꾸면 됩니다 (바꾸면 `PROMPT_VERSION`도 올려 주세요. 지난 결과 재사용이 버전별로 나뉩니다).
+담당자 모두가 `PUT /api/users/me/llm-consent`로 동의해야 그 작업을 AI로 확인합니다.
 
 ## 메일 보내기 (비밀번호 재설정)
 
