@@ -57,8 +57,26 @@ class Settings(BaseSettings):
     FRONTEND_URL: str = "http://localhost:5173"
     CORS_ORIGINS: str = "http://localhost:5173"
 
-    # 메일 발송 방식. 지금은 console(서버 로그에 출력)만 있음
-    EMAIL_BACKEND: str = "console"
+    # 메일 발송 방식. console: 서버 로그에 출력 (내 컴퓨터용), smtp: 실제 발송
+    EMAIL_BACKEND: Literal["console", "smtp"] = "console"
+    # smtp일 때 필요. Gmail 예: smtp.gmail.com / 587 / 팀 Gmail 주소 / 앱 비밀번호 16자리
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    # 보내는 사람. 예: "팀플 도구 <teamplay.retriever@gmail.com>". 비우면 SMTP_USERNAME
+    SMTP_FROM: str = ""
+    # 587 포트는 STARTTLS, 465 포트는 SSL. 465를 쓰면 SMTP_USE_SSL=true
+    SMTP_USE_SSL: bool = False
+    SMTP_TIMEOUT_SECONDS: int = 10
+
+    # 마감 자동 판정을 몇 초마다 돌릴지. 테스트에서는 꺼 둡니다.
+    SCHEDULER_ENABLED: bool = True
+    JUDGE_INTERVAL_SECONDS: int = 60
+
+    # 작업 본문을 고치고 완료하기를 누를 수 있는 사람 (회의에서 택1)
+    #   assignees: 그 작업 담당자만 / members: 프로젝트 멤버 누구나
+    TASK_BODY_EDITORS: Literal["assignees", "members"] = "assignees"
 
     @field_validator("DATABASE_URL")
     @classmethod
@@ -72,6 +90,12 @@ class Settings(BaseSettings):
             self.SECRET_KEY == DEV_SECRET_KEY or len(self.SECRET_KEY) < 32
         ):
             raise ValueError("배포 환경에서는 32자 이상의 SECRET_KEY를 새로 만들어 넣어야 해요.")
+        return self
+
+    @model_validator(mode="after")
+    def _check_smtp(self) -> "Settings":
+        if self.EMAIL_BACKEND == "smtp" and not (self.SMTP_HOST and (self.SMTP_FROM or self.SMTP_USERNAME)):
+            raise ValueError("EMAIL_BACKEND=smtp이면 SMTP_HOST와 SMTP_FROM(또는 SMTP_USERNAME)을 적어야 해요.")
         return self
 
     @property

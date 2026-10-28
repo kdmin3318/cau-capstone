@@ -1,6 +1,8 @@
 # backend
 
-FastAPI + PostgreSQL. 지금은 회원가입·로그인·비밀번호 재설정까지 있습니다.
+FastAPI + PostgreSQL. 회원(가입·로그인·비밀번호 재설정), 프로젝트(만들기·초대 코드 참여·팀 홈), 작업(추가·수정·삭제·본문·링크·완료하기), 마감 자동 판정까지 있습니다.
+
+**API 자세한 설명은 [`docs/api-spec.md`](../docs/api-spec.md)** 에 있어요.
 
 ## 처음 한 번 세팅
 
@@ -92,6 +94,19 @@ DB 연결 끊김처럼 예상 못 한 에러는 500 `INTERNAL_ERROR`("잠시 후
 | POST | `/api/auth/password-reset/request` | 재설정 메일 요청. 가입 여부와 상관없이 같은 응답 | 202 | 422, 500 `INTERNAL_ERROR`(메일 발송 실패) |
 | POST | `/api/auth/password-reset/confirm` | 새 비밀번호 설정 | 204 | 400 `RESET_TOKEN_INVALID`, 422 |
 | GET | `/api/health` | 서버·DB 확인 | 200 | |
+| POST | `/api/projects` | 프로젝트 만들기 (만든 사람이 조장) | 201 | 422 |
+| GET | `/api/projects` | 내 프로젝트 목록 | 200 | |
+| POST | `/api/projects/join` | 초대 코드로 참여 (수락 대기 없음) | 200 | 404 `INVITE_CODE_INVALID` |
+| GET | `/api/projects/{id}` | 팀 홈 정보 (멤버·진행률·내 역할) | 200 | 403 `NOT_PROJECT_MEMBER`, 404 |
+| GET | `/api/projects/{id}/tasks?from=&to=` | 보이는 기간의 작업 목록 | 200 | 403, 422 |
+| POST | `/api/projects/{id}/tasks` | 작업 추가 | 201 | 403, 422 |
+| GET | `/api/projects/{id}/tasks/{task_id}` | 작업 페이지 (정보·본문·링크·내 권한) | 200 | 403, 404 |
+| PATCH | `/api/projects/{id}/tasks/{task_id}` | 작업 수정 (바꿀 칸만, 마감은 조장만) | 200 | 403 `FORBIDDEN`, 422 |
+| DELETE | `/api/projects/{id}/tasks/{task_id}` | 작업 삭제 (조장·만든 사람) | 204 | 403 |
+| PUT | `/api/projects/{id}/tasks/{task_id}/page` | 본문 저장 (마크다운) | 200 | 403, 409 `VERSION_CONFLICT` |
+| POST | `/api/projects/{id}/tasks/{task_id}/links` | 링크 붙이기 | 201 | 403, 422 |
+| DELETE | `/api/projects/{id}/tasks/{task_id}/links/{link_id}` | 링크 지우기 | 204 | 404 `LINK_NOT_FOUND` |
+| POST | `/api/projects/{id}/tasks/{task_id}/submit` | 완료하기 | 200 | 400 `NO_CONTENT`, 409 `ALREADY_SUBMITTED` |
 
 가입·로그인 응답:
 
@@ -116,8 +131,37 @@ DB 연결 끊김처럼 예상 못 한 에러는 500 `INTERNAL_ERROR`("잠시 후
 | 로그인 토큰 | JWT, 24시간 유효 (`ACCESS_TOKEN_EXPIRE_MINUTES`). 리프레시 토큰은 아직 없음 |
 | 로그아웃 | 서버는 토큰을 저장하지 않음. 프론트가 토큰을 지우면 끝 |
 | 비밀번호 재설정 | 링크 30분 유효, 한 번만 사용. 새로 요청하면 예전 링크는 무효. 같은 이메일은 60초에 한 번만 메일 발송. 메일 발송이 실패하면 아무것도 저장하지 않아 바로 다시 요청 가능. 재설정에 성공하면 다른 기기의 로그인도 모두 풀림 |
-| 메일 | 발송 서비스가 정해질 때까지 서버 로그에 내용을 찍음 (`EMAIL_BACKEND=console`) |
-| 탈퇴 회원 | `deleted_at`이 있으면 로그인·재설정·토큰 사용 모두 불가. 같은 이메일로 재가입할 수 있는지는 아직 미정 |
+| 메일 | 내 컴퓨터에서는 서버 로그에 내용을 찍음 (`EMAIL_BACKEND=console`). 실제 발송은 아래 "메일 보내기" 참고 |
+| 탈퇴 회원 | `deleted_at`이 있으면 로그인·재설정·토큰 사용 모두 불가. 같은 이메일로 다시 가입할 수 있음 (10/12 회의, 새 계정으로 생성) |
+| 마감 | 마감 날짜를 받아 그날 23:59:59 (한국 시간)으로 저장. 만들 때·바꿀 때 오늘 이전은 불가 |
+| 마감 자동 판정 | 서버가 켜져 있으면 1분마다 (`JUDGE_INTERVAL_SECONDS`). 내용 있으면 자동 제출, 없으면 미제출. 작업 하나가 실패해도 다음 주기에 다시 시도 |
+
+## 메일 보내기 (비밀번호 재설정)
+
+돈이 들지 않는 **Gmail SMTP + 앱 비밀번호**를 기본으로 정했습니다 (하루 약 500통, 우리 규모엔 충분).
+
+1. 팀 공용 Gmail 계정을 하나 만들고 **2단계 인증**을 켭니다.
+2. Google 계정 → 보안 → **앱 비밀번호**에서 16자리 비밀번호를 만듭니다.
+3. 배포 서버 환경 변수(또는 `.env`)에:
+
+```
+EMAIL_BACKEND=smtp
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USERNAME=팀계정@gmail.com
+SMTP_PASSWORD=앱비밀번호16자리
+SMTP_FROM=팀플 도구 <팀계정@gmail.com>
+```
+
+앱 비밀번호는 **절대 커밋하지 마세요** (`.env`는 커밋 금지).
+Gmail이 막히면 Brevo(무료 하루 300통, SMTP 지원)로 `SMTP_HOST`·계정만 바꾸면 됩니다. 코드 수정 필요 없음.
+
+## 마감 판정 직접 확인하기
+
+1. 서버를 켜고 작업 두 개를 만들어 하나에만 본문을 씁니다.
+2. psql에서 마감을 1분 뒤로 당깁니다: `UPDATE tasks SET due_at = now() + interval '1 minute' WHERE id IN (1, 2);`
+3. 1~2분 뒤 목록을 다시 보면 본문 쓴 작업은 `SUBMITTED`(제출됨), 빈 작업은 `MISSED`(미제출).
+   서버 로그에 `마감 판정: task=1 → SUBMITTED`가 찍힙니다.
 | 배포 설정 | `APP_ENV`는 `local`/`production`만 허용. `local`이 아니면 32자 이상 `SECRET_KEY` 필수 |
 
 ## 폴더 구조

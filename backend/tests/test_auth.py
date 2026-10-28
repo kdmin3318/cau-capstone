@@ -179,3 +179,27 @@ def test_unknown_route_uses_error_format(client):
     assert res.status_code == 404
     assert res.json()["code"] == "NOT_FOUND"
 
+
+
+# ---------- 탈퇴 후 재가입 (10/12 회의) ----------
+
+def test_withdrawn_user_can_sign_up_again_with_same_email(client, db):
+    old_id = signup(client).json()["user"]["id"]
+    db.execute(text("UPDATE users SET deleted_at = now()"))
+    db.commit()
+
+    res = signup(client, email="JUNHO@example.com", password="newpassword456", name="문준호2")
+    assert res.status_code == 201
+    new_id = res.json()["user"]["id"]
+    assert new_id != old_id
+    assert login(client, password="newpassword456").json()["user"]["id"] == new_id
+    # 예전 계정 기록은 그대로 남아 있음
+    assert db.execute(text("SELECT count(*) FROM users")).scalar() == 2
+
+
+def test_active_duplicate_still_blocked_after_resignup(client, db):
+    signup(client)
+    db.execute(text("UPDATE users SET deleted_at = now()"))
+    db.commit()
+    assert signup(client).status_code == 201
+    assert signup(client).status_code == 409

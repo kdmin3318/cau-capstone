@@ -36,3 +36,10 @@ def get_current_user(
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+def get_project(project_id: int, db: DbSession, user: CurrentUser):
+    """주소의 project_id로 프로젝트를 찾고, 로그인한 사람이 멤버인지 확인합니다. 아니면 403."""
+    from app.services.projects import get_project_context
+
+    return get_project_context(db, project_id=project_id, user=user)

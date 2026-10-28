@@ -38,7 +38,8 @@ def get_active_user_by_email(db: Session, email: str) -> User | None:
 
 def signup(db: Session, *, email: str, password: str, name: str) -> User:
     email = normalize_email(email)
-    if db.scalar(select(User.id).where(func.lower(User.email) == email)) is not None:
+    # 탈퇴한 회원의 이메일은 다시 가입할 수 있습니다 (10/12 회의). 새 계정으로 만들어지고 예전 기록은 그대로 남습니다.
+    if get_active_user_by_email(db, email) is not None:
         raise AppError(409, "EMAIL_TAKEN", "이미 가입된 이메일이에요.")
 
     user = User(email=email, password_hash=hash_password(password), name=name)

@@ -16,8 +16,14 @@ class User(Base):
         CheckConstraint(
             "role IN ('STUDENT', 'PROFESSOR', 'ADMIN')", name="ck_users_role"
         ),
-        # 대소문자만 다른 같은 이메일로 두 번 가입하지 못하게 (설계서 6.1)
-        Index("uq_users_email_lower", func.lower(text("email")), unique=True),
+        # 대소문자만 다른 같은 이메일로 두 번 가입하지 못하게 (설계서 6.1).
+        # 탈퇴한 회원(deleted_at 있음)은 빼고 검사해서, 같은 이메일로 다시 가입할 수 있음 (10/12 회의).
+        Index(
+            "uq_users_email_lower_active",
+            func.lower(text("email")),
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
