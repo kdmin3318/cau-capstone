@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.core.time import now_utc
 from app.db.session import SessionLocal
 from app.models import Task, TaskAssignee
+from app.services import ai_check
 from app.services.task_state import judge_task
 
 logger = logging.getLogger("app.judgment")
@@ -33,6 +34,7 @@ BATCH_SIZE = 500
 class CycleResult:
     judged: int = 0
     failed: int = 0
+    ai_applied: int = 0
 
 
 def due_task_ids(db: Session, now: datetime, limit: int = BATCH_SIZE) -> list[int]:
@@ -69,6 +71,11 @@ def run_judgment_cycle(now: datetime | None = None, session_factory: Callable[[]
                 db.rollback()
                 result.failed += 1
                 logger.exception("마감 판정 실패: task=%s (다음 주기에 다시 시도)", task_id)
+    # 자동 제출된 작업, 실패했던 AI 판정을 이어서 확인
+    try:
+        result.ai_applied = ai_check.process_pending(now, session_factory)
+    except Exception:
+        logger.exception("AI 재판정 단계 실패 (다음 주기에 다시 시도)")
     return result
 
 

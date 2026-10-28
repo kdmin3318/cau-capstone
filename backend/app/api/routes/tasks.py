@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query, status
 
 from app.api.deps import DbSession, get_project
 from app.schemas.task import (
+    AiCheckOut,
     LinkCreate,
     LinkOut,
     PageSave,
@@ -111,3 +112,30 @@ def delete_link(task_id: int, link_id: int, ctx: Project, db: DbSession) -> None
 def submit_task(task_id: int, ctx: Project, db: DbSession) -> TaskDetail:
     task = task_service.submit_task(db, ctx, task_id)
     return task_view.detail(db, ctx, task)
+
+
+@router.post(
+    "/{task_id}/finish-as-is",
+    response_model=TaskDetail,
+    summary="이대로 마치기 (보완 필요 → 제출됨(일부 미충족))",
+    responses={**_common, 409: {"description": "NOT_NEEDS_REVISION: 보완 필요 상태가 아님"}},
+)
+def finish_as_is(task_id: int, ctx: Project, db: DbSession) -> TaskDetail:
+    task = task_service.finish_as_is(db, ctx, task_id)
+    return task_view.detail(db, ctx, task)
+
+
+@router.post(
+    "/{task_id}/ai-check",
+    response_model=AiCheckOut,
+    summary="AI로 미리 확인 (지금 본문으로, 상태는 그대로)",
+    responses={
+        **_common,
+        400: {"description": "AI_CHECK_UNAVAILABLE: 글 형태 아님, 완료 조건 없음, 동의 안 함, 본문 없음, AI 꺼짐"},
+        429: {"description": "AI_LIMIT_REACHED: 오늘 이 작업의 AI 확인 횟수를 다 씀"},
+    },
+)
+def ai_check(task_id: int, ctx: Project, db: DbSession) -> AiCheckOut:
+    ev = task_service.ai_preview(db, ctx, task_id)
+    task = task_service.get_task(db, ctx, task_id)
+    return task_view.evaluation_out(db, task, ev)

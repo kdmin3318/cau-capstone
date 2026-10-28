@@ -150,6 +150,36 @@ class LinkOut(BaseModel):
     created_at: datetime
 
 
+class AiItemOut(BaseModel):
+    index: int
+    criterion: str = Field(description="완료 조건 문구")
+    verdict: str = Field(description="MET(충족) / NOT_MET(미충족) / UNDETERMINED(판단 불가)")
+    quote: str | None = Field(description="충족 근거로 AI가 인용한 원문")
+    quote_verified: bool = Field(description="인용이 원문에 실제로 있는지 서버가 확인한 결과")
+    feedback: str | None = Field(description="빠진 부분 설명 (미충족·판단 불가일 때)")
+
+
+class AiCheckOut(BaseModel):
+    id: int
+    purpose: str = Field(description="JUDGE(완료하기 판정, 상태가 바뀜) / PREVIEW(미리 확인, 상태 그대로)")
+    status: str = Field(description="PENDING(확인 중) / DONE / FAILED(실패, 판정이면 나중에 다시 시도)")
+    result: str | None = Field(description="ALL_MET(모두 충족) / PARTIAL(일부 부족) / UNVERIFIABLE(판단 불가)")
+    items: list[AiItemOut]
+    criteria_changed: bool = Field(description="확인한 뒤 완료 조건이 바뀌었으면 true (다시 확인 필요)")
+    requested_at: datetime
+    completed_at: datetime | None
+
+
+class AiAvailability(BaseModel):
+    available: bool = Field(description="지금 'AI로 미리 확인'을 누를 수 있는지 (권한과 별개)")
+    reason: str | None = Field(
+        description="못 하는 이유 코드: AI_OFF, NOT_TEXT, NO_CRITERIA, NO_CONSENT, NO_TEXT, DAILY_LIMIT"
+    )
+    message: str | None = Field(description="화면에 그대로 보여 줄 이유 문구")
+    used_today: int = Field(description="오늘 이 작업에서 AI를 부른 횟수")
+    daily_limit: int
+
+
 class TaskDetail(TaskSummary):
     description: str | None
     completion_criteria: list[str]
@@ -157,6 +187,10 @@ class TaskDetail(TaskSummary):
     links: list[LinkOut]
     permissions: Permissions
     judged_at: datetime | None = Field(description="마감 판정이 끝난 시각. null이면 아직 판정 전")
+    ai: AiAvailability
+    ai_check: AiCheckOut | None = Field(
+        description="가장 최근 AI 확인 결과 ('완료까지'). 담당자에게만 보이고 다른 사람에겐 null"
+    )
     created_at: datetime
     updated_at: datetime
 

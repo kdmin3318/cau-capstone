@@ -12,4 +12,9 @@ class UserOut(BaseModel):
     email: str
     name: str
     role: str
+    llm_consent_at: datetime | None = None
     created_at: datetime
+
+
+class LlmConsentRequest(BaseModel):
+    agree: bool
