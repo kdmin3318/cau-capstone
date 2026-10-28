@@ -25,6 +25,8 @@ git checkout dev            # 기본 브랜치가 dev라서 clone하면 보통 �
 cp .env.example .env        # 실제 값은 팀 채널에서 받아 채우기
 ```
 
+백엔드 실행·테스트 방법은 [backend/README.md](backend/README.md)를 보세요.
+
 ## 작업 흐름
 
 1. 이슈를 만들거나 보드에서 내 이슈를 확인한다
