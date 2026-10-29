@@ -1,0 +1,91 @@
+import { dateKey, getWeek } from "./schedule"
+export const demoMode = import.meta.env.DEV && new URLSearchParams(location.search).get("demo") === "1"
+export const demoEmail = "minjun@example.com"
+const people = [{id:"1",name:"김민준",email:demoEmail},{id:"2",name:"이서연",email:"seoyeon@example.com"},{id:"3",name:"박지훈",email:"jihoon@example.com"},{id:"4",name:"최유진",email:"yujin@example.com"}]
+const projects = [
+ {id:"demo",name:"캡스톤 협업 프로젝트",description:"팀 홈과 작업 상세를 확인하는 테스트 공간",invite_code:"DEMO2026",my_role:"LEADER",members:people,member_count:4},
+ {id:"demo-empty",name:"새 프로젝트 연습",description:"작업이 없는 화면을 확인해 보세요.",invite_code:"EMPTY123",my_role:"MEMBER",members:people.slice(0,2),member_count:2},
+]
+const monday=getWeek(dateKey(new Date()))[0]
+const day=(offset:number)=>{const value=new Date(monday);value.setDate(value.getDate()+offset);return dateKey(value)}
+type DemoTask = {id:string;title:string;start_date:string;due_at:string;status:string;assignees:typeof people;created_by:string;completion_criteria:string[];deliverable_type?:string}
+const tasks:Record<string,DemoTask[]> = {demo:[
+ {id:"1",title:"프로젝트 목표 정리",start_date:day(0),due_at:day(2),status:"SUBMITTED",assignees:[people[0]],created_by:demoEmail,completion_criteria:["목표 3개 정리","역할 분담 확인"]},
+ {id:"2",title:"메인화면 UI 검토",start_date:day(1),due_at:day(4),status:"DRAFTING",assignees:[people[0],people[1]],created_by:demoEmail,completion_criteria:["화면 흐름 확인","모바일 화면 검토"]},
+ {id:"3",title:"API 연결 검토",start_date:day(4),due_at:day(9),status:"NOT_STARTED",assignees:[people[2],people[3]],created_by:demoEmail,completion_criteria:["요청 형식 확인","오류 처리 확인"]},
+ {id:"4",title:"팀원 피드백 반영",start_date:day(2),due_at:day(5),status:"MISSED",assignees:[people[1]],created_by:demoEmail,completion_criteria:["피드백 정리","수정 사항 확인"]},
+ ],"demo-empty":[]}
+const pages: Record<string,{content:string;version:number;last_saved_at:string|null;last_edited_by?:{name:string}}> = {}
+const links: Record<string,{id:string;url:string;title:string}[]> = {}
+let consentAt: string | null = null
+export async function demoRequest(path:string, init:RequestInit={}):Promise<unknown>{
+ if(init.signal?.aborted)throw new DOMException("Aborted","AbortError")
+ const body=init.body?JSON.parse(String(init.body)):{}
+ if(path==="/users/me/llm-consent"&&init.method==="PUT"){consentAt=body.agree?new Date().toISOString():null;return {llm_consent_at:consentAt}}
+ if(path==="/users/me")return {llm_consent_at:consentAt}
+ if(path==="/projects" && (!init.method||init.method==="GET"))return structuredClone(projects)
+ if(path==="/projects" && init.method==="POST"){
+  const project={id:crypto.randomUUID(),name:body.name,description:body.description,invite_code:crypto.randomUUID().slice(0,8).toUpperCase(),my_role:"LEADER",members:[people[0]],member_count:1}
+  projects.push(project);tasks[project.id]=[];return structuredClone(project)
+ }
+ if(path==="/projects/join"){
+  const project=projects.find(p=>p.invite_code===String(body.invite_code).trim().toUpperCase())
+  if(!project)throw new Error("초대 코드가 올바르지 않아요. 테스트 코드 DEMO2026 또는 EMPTY123을 입력해 주세요.")
+  return structuredClone(project)
+ }
+ const bodyMatch=path.match(/^\/projects\/([^/]+)\/tasks\/([^/]+)\/(page|links|submit)(?:\/([^/]+))?$/)
+ if(bodyMatch){
+  const [,projectId,taskId,action,linkId]=bodyMatch
+  const task=tasks[projectId]?.find(t=>t.id===taskId)
+  if(!task)throw new Error("작업을 찾을 수 없어요.")
+  if(!task.assignees.some(p=>p.email===demoEmail))throw new Error("본문 수정 권한이 없어요.")
+  const key=`${projectId}/${taskId}`
+  pages[key]??={content:"",version:0,last_saved_at:null}
+  links[key]??=[]
+  if(action==="page"&&init.method==="PUT"){
+   if(body.base_version!==pages[key].version)throw new Error("다른 팀원이 저장했어요. 최신 내용을 확인해 주세요.")
+   pages[key]={content:body.content,version:pages[key].version+1,last_saved_at:new Date().toISOString(),last_edited_by:{name:people[0].name}}
+   task.status="DRAFTING"
+   return {page:structuredClone(pages[key]),status:task.status}
+  }
+  if(action==="links"&&init.method==="POST"){
+   if(!/^https?:\/\//i.test(body.url))throw new Error("http 또는 https 주소를 입력해 주세요.")
+   const link={id:crypto.randomUUID(),url:body.url,title:body.title};links[key].push(link);task.status="DRAFTING";return structuredClone(link)
+  }
+  if(action==="links"&&init.method==="DELETE"){links[key]=links[key].filter(l=>l.id!==linkId);return null}
+  if(action==="submit"&&init.method==="POST"){
+   if(!pages[key].content.trim()&&!links[key].length)throw new Error("본문이나 참고 링크를 먼저 작성해 주세요.")
+   task.status="SUBMITTED"
+   return demoRequest(`/projects/${projectId}/tasks/${taskId}`)
+  }
+ }
+ const match=path.match(/^\/projects\/([^/]+)\/tasks(?:\/([^/]+))?$/)
+ if(match){
+  const id=decodeURIComponent(match[1]);const taskId=match[2]?decodeURIComponent(match[2]):undefined
+  const project=projects.find(p=>p.id===id)
+  if(!project||!tasks[id])throw new Error("프로젝트를 찾을 수 없어요.")
+  const permissions=(task:DemoTask)=>({can_edit:project.my_role==="LEADER"||task.created_by===demoEmail||task.assignees.some(p=>p.email===demoEmail),can_edit_body:task.assignees.some(p=>p.email===demoEmail),can_submit:task.assignees.some(p=>p.email===demoEmail),can_edit_due:project.my_role==="LEADER",can_delete:project.my_role==="LEADER"||task.created_by===demoEmail})
+  const response=(task:DemoTask)=>({...structuredClone(task),deliverable_type:task.deliverable_type||"TEXT",ai:{available:false,reason:"AI_OFF",message:"이 로컬 데모에는 AI 서버가 연결되지 않았어요.",used_today:0,daily_limit:10},ai_check:null,permissions:permissions(task),page:pages[`${id}/${task.id}`]||{content:"",version:0,last_saved_at:null},links:links[`${id}/${task.id}`]||[]})
+  if(!taskId&&(!init.method||init.method==="GET"))return tasks[id].map(response)
+  const existing=tasks[id].find(t=>t.id===taskId)
+  if(existing&&(!init.method||init.method==="GET"))return response(existing)
+  if(taskId&&!existing)throw new Error("작업을 찾을 수 없어요.")
+  if(init.method==="DELETE"&&existing){if(!permissions(existing).can_delete)throw new Error("삭제 권한이 없어요.");tasks[id]=tasks[id].filter(t=>t.id!==taskId);return null}
+  if(init.method==="POST"||init.method==="PATCH"){
+   if(existing){Object.assign(body,{title:body.title??existing.title,assignee_ids:body.assignee_ids??existing.assignees.map(p=>Number(p.id)),start_date:body.start_date??existing.start_date,deliverable_type:body.deliverable_type??existing.deliverable_type,completion_criteria:body.completion_criteria??existing.completion_criteria})}
+   if(existing&&!permissions(existing).can_edit)throw new Error("수정 권한이 없어요.")
+   if(existing&&body.due_date!==undefined&&!permissions(existing).can_edit_due)throw new Error("마감일은 조장만 수정할 수 있어요.")
+   const due=body.due_date??existing?.due_at
+   if(!body.title?.trim())throw new Error("작업명을 입력해 주세요.")
+   if(!Array.isArray(body.assignee_ids)||!body.assignee_ids.length)throw new Error("담당자는 최소 한 명이어야 해요.")
+   const assignees=project.members.filter(p=>body.assignee_ids.map(String).includes(p.id))
+   if(assignees.length!==new Set(body.assignee_ids).size)throw new Error("프로젝트 멤버만 담당자로 선택할 수 있어요.")
+   if(body.start_date>due)throw new Error("시작일은 마감일보다 늦을 수 없어요.")
+   if(existing){Object.assign(existing,{title:body.title,start_date:body.start_date,due_at:due,assignees,deliverable_type:body.deliverable_type,completion_criteria:body.completion_criteria});return response(existing)}
+   const task:DemoTask={id:crypto.randomUUID(),title:body.title,start_date:body.start_date,due_at:due,status:"NOT_STARTED",assignees,created_by:demoEmail,completion_criteria:body.completion_criteria,deliverable_type:body.deliverable_type}
+   tasks[id].push(task);return response(task)
+  }
+ }
+
+ throw new Error("테스트 모드에서 제공하지 않는 요청이에요.")
+}

@@ -215,3 +215,14 @@ textarea {
 button {
   cursor: pointer;
 }
+.task-markdown { line-height: 1.85; overflow-wrap: anywhere; }
+.task-markdown p { margin: .6em 0; }
+.task-markdown h1 { font-size: 1.8rem; font-weight: 800; margin: 1em 0 .4em; }
+.task-markdown h2 { font-size: 1.4rem; font-weight: 800; margin: 1em 0 .4em; }
+.task-markdown h3 { font-size: 1.15rem; font-weight: 700; }
+.task-markdown ul { list-style: disc; padding-left: 1.5em; }
+.task-markdown ol { list-style: decimal; padding-left: 1.5em; }
+.task-markdown blockquote { border-left: 3px solid #7367ef; padding-left: 1em; color: #718096; }
+.task-markdown pre { background: #f4f5f9; padding: 1em; border-radius: .75rem; overflow: auto; }
+.task-markdown a { color: #6c5ce7; text-decoration: underline; }
+.task-markdown hr { margin: 1.5em 0; border-color: #e2e5ed; }
