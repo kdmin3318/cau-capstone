@@ -1,36 +1,34 @@
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
-import TeamPlan from "./pages/TeamPlan";
+import { demoMode, demoEmail } from "./demoApi"
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react"
 
-type Screen = "dashboard" | "plan" | "files" | "profile";
-type AuthView = "login" | "signup";
+import TeamPlan from "./TeamPlan"
 
-type IconName =
-  | "grid"
-  | "users"
-  | "pulse"
-  | "check"
-  | "settings"
-  | "bell"
-  | "search"
-  | "arrow"
-  | "clock"
-  | "warning"
-  | "message"
-  | "chevron"
-  | "plus"
-  | "calendar"
-  | "sparkle"
-  | "menu"
-  | "folder"
-  | "upload"
-  | "user"
-  | "logout"
-  | "mail"
-  | "lock"
-  | "download"
-  | "file";
+import ProjectHome from "./ProjectHome"
 
-function Icon({ name, className = "size-5" }: { name: IconName; className?: string }) {
+import type { Project } from "./projectStore"
+import { listProjects, setAccessToken } from "./api"
+import { navigate, useRoute, returnPath } from "./router"
+
+
+type Screen = "dashboard" | "plan" | "files" | "profile"
+
+type AuthView = "login" | "signup"
+
+type IconName = "grid" | "users" | "pulse" | "check" | "settings" | "bell" | "search" | "arrow" | "clock" | "warning" | "message" | "chevron" | "plus" | "calendar" | "sparkle" | "menu" | "folder" | "upload" | "user" | "logout" | "mail" | "lock" | "download" | "file"
+
+function Icon({
+  name,
+  className = "size-5",
+}: {
+  name: IconName
+  className?: string
+}) {
   const paths: Record<IconName, ReactNode> = {
     grid: (
       <>
@@ -40,6 +38,7 @@ function Icon({ name, className = "size-5" }: { name: IconName; className?: stri
         <rect x="14" y="14" width="7" height="7" rx="2" />
       </>
     ),
+
     users: (
       <>
         <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
@@ -47,96 +46,122 @@ function Icon({ name, className = "size-5" }: { name: IconName; className?: stri
         <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
       </>
     ),
+
     pulse: <path d="M3 12h4l2.5-7 5 14 2.5-7h4" />,
+
     check: <path d="m5 12 4 4L19 6" />,
+
     settings: (
       <>
         <circle cx="12" cy="12" r="3" />
         <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21H9.6v-.1A1.7 1.7 0 0 0 8.5 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3V9.6h.1A1.7 1.7 0 0 0 4.6 8.5a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3h4v.1A1.7 1.7 0 0 0 15.5 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.12.37.34.71.63.98.3.27.68.42 1.07.42h.1v4h-.1A1.7 1.7 0 0 0 19.4 15Z" />
       </>
     ),
+
     bell: (
       <>
         <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
         <path d="M13.7 21a2 2 0 0 1-3.4 0" />
       </>
     ),
+
     search: (
       <>
         <circle cx="11" cy="11" r="7" />
         <path d="m20 20-4-4" />
       </>
     ),
+
     arrow: <path d="M5 12h14m-6-6 6 6-6 6" />,
+
     clock: (
       <>
         <circle cx="12" cy="12" r="9" />
         <path d="M12 7v5l3 2" />
       </>
     ),
+
     warning: (
       <>
         <path d="M10.3 3.8 2.4 18a2 2 0 0 0 1.8 3h15.6a2 2 0 0 0 1.8-3L13.7 3.8a2 2 0 0 0-3.4 0Z" />
         <path d="M12 9v4m0 4h.01" />
       </>
     ),
+
     message: (
       <>
         <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z" />
         <path d="M8 9h8M8 13h5" />
       </>
     ),
+
     chevron: <path d="m9 18 6-6-6-6" />,
+
     plus: <path d="M12 5v14M5 12h14" />,
+
     calendar: (
       <>
         <rect x="3" y="5" width="18" height="16" rx="3" />
         <path d="M16 3v4M8 3v4M3 10h18" />
       </>
     ),
-    sparkle: <path d="m12 3 1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5L12 3Zm6 11 .8 2.2L21 17l-2.2.8L18 20l-.8-2.2L15 17l2.2-.8L18 14Z" />,
+
+    sparkle: (
+      <path d="m12 3 1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5L12 3Zm6 11 .8 2.2L21 17l-2.2.8L18 20l-.8-2.2L15 17l2.2-.8L18 14Z" />
+    ),
+
     menu: <path d="M4 7h16M4 12h16M4 17h16" />,
+
     folder: (
       <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
     ),
+
     upload: (
       <>
         <path d="M12 16V4m-4 4 4-4 4 4" />
         <path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
       </>
     ),
+
     user: (
       <>
         <circle cx="12" cy="8" r="4" />
         <path d="M4 21a8 8 0 0 1 16 0" />
       </>
     ),
-    logout: <path d="M10 17l5-5-5-5m5 5H3m11-8h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5" />,
+
+    logout: (
+      <path d="M10 17l5-5-5-5m5 5H3m11-8h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5" />
+    ),
+
     mail: (
       <>
         <rect x="3" y="5" width="18" height="14" rx="2" />
         <path d="m3 7 9 6 9-6" />
       </>
     ),
+
     lock: (
       <>
         <rect x="4" y="10" width="16" height="11" rx="2" />
         <path d="M8 10V7a4 4 0 0 1 8 0v3" />
       </>
     ),
+
     download: (
       <>
         <path d="M12 4v12m-4-4 4 4 4-4" />
         <path d="M4 20h16" />
       </>
     ),
+
     file: (
       <>
         <path d="M6 2h8l4 4v16H6Z" />
         <path d="M14 2v5h5M9 13h6M9 17h4" />
       </>
     ),
-  };
+  }
 
   return (
     <svg
@@ -151,89 +176,61 @@ function Icon({ name, className = "size-5" }: { name: IconName; className?: stri
     >
       {paths[name]}
     </svg>
-  );
+  )
 }
-
-const teamMembers = [
-  {
-    name: "김민준",
-    role: "프론트엔드",
-    avatar: "민",
-    avatarClass: "bg-avatar-blue text-avatar-blue-text",
-    status: "순항",
-    statusClass: "bg-success-soft text-success",
-    task: "대시보드 UI 구현",
-    activity: "12분 전",
-    progress: 82,
-    progressClass: "w-progress-82",
-    bar: "bg-brand",
-  },
-  {
-    name: "이서연",
-    role: "프로덕트 디자인",
-    avatar: "서",
-    avatarClass: "bg-avatar-purple text-avatar-purple-text",
-    status: "확인 필요",
-    statusClass: "bg-warning-soft text-warning",
-    task: "온보딩 플로우",
-    activity: "1일 전",
-    progress: 45,
-    progressClass: "w-progress-45",
-    bar: "bg-warning",
-  },
-  {
-    name: "박지훈",
-    role: "백엔드",
-    avatar: "지",
-    avatarClass: "bg-avatar-green text-avatar-green-text",
-    status: "순항",
-    statusClass: "bg-success-soft text-success",
-    task: "알림 API 연동",
-    activity: "38분 전",
-    progress: 68,
-    progressClass: "w-progress-68",
-    bar: "bg-brand",
-  },
-  {
-    name: "최유진",
-    role: "기획 · PM",
-    avatar: "유",
-    avatarClass: "bg-avatar-orange text-avatar-orange-text",
-    status: "지연",
-    statusClass: "bg-danger-soft text-danger",
-    task: "사용자 인터뷰 정리",
-    activity: "3일 전",
-    progress: 24,
-    progressClass: "w-progress-24",
-    bar: "bg-danger",
-  },
-];
 
 function Sidebar({
   open,
+
   onClose,
+
   active,
+
   onNavigate,
+
   onLogout,
+
+  projects,
+  project,
+  onSelect,
+  onHome,
 }: {
-  open: boolean;
-  onClose: () => void;
-  active: Screen;
-  onNavigate: (screen: Screen) => void;
-  onLogout: () => void;
+  open: boolean
+
+  onClose: () => void
+
+  active: Screen
+
+  onNavigate: (screen: Screen) => void
+
+  onLogout: () => void
+
+  projects: Project[]
+
+  project: Project
+
+  onSelect: (project: Project) => void
+
+  onHome: () => void
 }) {
   const navItems: {
-    label: string;
-    icon: IconName;
-    screen: Screen;
-    badge?: string;
+    label: string
+
+    icon: IconName
+
+    screen: Screen
+
+    badge?: string
   }[] = [
-    { label: "대시보드", icon: "grid", screen: "dashboard" },
-    { label: "팀 계획표", icon: "calendar", screen: "plan" },
-    { label: "팀 파일함", icon: "folder", screen: "files" },
+
+
+    { label: "팀 홈", icon: "calendar", screen: "plan" },
+
+
+
     { label: "내 프로필", icon: "user", screen: "profile" },
-    { label: "체크인", icon: "check", screen: "dashboard", badge: "3" },
-  ];
+
+  ]
 
   return (
     <>
@@ -244,7 +241,7 @@ function Sidebar({
         />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-sidebar flex-col border-r border-line bg-white px-4 py-6 transition-transform lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-sidebar flex-col border-r border-line bg-white px-4 py-6 overflow-y-auto shrink-0 transition-transform lg:static lg:translate-x-0 ${
           open ? "translate-x-0" : "-translate-x-full"
         }`}
       >
@@ -253,21 +250,63 @@ function Sidebar({
             <Icon name="pulse" className="size-6" />
           </div>
           <div>
-            <div className="text-lg font-extrabold tracking-tight text-ink">팀온</div>
-            <div className="text-xs font-medium text-muted">Team, always on.</div>
+            <div className="text-lg font-extrabold tracking-tight text-ink">
+              팀온
+            </div>
+            <div className="text-xs font-medium text-muted">
+              Team, always on.
+            </div>
           </div>
         </div>
 
-        <nav className="mt-10 space-y-1.5">
+        <div className="mt-8 border-b border-line pb-4">
+          <button
+            onClick={onHome}
+            className="w-full rounded-xl px-3 py-3 text-left text-sm font-bold text-muted hover:bg-surface"
+          >
+            ← 전체 프로젝트
+          </button>
+          <p className="px-3 py-3 text-xs font-bold text-muted">
+            내 프로젝트 · {projects.length}
+          </p>
+          <div className="max-h-52 space-y-1 overflow-y-auto">
+            {projects.map((item) => (
+              <button
+                key={item.id}
+                onClick={() => {
+                  onSelect(item)
+                  onClose()
+                }}
+                aria-current={item.id === project.id ? "page" : undefined}
+                className={`flex w-full items-center gap-2 rounded-xl px-3 py-3 text-left text-sm font-bold ${
+                  item.id === project.id
+                    ? "bg-brand-soft text-brand"
+                    : "text-muted hover:bg-surface"
+                }`}
+              >
+                <Icon name="folder" className="size-4 shrink-0" />
+                <span className="truncate">{item.name}</span>
+              </button>
+            ))}
+          </div>
+          <button
+            onClick={onHome}
+            className="mt-2 w-full rounded-xl border border-dashed border-line px-3 py-3 text-sm font-bold text-brand"
+          >
+            + 프로젝트 추가
+          </button>
+        </div>
+        <nav className="mt-4 space-y-1.5">
           {navItems.map((item) => (
             <button
               key={item.label}
               onClick={() => {
-                onNavigate(item.screen);
-                onClose();
+                onNavigate(item.screen)
+
+                onClose()
               }}
               className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold transition ${
-                active === item.screen && item.label !== "체크인"
+                active === item.screen
                   ? "bg-brand-soft text-brand"
                   : "text-muted hover:bg-surface hover:text-ink"
               }`}
@@ -305,59 +344,85 @@ function Sidebar({
         </button>
       </aside>
     </>
-  );
+  )
 }
 
 function StatCard({
   icon,
+
   iconClass,
+
   label,
+
   value,
+
   suffix,
+
   change,
+
   changeClass,
 }: {
-  icon: IconName;
-  iconClass: string;
-  label: string;
-  value: string;
-  suffix?: string;
-  change: string;
-  changeClass: string;
+  icon: IconName
+
+  iconClass: string
+
+  label: string
+
+  value: string
+
+  suffix?: string
+
+  change: string
+
+  changeClass: string
 }) {
   return (
     <article className="rounded-card border border-line bg-white p-5 shadow-card">
       <div className="flex items-start justify-between">
-        <div className={`grid size-10 place-items-center rounded-xl ${iconClass}`}>
+        <div
+          className={`grid size-10 place-items-center rounded-xl ${iconClass}`}
+        >
           <Icon name={icon} className="size-5" />
         </div>
-        <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${changeClass}`}>
+        <span
+          className={`rounded-full px-2.5 py-1 text-xs font-bold ${changeClass}`}
+        >
           {change}
         </span>
       </div>
       <p className="mt-5 text-sm font-semibold text-muted">{label}</p>
       <p className="mt-1 text-3xl font-extrabold tracking-tight text-ink">
         {value}
-        {suffix && <span className="ml-1 text-base font-bold text-muted">{suffix}</span>}
+        {suffix && (
+          <span className="ml-1 text-base font-bold text-muted">{suffix}</span>
+        )}
       </p>
     </article>
-  );
+  )
 }
 
 function AuthPage({
   view,
+
   onChangeView,
+
   onSuccess,
 }: {
-  view: AuthView;
-  onChangeView: (view: AuthView) => void;
-  onSuccess: () => void;
+  view: AuthView
+
+  onChangeView: (view: AuthView) => void
+
+  onSuccess: (email: string) => void
 }) {
-  const isLogin = view === "login";
+  const isLogin = view === "login"
+
   const handleSubmit = (event: FormEvent) => {
-    event.preventDefault();
-    onSuccess();
-  };
+    event.preventDefault()
+
+    const data = new FormData(event.currentTarget as HTMLFormElement)
+
+    onSuccess(String(data.get("email")).trim().toLowerCase())
+  }
 
   return (
     <div className="min-h-screen bg-canvas p-4 md:p-6">
@@ -371,7 +436,9 @@ function AuthPage({
             </div>
             <div>
               <p className="text-xl font-extrabold tracking-tight">팀온</p>
-              <p className="text-xs font-medium text-white/50">Team, always on.</p>
+              <p className="text-xs font-medium text-white/50">
+                Team, always on.
+              </p>
             </div>
           </div>
           <div className="relative my-auto max-w-auth-copy">
@@ -385,22 +452,29 @@ function AuthPage({
               끝까지 함께해요.
             </h1>
             <p className="mt-5 text-base leading-relaxed text-white/60">
-              부담 없는 체크인과 위험 신호로 팀 프로젝트의 갑작스러운 이탈을 예방하세요.
+              작업과 일정을 한곳에서 공유하고 팀 프로젝트를 함께 완성하세요.
             </p>
             <div className="mt-10 grid grid-cols-3 gap-3">
               {[
-                ["92%", "체크인 참여율"],
+                ["한곳에", "작업과 일정"],
+
                 ["4.8점", "팀 만족도"],
+
                 ["-37%", "응답 지연"],
               ].map(([value, label]) => (
-                <div key={label} className="rounded-2xl border border-white/10 bg-white/5 p-4">
+                <div
+                  key={label}
+                  className="rounded-2xl border border-white/10 bg-white/5 p-4"
+                >
                   <p className="text-xl font-extrabold">{value}</p>
                   <p className="mt-1 text-xs text-white/45">{label}</p>
                 </div>
               ))}
             </div>
           </div>
-          <p className="relative text-xs text-white/35">감시보다 연결을, 독촉보다 이해를.</p>
+          <p className="relative text-xs text-white/35">
+            감시보다 연결을, 독촉보다 이해를.
+          </p>
         </section>
 
         <section className="flex items-center justify-center px-6 py-10 md:px-14">
@@ -409,7 +483,9 @@ function AuthPage({
               <div className="grid size-10 place-items-center rounded-logo bg-brand text-white shadow-brand">
                 <Icon name="pulse" className="size-5" />
               </div>
-              <p className="text-xl font-extrabold tracking-tight text-ink">팀온</p>
+              <p className="text-xl font-extrabold tracking-tight text-ink">
+                팀온
+              </p>
             </div>
             <div>
               <p className="text-sm font-extrabold text-brand">
@@ -428,7 +504,9 @@ function AuthPage({
             <form className="mt-8 space-y-4" onSubmit={handleSubmit}>
               {!isLogin && (
                 <label className="block">
-                  <span className="mb-2 block text-sm font-bold text-ink">이름</span>
+                  <span className="mb-2 block text-sm font-bold text-ink">
+                    이름
+                  </span>
                   <div className="flex items-center gap-3 rounded-xl border border-line bg-white px-4 py-3 focus-within:border-brand focus-within:ring-4 focus-within:ring-brand-soft">
                     <Icon name="user" className="size-5 text-muted" />
                     <input
@@ -440,11 +518,14 @@ function AuthPage({
                 </label>
               )}
               <label className="block">
-                <span className="mb-2 block text-sm font-bold text-ink">이메일</span>
+                <span className="mb-2 block text-sm font-bold text-ink">
+                  이메일
+                </span>
                 <div className="flex items-center gap-3 rounded-xl border border-line bg-white px-4 py-3 focus-within:border-brand focus-within:ring-4 focus-within:ring-brand-soft">
                   <Icon name="mail" className="size-5 text-muted" />
                   <input
                     required
+                    name="email"
                     type="email"
                     className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
                     placeholder="name@example.com"
@@ -452,7 +533,9 @@ function AuthPage({
                 </div>
               </label>
               <label className="block">
-                <span className="mb-2 block text-sm font-bold text-ink">비밀번호</span>
+                <span className="mb-2 block text-sm font-bold text-ink">
+                  비밀번호
+                </span>
                 <div className="flex items-center gap-3 rounded-xl border border-line bg-white px-4 py-3 focus-within:border-brand focus-within:ring-4 focus-within:ring-brand-soft">
                   <Icon name="lock" className="size-5 text-muted" />
                   <input
@@ -464,25 +547,8 @@ function AuthPage({
                   />
                 </div>
               </label>
-              {!isLogin && (
-                <label className="block">
-                  <span className="mb-2 block text-sm font-bold text-ink">팀 이름</span>
-                  <div className="flex items-center gap-3 rounded-xl border border-line bg-white px-4 py-3 focus-within:border-brand focus-within:ring-4 focus-within:ring-brand-soft">
-                    <Icon name="users" className="size-5 text-muted" />
-                    <input
-                      required
-                      className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
-                      placeholder="예: 사이드 프로젝트 팀"
-                    />
-                  </div>
-                </label>
-              )}
               {isLogin && (
-                <div className="flex items-center justify-between text-xs">
-                  <label className="flex items-center gap-2 font-semibold text-muted">
-                    <input type="checkbox" className="size-4 accent-brand" />
-                    로그인 유지
-                  </label>
+                <div className="flex items-center justify-end text-xs">
                   <button type="button" className="font-bold text-brand">
                     비밀번호 찾기
                   </button>
@@ -506,33 +572,42 @@ function AuthPage({
         </section>
       </div>
     </div>
-  );
+  )
 }
 
 type TeamFile = {
-  id: number;
-  name: string;
-  size: string;
-  owner: string;
-  date: string;
-  type: string;
-};
+  id: number
+
+  name: string
+
+  size: string
+
+  owner: string
+
+  date: string
+
+  type: string
+}
 
 function FilesPage({
   files,
+
   onUpload,
 }: {
-  files: TeamFile[];
-  onUpload: (files: FileList | null) => void;
+  files: TeamFile[]
+
+  onUpload: (files: FileList | null) => void
 }) {
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null)
 
   return (
     <div className="mx-auto max-w-dashboard px-5 py-7 md:px-8 md:py-9">
       <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <p className="mb-2 text-sm font-bold text-brand">TEAM FILES</p>
-          <h1 className="text-3xl font-extrabold tracking-tight text-ink md:text-4xl">팀 파일함</h1>
+          <h1 className="text-3xl font-extrabold tracking-tight text-ink md:text-4xl">
+            팀 파일함
+          </h1>
           <p className="mt-2 text-sm font-medium text-muted md:text-base">
             팀에 필요한 자료를 한곳에서 안전하게 공유하세요.
           </p>
@@ -543,8 +618,9 @@ function FilesPage({
           multiple
           className="hidden"
           onChange={(event) => {
-            onUpload(event.target.files);
-            event.target.value = "";
+            onUpload(event.target.files)
+
+            event.target.value = ""
           }}
         />
         <button
@@ -562,15 +638,21 @@ function FilesPage({
         <div className="mx-auto grid size-12 place-items-center rounded-2xl bg-white text-brand shadow-sm">
           <Icon name="upload" className="size-6" />
         </div>
-        <h2 className="mt-4 text-base font-extrabold text-ink">파일을 선택해 업로드하세요</h2>
-        <p className="mt-1 text-sm text-muted">문서, 이미지, 압축 파일 등 여러 파일을 한 번에 추가할 수 있어요.</p>
+        <h2 className="mt-4 text-base font-extrabold text-ink">
+          파일을 선택해 업로드하세요
+        </h2>
+        <p className="mt-1 text-sm text-muted">
+          문서, 이미지, 압축 파일 등 여러 파일을 한 번에 추가할 수 있어요.
+        </p>
       </section>
 
       <section className="mt-5 overflow-hidden rounded-card border border-line bg-white shadow-card">
         <div className="flex items-center justify-between border-b border-line px-5 py-4 md:px-6">
           <div>
             <h2 className="text-lg font-extrabold text-ink">최근 파일</h2>
-            <p className="mt-1 text-xs text-muted">총 {files.length}개의 파일</p>
+            <p className="mt-1 text-xs text-muted">
+              총 {files.length}개의 파일
+            </p>
           </div>
           <div className="rounded-full bg-success-soft px-3 py-1.5 text-xs font-bold text-success">
             1.2 GB 여유
@@ -583,6 +665,11 @@ function FilesPage({
           <span>크기</span>
           <span />
         </div>
+        {files.length === 0 && (
+          <p className="p-8 text-center text-sm text-muted">
+            아직 공유한 파일이 없어요.
+          </p>
+        )}
         {files.map((file) => (
           <div
             key={file.id}
@@ -593,31 +680,40 @@ function FilesPage({
                 <Icon name="file" className="size-5" />
               </div>
               <div className="min-w-0">
-                <p className="truncate text-sm font-extrabold text-ink">{file.name}</p>
-                <p className="mt-0.5 text-xs font-bold uppercase text-muted">{file.type}</p>
+                <p className="truncate text-sm font-extrabold text-ink">
+                  {file.name}
+                </p>
+                <p className="mt-0.5 text-xs font-bold uppercase text-muted">
+                  {file.type}
+                </p>
               </div>
             </div>
             <p className="text-sm font-semibold text-muted">{file.owner}</p>
             <p className="text-sm text-muted">{file.date}</p>
             <p className="text-sm text-muted">{file.size}</p>
-            <button aria-label={`${file.name} 다운로드`} className="grid size-9 place-items-center rounded-lg text-muted hover:bg-brand-soft hover:text-brand">
+            <button
+              aria-label={`${file.name} 다운로드`}
+              className="grid size-9 place-items-center rounded-lg text-muted hover:bg-brand-soft hover:text-brand"
+            >
               <Icon name="download" className="size-4" />
             </button>
           </div>
         ))}
       </section>
     </div>
-  );
+  )
 }
 
 function ProfilePage() {
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState(false)
 
   return (
     <div className="mx-auto max-w-profile px-5 py-7 md:px-8 md:py-9">
       <div>
         <p className="mb-2 text-sm font-bold text-brand">MY PROFILE</p>
-        <h1 className="text-3xl font-extrabold tracking-tight text-ink md:text-4xl">내 프로필</h1>
+        <h1 className="text-3xl font-extrabold tracking-tight text-ink md:text-4xl">
+          내 프로필
+        </h1>
         <p className="mt-2 text-sm font-medium text-muted md:text-base">
           팀원에게 보여지는 정보와 나의 협업 방식을 관리하세요.
         </p>
@@ -634,19 +730,15 @@ function ProfilePage() {
             </button>
           </div>
           <h2 className="mt-5 text-xl font-extrabold text-ink">김민준</h2>
-          <p className="mt-1 text-sm text-muted">프론트엔드 개발자</p>
           <span className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-success-soft px-3 py-1.5 text-xs font-bold text-success">
             <span className="size-2 rounded-full bg-success" /> 활동 중
           </span>
-          <div className="mt-6 grid grid-cols-2 border-t border-line pt-5">
-            <div className="border-r border-line">
+          <div className="mt-6 border-t border-line pt-5">
+            <div>
               <p className="text-xl font-extrabold text-ink">24</p>
               <p className="mt-1 text-xs text-muted">완료한 작업</p>
             </div>
-            <div>
-              <p className="text-xl font-extrabold text-ink">92%</p>
-              <p className="mt-1 text-xs text-muted">체크인 참여</p>
-            </div>
+
           </div>
         </aside>
 
@@ -654,7 +746,9 @@ function ProfilePage() {
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-lg font-extrabold text-ink">기본 정보</h2>
-              <p className="mt-1 text-sm text-muted">팀원들이 나를 이해하는 데 도움이 돼요.</p>
+              <p className="mt-1 text-sm text-muted">
+                팀원들이 나를 이해하는 데 도움이 돼요.
+              </p>
             </div>
             {saved && (
               <span className="rounded-full bg-success-soft px-3 py-1.5 text-xs font-bold text-success">
@@ -665,19 +759,25 @@ function ProfilePage() {
           <form
             className="mt-6 grid gap-5 md:grid-cols-2"
             onSubmit={(event) => {
-              event.preventDefault();
-              setSaved(true);
-              window.setTimeout(() => setSaved(false), 2000);
+              event.preventDefault()
+
+              setSaved(true)
+
+              window.setTimeout(() => setSaved(false), 2000)
             }}
           >
             {[
               ["이름", "김민준"],
-              ["직무", "프론트엔드 개발자"],
+
+
               ["이메일", "minjun@teamon.kr"],
+
               ["연락 가능 시간", "평일 10:00 - 22:00"],
             ].map(([label, value]) => (
               <label key={label} className="block">
-                <span className="mb-2 block text-sm font-bold text-ink">{label}</span>
+                <span className="mb-2 block text-sm font-bold text-ink">
+                  {label}
+                </span>
                 <input
                   defaultValue={value}
                   className="w-full rounded-xl border border-line bg-white px-4 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand-soft"
@@ -685,7 +785,9 @@ function ProfilePage() {
               </label>
             ))}
             <label className="block md:col-span-2">
-              <span className="mb-2 block text-sm font-bold text-ink">한 줄 소개</span>
+              <span className="mb-2 block text-sm font-bold text-ink">
+                한 줄 소개
+              </span>
               <textarea
                 defaultValue="빠른 공유와 솔직한 피드백을 좋아해요. 막히는 일이 있다면 편하게 알려주세요!"
                 rows={3}
@@ -701,238 +803,65 @@ function ProfilePage() {
         </section>
       </div>
     </div>
-  );
+  )
 }
 
-function DashboardSchedule({ onOpenTask }: { onOpenTask: (taskId?: number) => void }) {
-  const [view, setView] = useState<"calendar" | "gantt">("calendar");
-  const weeks = [
-    {
-      label: "전주",
-      range: "3월 10일 – 16일",
-      dates: ["10", "11", "12", "13", "14", "15", "16"],
-      events: [
-        { id: 2, date: "12", title: "인터뷰 질문지 작성", owner: "최유진", color: "bg-success-soft text-success" },
-        { id: 5, date: "14", title: "랜딩 페이지 시안", owner: "이서연", color: "bg-brand-soft text-brand" },
-      ],
-    },
-    {
-      label: "이번 주",
-      range: "3월 17일 – 23일",
-      dates: ["17", "18", "19", "20", "21", "22", "23"],
-      events: [
-        { id: 2, date: "19", title: "사용자 인터뷰 정리", owner: "최유진", color: "bg-danger-soft text-danger" },
-        { id: 1, date: "21", title: "경쟁 서비스 조사", owner: "김민준", color: "bg-brand-soft text-brand" },
-        { id: 3, date: "22", title: "온보딩 와이어프레임", owner: "이서연", color: "bg-brand-soft text-brand" },
-        { id: 4, date: "23", title: "알림 API 명세", owner: "박지훈", color: "bg-surface text-muted" },
-      ],
-    },
-    {
-      label: "다음 주",
-      range: "3월 24일 – 30일",
-      dates: ["24", "25", "26", "27", "28", "29", "30"],
-      events: [
-        { id: 6, date: "25", title: "주간 데모 영상", owner: "김민준", color: "bg-brand-soft text-brand" },
-        { id: 4, date: "27", title: "알림 기능 QA", owner: "박지훈", color: "bg-warning-soft text-warning" },
-      ],
-    },
-  ];
-  const days = ["월", "화", "수", "목", "금", "토", "일"];
-  const allDates = weeks.flatMap((item) => item.dates);
-  const ganttRows = [
-    { id: 2, title: "인터뷰 질문지 작성", owner: "최유진", status: "완료", bar: "dashboard-bar-a bg-success" },
-    { id: 5, title: "랜딩 페이지 시안", owner: "이서연", status: "완료", bar: "dashboard-bar-b bg-success" },
-    { id: 2, title: "사용자 인터뷰 정리", owner: "최유진", status: "보완 필요", bar: "dashboard-bar-c bg-danger" },
-    { id: 1, title: "경쟁 서비스 시장 조사", owner: "김민준", status: "진행 중 · 82%", bar: "dashboard-bar-d bg-brand" },
-    { id: 3, title: "온보딩 와이어프레임", owner: "이서연", status: "진행 중 · 45%", bar: "dashboard-bar-e bg-warning" },
-    { id: 4, title: "알림 API 명세", owner: "박지훈", status: "시작 전", bar: "dashboard-bar-f bg-muted" },
-  ];
+function ProjectWorkspace({
+  email,
+  project,
+  projects,
+  onSelect,
+  onHome,
+  onLogout,
+  screen, setScreen, taskId,
+}: {
+  screen: Screen
+  setScreen: (screen: Screen) => void
+  taskId?: string
+  email: string
+  project: Project
+  projects: Project[]
+  onSelect: (project: Project) => void
+  onHome: () => void
+  onLogout: () => void
+}) {
+  const [inviteOpen, setInviteOpen] = useState(false)
 
-  return (
-    <section className="mt-4 overflow-hidden rounded-card border border-line bg-white shadow-card">
-      <div className="flex flex-col gap-4 border-b border-line p-5 md:flex-row md:items-center md:justify-between md:px-6">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="grid size-8 place-items-center rounded-lg bg-brand-soft text-brand">
-              <Icon name="calendar" className="size-4" />
-            </span>
-            <h2 className="text-lg font-extrabold text-ink">프로젝트 일정</h2>
-          </div>
-          <p className="mt-2 text-sm text-muted">전주부터 다음 주까지 일정과 작업 흐름을 확인하세요.</p>
-        </div>
-        <div className="flex w-fit rounded-xl bg-surface p-1">
-          {(["calendar", "gantt"] as const).map((item) => (
-            <button
-              key={item}
-              onClick={() => setView(item)}
-              className={`rounded-lg px-4 py-2 text-xs font-extrabold ${
-                view === item ? "bg-white text-ink shadow-sm" : "text-muted"
-              }`}
-            >
-              {item === "calendar" ? "달력" : "간트"}
-            </button>
-          ))}
-        </div>
-      </div>
+  const [copyStatus, setCopyStatus] = useState("")
 
-      <div className="flex flex-col gap-3 border-b border-line px-5 py-3 md:flex-row md:items-center md:justify-between md:px-6">
-        <div>
-          <p className="text-sm font-extrabold text-ink">3월 10일 – 30일</p>
-          <p className="mt-1 text-xs text-muted">전주부터 다음 주까지 한 번에 표시하고 있어요.</p>
-        </div>
-        <span className="w-fit rounded-full bg-brand-soft px-3 py-1.5 text-xs font-extrabold text-brand">3주 전체</span>
-      </div>
 
-      {view === "calendar" ? (
-        <div className="overflow-x-auto">
-          <div className="min-w-dashboard-calendar">
-            {weeks.map((calendarWeek) => (
-              <div key={calendarWeek.label} className="border-b border-line last:border-b-0">
-                <div className="border-b border-line bg-surface/40 px-4 py-2">
-                  <span className="text-xs font-extrabold text-ink">{calendarWeek.label}</span>
-                  <span className="ml-2 text-xs font-semibold text-muted">{calendarWeek.range}</span>
-                </div>
-                <div className="grid grid-cols-7">
-                  {calendarWeek.dates.map((date, index) => {
-                    const events = calendarWeek.events.filter((event) => event.date === date);
-                    const isToday = calendarWeek.label === "이번 주" && date === "18";
-                    return (
-                      <div key={`${calendarWeek.label}-${date}`} className={`min-h-dashboard-day border-r border-line p-2.5 last:border-0 ${isToday ? "bg-brand-soft/30" : ""}`}>
-                        <div className="mb-2 flex items-center justify-between">
-                          <span className={`text-xs font-semibold ${index >= 5 ? "text-danger" : "text-muted"}`}>{days[index]}</span>
-                          <span className={`grid size-7 place-items-center rounded-full text-xs font-extrabold ${isToday ? "bg-brand text-white" : "text-ink"}`}>{date}</span>
-                        </div>
-                        <div className="space-y-1.5">
-                          {events.map((event) => (
-                            <button
-                              key={`${date}-${event.id}`}
-                              onClick={() => onOpenTask(event.id)}
-                              className={`w-full rounded-lg p-2 text-left ${event.color}`}
-                            >
-                              <span className="block truncate text-xs font-extrabold">{event.title}</span>
-                              <span className="mt-1 block truncate text-tiny font-semibold opacity-70">{event.owner}</span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : (
-        <div className="overflow-x-auto">
-          <div className="min-w-dashboard-gantt">
-            <div className="grid grid-cols-dashboard-gantt border-b border-line bg-surface/70">
-              <div className="row-span-2 flex items-center border-r border-line px-5 text-xs font-bold text-muted">작업</div>
-              {weeks.map((item) => (
-                <div key={item.label} className="col-span-7 border-b border-r border-line py-2 text-center last:border-r-0">
-                  <span className="text-xs font-extrabold text-ink">{item.label}</span>
-                  <span className="ml-2 text-tiny font-semibold text-muted">{item.range}</span>
-                </div>
-              ))}
-              {allDates.map((date, index) => (
-                <div
-                  key={`${date}-${index}`}
-                  className={`border-r border-line py-2 text-center text-xs font-bold last:border-r-0 ${
-                    date === "18" ? "bg-brand-soft text-brand" : index % 7 >= 5 ? "text-danger" : "text-muted"
-                  }`}
-                >
-                  <span className="mr-1 text-tiny font-semibold">{days[index % 7]}</span>{date}
-                </div>
-              ))}
-            </div>
-            {ganttRows.map((item) => (
-              <button
-                key={`${item.id}-${item.title}`}
-                onClick={() => onOpenTask(item.id)}
-                className="grid w-full grid-cols-dashboard-gantt border-b border-line text-left last:border-0 hover:bg-surface/30"
-              >
-                <span className="border-r border-line px-5 py-3">
-                  <span className="block truncate text-sm font-bold text-ink">{item.title}</span>
-                  <span className="mt-1 block text-xs text-muted">{item.owner}</span>
-                </span>
-                <span className="relative col-span-21 grid grid-cols-21 items-center">
-                  {allDates.map((date, index) => (
-                    <span key={`${date}-${index}`} className={`h-full border-r border-line/70 last:border-0 ${date === "18" ? "bg-brand-soft/35" : ""}`} />
-                  ))}
-                  <span className={`dashboard-gantt-bar z-10 mx-1 flex h-8 min-w-0 items-center gap-2 rounded-lg px-3 text-white shadow-sm ${item.bar}`}>
-                    <span className="truncate text-xs font-extrabold">{item.title}</span>
-                    <span className="ml-auto shrink-0 text-tiny font-bold text-white/75">{item.owner} · {item.status}</span>
-                  </span>
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
 
-      <div className="flex items-center justify-between border-t border-line bg-surface/40 px-5 py-3 md:px-6">
-        <p className="text-xs font-semibold text-muted">
-          3주 전체 일정 · 오늘 3월 18일
-        </p>
-        <button onClick={() => onOpenTask()} className="flex items-center gap-1 text-xs font-extrabold text-brand">
-          전체 일정 보기 <Icon name="chevron" className="size-3.5" />
-        </button>
-      </div>
-    </section>
-  );
-}
+  const [sidebarOpen, setSidebarOpen] = useState(false)
 
-function App() {
-  const [authenticated, setAuthenticated] = useState(false);
-  const [authView, setAuthView] = useState<AuthView>("login");
-  const [screen, setScreen] = useState<Screen>("dashboard");
-  const [planTaskId, setPlanTaskId] = useState<number | undefined>();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [checkedIn, setCheckedIn] = useState(false);
-  const [filter, setFilter] = useState("전체");
-  const [files, setFiles] = useState<TeamFile[]>([
-    { id: 1, name: "팀온_서비스기획서_v3.pdf", size: "4.8 MB", owner: "최유진", date: "오늘 10:24", type: "PDF" },
-    { id: 2, name: "온보딩_와이어프레임.fig", size: "18.2 MB", owner: "이서연", date: "어제 18:42", type: "FIG" },
-    { id: 3, name: "API_명세서.docx", size: "1.3 MB", owner: "박지훈", date: "3월 16일", type: "DOCX" },
-    { id: 4, name: "사용자_인터뷰_결과.zip", size: "32.6 MB", owner: "최유진", date: "3월 15일", type: "ZIP" },
-  ]);
-
-  const visibleMembers = teamMembers.filter((member) => {
-    if (filter === "전체") return true;
-    if (filter === "주의 필요") return member.status !== "순항";
-    return member.status === "순항";
-  });
+  const [files, setFiles] = useState<TeamFile[]>([])
 
   const handleUpload = (selectedFiles: FileList | null) => {
-    if (!selectedFiles?.length) return;
+    if (!selectedFiles?.length) return
+
     const uploaded = Array.from(selectedFiles).map((file, index) => {
-      const extension = file.name.split(".").pop()?.toUpperCase() || "FILE";
+      const extension = file.name.split(".").pop()?.toUpperCase() || "FILE"
+
       const size =
         file.size >= 1024 * 1024
           ? `${(file.size / 1024 / 1024).toFixed(1)} MB`
-          : `${Math.max(1, Math.round(file.size / 1024))} KB`;
+          : `${Math.max(1, Math.round(file.size / 1024))} KB`
+
       return {
         id: Date.now() + index,
-        name: file.name,
-        size,
-        owner: "김민준",
-        date: "방금 전",
-        type: extension,
-      };
-    });
-    setFiles((current) => [...uploaded, ...current]);
-  };
 
-  if (!authenticated) {
-    return (
-      <AuthPage
-        view={authView}
-        onChangeView={setAuthView}
-        onSuccess={() => {
-          setAuthenticated(true);
-          setScreen("dashboard");
-        }}
-      />
-    );
+        name: file.name,
+
+        size,
+
+        owner: email,
+
+        date: "방금 전",
+
+        type: extension,
+      }
+    })
+
+    setFiles((current) => [...uploaded, ...current])
   }
 
   return (
@@ -942,13 +871,14 @@ function App() {
         onClose={() => setSidebarOpen(false)}
         active={screen}
         onNavigate={(nextScreen) => {
-          setPlanTaskId(undefined);
-          setScreen(nextScreen);
+
+          setScreen(nextScreen)
         }}
-        onLogout={() => {
-          setAuthenticated(false);
-          setAuthView("login");
-        }}
+        onLogout={onLogout}
+        project={project}
+        projects={projects}
+        onSelect={onSelect}
+        onHome={onHome}
       />
 
       <main className="min-w-0 flex-1">
@@ -960,15 +890,36 @@ function App() {
           >
             <Icon name="menu" />
           </button>
-          <div>
-            <p className="text-sm font-bold text-ink">
-              {screen === "dashboard" ? "사이드 프로젝트 팀" : screen === "plan" ? "팀 계획표" : screen === "files" ? "팀 파일함" : "내 프로필"}
+          <div className="min-w-0 pr-2">
+            <p className="truncate text-sm font-bold text-ink">
+              {screen === "dashboard"
+                ? project.name
+                : screen === "plan"
+                  ? "팀 계획표"
+                  : screen === "files"
+                    ? "팀 파일함"
+                    : "내 프로필"}
             </p>
             <p className="hidden text-xs text-muted sm:block">
-              {screen === "dashboard" ? "오늘도 함께, 한 걸음씩" : screen === "plan" ? "작업과 마감을 함께 관리해요" : screen === "files" ? "자료를 한곳에서 공유해요" : "나의 협업 정보를 관리해요"}
+              {screen === "dashboard"
+                ? "오늘도 함께, 한 걸음씩"
+                : screen === "plan"
+                  ? "작업과 마감을 함께 관리해요"
+                  : screen === "files"
+                    ? "자료를 한곳에서 공유해요"
+                    : "나의 협업 정보를 관리해요"}
             </p>
           </div>
           <div className="ml-auto flex items-center gap-2">
+            <button
+              onClick={() => {
+                setCopyStatus("")
+                setInviteOpen(true)
+              }}
+              className="shrink-0 rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-white hover:bg-brand-hover"
+            >
+              팀원 초대
+            </button>
             <label className="hidden items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 md:flex">
               <Icon name="search" className="size-4 text-muted" />
               <input
@@ -993,253 +944,232 @@ function App() {
           </div>
         </header>
 
-        <div className={`mx-auto max-w-dashboard px-5 py-7 md:px-8 md:py-9 ${screen === "dashboard" ? "" : "hidden"}`}>
-          <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-            <div>
-              <p className="mb-2 flex items-center gap-2 text-sm font-bold text-brand">
-                <span className="inline-block size-2 rounded-full bg-success" />
-                팀은 지금 연결되어 있어요
-              </p>
-              <h1 className="text-3xl font-extrabold tracking-tight text-ink md:text-4xl">
-                좋은 아침이에요, 민준님
-              </h1>
-              <p className="mt-2 text-sm font-medium text-muted md:text-base">
-                3월 18일 화요일 · 오늘 확인할 신호가 2개 있어요.
-              </p>
+        {screen === "dashboard" && (
+          <div className="mx-auto max-w-dashboard px-5 py-7 md:px-8 md:py-9">
+            <p className="text-sm font-bold text-brand">PROJECT HOME</p>
+            <h1 className="mt-2 break-words text-3xl font-extrabold">
+              {project.name}
+            </h1>
+            <p className="mt-3 whitespace-pre-wrap break-words text-muted">
+              {project.description ||
+                "함께 목표를 정하고 첫 작업을 시작해 보세요."}
+            </p>
+            <div className="mt-7 grid gap-4 sm:grid-cols-2">
+              <StatCard
+                icon="users"
+                iconClass="bg-brand-soft text-brand"
+                label="참여 중인 팀원"
+                value={String(project.memberCount)}
+                suffix="명"
+                change="함께해요"
+                changeClass="bg-brand-soft text-brand"
+              />
+              <StatCard
+                icon="folder"
+                iconClass="bg-success-soft text-success"
+                label="공유한 파일"
+                value={String(files.length)}
+                suffix="개"
+                change="팀 파일함"
+                changeClass="bg-success-soft text-success"
+              />
+
             </div>
-            <button
-              onClick={() => setCheckedIn(!checkedIn)}
-              className={`flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold shadow-sm transition ${
-                checkedIn
-                  ? "bg-success-soft text-success"
-                  : "bg-brand text-white hover:bg-brand-hover"
-              }`}
-            >
-              <Icon name={checkedIn ? "check" : "plus"} className="size-4" />
-              {checkedIn ? "체크인 완료" : "오늘 체크인"}
-            </button>
-          </section>
-
-          <section className="mt-7 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard
-              icon="users"
-              iconClass="bg-brand-soft text-brand"
-              label="활동 중인 팀원"
-              value="4"
-              suffix="/ 5명"
-              change="80%"
-              changeClass="bg-success-soft text-success"
-            />
-            <StatCard
-              icon="check"
-              iconClass="bg-success-soft text-success"
-              label="이번 주 체크인"
-              value="17"
-              suffix="회"
-              change="+12%"
-              changeClass="bg-success-soft text-success"
-            />
-            <StatCard
-              icon="clock"
-              iconClass="bg-warning-soft text-warning"
-              label="응답 대기"
-              value="2"
-              suffix="건"
-              change="확인 필요"
-              changeClass="bg-warning-soft text-warning"
-            />
-            <StatCard
-              icon="pulse"
-              iconClass="bg-avatar-purple text-avatar-purple-text"
-              label="팀 건강도"
-              value="78"
-              suffix="점"
-              change="+5점"
-              changeClass="bg-success-soft text-success"
-            />
-          </section>
-
-          <section className="mt-4 grid gap-4 xl:grid-cols-dashboard">
-            <article className="rounded-card border border-line bg-white p-5 shadow-card md:p-6">
-              <div className="flex items-start justify-between">
-                <div>
-                  <h2 className="text-lg font-extrabold text-ink">팀 건강도</h2>
-                  <p className="mt-1 text-sm text-muted">최근 7일간 팀의 협업 신호예요.</p>
-                </div>
-                <button className="flex items-center gap-1 text-sm font-bold text-brand">
-                  자세히 <Icon name="chevron" className="size-4" />
-                </button>
+            <section className="mt-6 rounded-card border border-line bg-white p-6 shadow-card">
+              <h2 className="text-lg font-extrabold">참여 중인 팀원 <span className="text-brand">{project.memberCount}</span></h2>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                {project.members.map(member => <div key={member} className="flex min-w-0 items-center gap-3 rounded-xl bg-surface p-3">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-sm font-bold text-brand">{member.slice(0, 1).toUpperCase()}</span>
+                  <div className="min-w-0"><p className="truncate text-sm font-bold">{member}</p><p className="mt-1 text-xs text-muted">{member === email ? (project.my_role === "LEADER" ? "조장 · 나" : "팀원 · 나") : "참여자"}</p></div>
+                </div>)}
               </div>
-              <div className="mt-7 flex flex-col gap-8 md:flex-row md:items-center">
-                <div className="relative mx-auto grid size-health shrink-0 place-items-center rounded-full bg-health-ring">
-                  <div className="grid size-health-inner place-items-center rounded-full bg-white text-center shadow-inner">
-                    <div>
-                      <p className="text-4xl font-extrabold tracking-tight">78</p>
-                      <p className="text-xs font-bold text-muted">안정적이에요</p>
-                    </div>
-                  </div>
-                </div>
-                <div className="w-full space-y-5">
-                  {[
-                    ["체크인 참여율", "88%", "w-health-high", "bg-brand"],
-                    ["작업 진행률", "72%", "w-health-mid", "bg-success"],
-                    ["평균 응답 속도", "65%", "w-health-low", "bg-warning"],
-                  ].map(([label, value, width, color]) => (
-                    <div key={label}>
-                      <div className="mb-2 flex justify-between text-sm">
-                        <span className="font-semibold text-muted">{label}</span>
-                        <span className="font-extrabold text-ink">{value}</span>
-                      </div>
-                      <div className="h-2 rounded-full bg-surface">
-                        <div className={`h-2 rounded-full ${width} ${color}`} />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </article>
-
-            <article className="rounded-card border border-line bg-white p-5 shadow-card md:p-6">
-              <div className="flex items-start justify-between">
-                <div>
-                  <h2 className="text-lg font-extrabold text-ink">주의가 필요해요</h2>
-                  <p className="mt-1 text-sm text-muted">놓치기 전에 먼저 다가가 보세요.</p>
-                </div>
-                <span className="grid size-8 place-items-center rounded-lg bg-danger-soft text-danger">
-                  <Icon name="warning" className="size-4" />
-                </span>
-              </div>
-              <div className="mt-5 space-y-3">
-                <div className="rounded-2xl border border-danger-line bg-danger-soft/40 p-4">
-                  <div className="flex gap-3">
-                    <div className="grid size-9 shrink-0 place-items-center rounded-xl bg-avatar-orange text-sm font-extrabold text-avatar-orange-text">
-                      유
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="truncate text-sm font-extrabold">최유진님 응답 지연</p>
-                        <span className="shrink-0 text-xs font-bold text-danger">3일째</span>
-                      </div>
-                      <p className="mt-1 text-xs leading-relaxed text-muted">
-                        체크인과 메시지 응답이 없어요.
-                      </p>
-                      <button className="mt-3 flex items-center gap-1.5 text-xs font-extrabold text-danger">
-                        <Icon name="message" className="size-3.5" /> 안부 메시지 보내기
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                <div className="rounded-2xl border border-warning-line bg-warning-soft/40 p-4">
-                  <div className="flex gap-3">
-                    <div className="grid size-9 shrink-0 place-items-center rounded-xl bg-avatar-purple text-sm font-extrabold text-avatar-purple-text">
-                      서
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="truncate text-sm font-extrabold">온보딩 작업 지연</p>
-                        <span className="shrink-0 text-xs font-bold text-warning">D+1</span>
-                      </div>
-                      <p className="mt-1 text-xs leading-relaxed text-muted">
-                        예정 완료일이 하루 지났어요.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </article>
-          </section>
-
-          <DashboardSchedule
-            onOpenTask={(taskId) => {
-              setPlanTaskId(taskId);
-              setScreen("plan");
-            }}
-          />
-
-          <section className="mt-4 overflow-hidden rounded-card border border-line bg-white shadow-card">
-            <div className="flex flex-col gap-4 border-b border-line p-5 md:flex-row md:items-center md:justify-between md:px-6">
-              <div>
-                <h2 className="text-lg font-extrabold text-ink">팀원 진행 상황</h2>
-                <p className="mt-1 text-sm text-muted">마지막 활동과 현재 작업을 확인하세요.</p>
-              </div>
-              <div className="flex rounded-xl bg-surface p-1">
-                {["전체", "순항", "주의 필요"].map((item) => (
+            </section>
+            <section className="mt-6 rounded-card border border-line bg-white p-6 shadow-card md:p-8">
+              <h2 className="text-xl font-extrabold">
+                우리 프로젝트, 여기서 시작해요
+              </h2>
+              <p className="mt-2 text-sm text-muted">
+                팀원을 초대하고 해야 할 일을 하나씩 계획해 보세요.
+              </p>
+              <div className="mt-6 grid gap-4 md:grid-cols-3">
+                {[
+                  {
+                    title: "팀원 초대",
+                    copy: "초대 코드를 확인하고 팀원에게 전달해요.",
+                    action: () => setInviteOpen(true),
+                  },
+                  {
+                    title: "첫 작업 계획하기",
+                    copy: "팀 계획표에서 작업과 마감을 정해요.",
+                    action: () => setScreen("plan"),
+                  },
+                  {
+                    title: "자료 공유하기",
+                    copy: "프로젝트에 필요한 파일을 모아보세요.",
+                    action: () => setScreen("files"),
+                  },
+                ].map((item) => (
                   <button
-                    key={item}
-                    onClick={() => setFilter(item)}
-                    className={`rounded-lg px-3 py-2 text-xs font-bold transition ${
-                      filter === item ? "bg-white text-ink shadow-sm" : "text-muted"
-                    }`}
+                    key={item.title}
+                    onClick={item.action}
+                    className="rounded-2xl border border-line p-5 text-left transition hover:border-brand hover:bg-brand-soft"
                   >
-                    {item}
+                    <p className="font-bold text-brand">{item.title} →</p>
+                    <p className="mt-2 text-sm leading-relaxed text-muted">
+                      {item.copy}
+                    </p>
                   </button>
                 ))}
               </div>
-            </div>
-
-            <div className="hidden grid-cols-team border-b border-line bg-surface/70 px-6 py-3 text-xs font-bold text-muted md:grid">
-              <span>팀원</span>
-              <span>현재 작업</span>
-              <span>진행률</span>
-              <span>마지막 활동</span>
-              <span>상태</span>
-            </div>
-            <div>
-              {visibleMembers.map((member) => (
-                <div
-                  key={member.name}
-                  className="grid gap-4 border-b border-line px-5 py-4 last:border-b-0 hover:bg-surface/40 md:grid-cols-team md:items-center md:px-6"
-                >
-                  <div className="flex items-center gap-3">
-                    <div
-                      className={`grid size-10 shrink-0 place-items-center rounded-xl text-sm font-extrabold ${member.avatarClass}`}
-                    >
-                      {member.avatar}
-                    </div>
-                    <div>
-                      <p className="text-sm font-extrabold text-ink">{member.name}</p>
-                      <p className="mt-0.5 text-xs text-muted">{member.role}</p>
-                    </div>
-                  </div>
-                  <p className="text-sm font-semibold text-ink">{member.task}</p>
-                  <div className="flex items-center gap-3">
-                    <div className="h-1.5 flex-1 rounded-full bg-surface">
-                      <div
-                        className={`h-1.5 rounded-full ${member.progressClass} ${member.bar}`}
-                      />
-                    </div>
-                    <span className="w-progress-value text-xs font-bold text-muted">
-                      {member.progress}%
-                    </span>
-                  </div>
-                  <p className="flex items-center gap-1.5 text-xs font-semibold text-muted">
-                    <Icon name="clock" className="size-3.5" /> {member.activity}
-                  </p>
-                  <div>
-                    <span
-                      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${member.statusClass}`}
-                    >
-                      {member.status}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <footer className="mt-5 flex flex-col gap-2 pb-4 text-xs text-muted sm:flex-row sm:items-center sm:justify-between">
-            <p>팀온은 팀원의 감시가 아닌, 건강한 협업을 돕습니다.</p>
-            <p className="flex items-center gap-1.5">
-              <Icon name="calendar" className="size-3.5" /> 다음 리포트: 3월 24일
-            </p>
-          </footer>
-        </div>
-        {screen === "plan" && <TeamPlan initialTaskId={planTaskId} />}
-        {screen === "files" && <FilesPage files={files} onUpload={handleUpload} />}
+            </section>
+          </div>
+        )}
+        {inviteOpen && (
+          <InviteDialog
+            project={project}
+            status={copyStatus}
+            onClose={() => setInviteOpen(false)}
+            onCopy={async () => {
+              try {
+                await navigator.clipboard.writeText(project.code)
+                setCopyStatus("초대 코드를 복사했어요.")
+              } catch {
+                setCopyStatus(
+                  "복사하지 못했어요. 아래 코드를 직접 선택해 복사해 주세요.",
+                )
+              }
+            }}
+          />
+        )}
+        {screen === "plan" && <div>
+          <TeamPlan
+            projectId={project.id}
+            projectName={project.name}
+            people={project.people}
+            onInvite={() => { setCopyStatus(""); setInviteOpen(true) }}
+            members={project.members}
+            email={email}
+            isOwner={project.my_role === "LEADER"}
+            initialTaskId={taskId}
+            onOpenTask={id => navigate(`/projects/${encodeURIComponent(project.id)}/tasks/${encodeURIComponent(String(id))}`)}
+            onBack={() => navigate(`/projects/${encodeURIComponent(project.id)}`)}
+          />
+        </div>}
+        {screen === "files" && (
+          <FilesPage files={files} onUpload={handleUpload} />
+        )}
         {screen === "profile" && <ProfilePage />}
       </main>
     </div>
-  );
+  )
 }
 
-export default App;
+function InviteDialog({
+  project,
+  status,
+  onClose,
+  onCopy,
+}: {
+  project: Project
+  status: string
+  onClose: () => void
+  onCopy: () => void
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+
+  useEffect(() => {
+    ref.current?.showModal()
+  }, [])
+
+  return (
+    <dialog
+      aria-labelledby="invite-title"
+      ref={ref}
+      onCancel={onClose}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+      className="m-auto w-[calc(100%_-_2rem)] max-w-lg rounded-card border border-line bg-white p-7 text-ink shadow-auth backdrop:bg-ink/30"
+    >
+      <div className="flex items-center justify-between gap-4">
+        <h2 id="invite-title" className="text-xl font-extrabold">
+          팀원 초대
+        </h2>
+        <button
+          onClick={onClose}
+          aria-label="닫기"
+          className="rounded-lg px-3 py-2 hover:bg-surface"
+        >
+          ✕
+        </button>
+      </div>
+      <p className="mt-3 break-words text-sm text-muted">
+        {project.name}에 함께할 팀원에게 코드를 전달해 주세요.
+      </p>
+      <label className="mt-6 block text-sm font-bold">
+        초대 코드
+        <input
+          readOnly
+          value={project.code}
+          onFocus={(event) => event.target.select()}
+          className="mt-2 w-full rounded-xl border border-line bg-brand-soft p-4 text-center text-2xl font-extrabold tracking-widest text-brand"
+        />
+      </label>
+      <button
+        onClick={onCopy}
+        disabled={!project.code}
+        className="mt-4 w-full rounded-xl bg-brand py-3 text-sm font-bold text-white hover:bg-brand-hover"
+      >
+        초대 코드 복사
+      </button>
+      <p role="status" className="mt-3 text-sm text-brand">
+        {status}
+      </p>
+      <p className="mt-4 text-xs leading-relaxed text-muted">
+        {project.code ? "팀원에게 이 코드를 전달해 주세요." : "서버에서 초대 코드를 제공하지 않았어요."}
+      </p>
+    </dialog>
+  )
+}
+
+function App() {
+  const [email, setEmail] = useState(demoMode ? demoEmail : "")
+  const [authView, setAuthView] = useState<AuthView>("login")
+  const [projects, setProjects] = useState<Project[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState("")
+  const [retry, setRetry] = useState(0)
+  const route = useRoute()
+  const path = route.pathname.replace(/\/$/, "") || "/"
+  useEffect(() => {
+    if (!email && path !== "/login") navigate(`/login?returnTo=${encodeURIComponent(path === "/" ? "/projects" : path + route.search)}`, true)
+    if (email && (path === "/" || path === "/login")) navigate(returnPath(route.searchParams.get("returnTo")), true)
+  }, [email, path, route.search])
+  useEffect(() => {
+    const expired = () => { setEmail(""); setProjects([]); setAccessToken(null) }
+    window.addEventListener("auth-expired", expired)
+    return () => window.removeEventListener("auth-expired", expired)
+  }, [])
+  useEffect(() => {
+    if (!email) return
+    const controller = new AbortController()
+    setLoading(true); setError("")
+    listProjects(controller.signal).then(value => { if (!controller.signal.aborted) setProjects(value) }).catch(error => { if (!controller.signal.aborted) setError(error.message) }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    return () => controller.abort()
+  }, [email, retry])
+  if (!email) return <AuthPage view={authView} onChangeView={setAuthView} onSuccess={value => { setLoading(true); setEmail(value) }} />
+  const logout = () => { setEmail(""); setProjects([]); setAccessToken(null); setAuthView("login"); navigate("/login", true) }
+  const open = (project: Project) => navigate(`/projects/${encodeURIComponent(project.id)}`)
+  const home = () => navigate("/projects")
+  if (loading || error) return <main className="min-h-screen bg-canvas p-8 text-ink"><div className="mx-auto max-w-lg rounded-card border border-line bg-white p-8"><p role={error ? "alert" : "status"}>{error || "프로젝트를 불러오는 중이에요…"}</p>{error && <button onClick={() => setRetry(value => value + 1)} className="mt-4 rounded-xl bg-brand px-5 py-3 text-white">다시 시도</button>}<button onClick={logout} className="ml-4 text-sm text-muted">로그아웃</button></div></main>
+  if (path === "/projects") return <ProjectHome email={email} projects={projects} onCreated={project => setProjects(current => [...current.filter(p => p.id !== project.id), project])} onOpen={open} onLogout={logout} />
+  const match = path.match(/^\/projects\/([^/]+)(?:\/(tasks|files|profile)(?:\/([^/]+))?)?$/)
+  let id = ""
+  try { id = match ? decodeURIComponent(match[1]) : "" } catch { /* Invalid URL. */ }
+  const project = projects.find(p => p.id === id)
+  if (!match || !project || (match[3] && match[2] !== "tasks")) return <main className="min-h-screen bg-canvas p-8"><h1 className="text-xl font-bold">페이지를 찾을 수 없거나 접근 권한이 없어요.</h1><button onClick={home} className="mt-5 rounded-xl bg-brand px-5 py-3 text-white">내 프로젝트로 돌아가기</button></main>
+  const screen: Screen = match[2] === "profile" ? "profile" : "plan"
+  return <ProjectWorkspace key={project.id} email={email} project={project} projects={projects} onSelect={open} onHome={home} onLogout={logout} screen={screen} taskId={match[3]} setScreen={screen => navigate(`/projects/${encodeURIComponent(project.id)}${screen === "dashboard" ? "" : screen === "plan" ? "" : `/${screen}`}`)} />
+}
+
+export default App
