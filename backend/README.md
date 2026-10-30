@@ -110,6 +110,8 @@ DB 연결 끊김처럼 예상 못 한 에러는 500 `INTERNAL_ERROR`("잠시 후
 | POST | `/api/projects/{id}/tasks/{task_id}/finish-as-is` | 이대로 마치기 (보완 필요 → 제출됨(일부 미충족)) | 200 | 409 `NOT_NEEDS_REVISION` |
 | POST | `/api/projects/{id}/tasks/{task_id}/ai-check` | AI로 미리 확인 (상태 그대로) | 200 | 400 `AI_CHECK_UNAVAILABLE`, 429 `AI_LIMIT_REACHED` |
 | PUT | `/api/users/me/llm-consent` | 외부 AI 전송 동의·철회 | 200 | |
+| GET / POST | `/api/projects/{id}/tasks/{task_id}/comments` | 댓글 목록 / 쓰기 (멤버 누구나) | 200 / 201 | 403, 404, 422 |
+| PATCH / DELETE | `/api/projects/{id}/tasks/{task_id}/comments/{comment_id}` | 댓글 고치기 (쓴 사람) / 지우기 (쓴 사람·조장) | 200 / 204 | 403, 404 `COMMENT_NOT_FOUND` |
 
 가입·로그인 응답:
 

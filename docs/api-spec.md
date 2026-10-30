@@ -1,6 +1,6 @@
 # API 명세서 (P0-a + AI 판정)
 
-> 작성: 문준호 (팀원 C, 백엔드·DB) · 2026-10-12 처음 작성, 10-27 AI 판정 추가 · 기준 브랜치 `feature/ai-judgment`
+> 작성: 문준호 (팀원 C, 백엔드·DB) · 2026-10-12 처음 작성, 10-27 AI 판정, 10-30 댓글 추가 · 기준 브랜치 `dev`
 > 서버를 켜면 `http://localhost:8000/docs` 에서 같은 내용을 직접 눌러 보며 확인할 수 있어요 (Swagger).
 
 ## 0. 공통
@@ -29,7 +29,7 @@
 | 401 | `UNAUTHORIZED` | 토큰 없음·만료·비밀번호 변경으로 무효 → 로그인 화면으로 |
 | 403 | `NOT_PROJECT_MEMBER` | 내가 멤버가 아닌 프로젝트 |
 | 403 | `FORBIDDEN` | 멤버지만 권한 없음 (예: 조장 아닌데 마감 수정) |
-| 404 | `NOT_FOUND`, `PROJECT_NOT_FOUND`, `TASK_NOT_FOUND`, `LINK_NOT_FOUND`, `INVITE_CODE_INVALID` | 없음 |
+| 404 | `NOT_FOUND`, `PROJECT_NOT_FOUND`, `TASK_NOT_FOUND`, `LINK_NOT_FOUND`, `COMMENT_NOT_FOUND`, `INVITE_CODE_INVALID` | 없음 |
 | 409 | `EMAIL_TAKEN`, `VERSION_CONFLICT`, `ALREADY_SUBMITTED`, `NOT_NEEDS_REVISION` | 충돌 |
 | 429 | `AI_LIMIT_REACHED` | 오늘 이 작업의 AI 확인 횟수를 다 씀 |
 | 400 | `NO_CONTENT`, `RESET_TOKEN_INVALID`, `AI_CHECK_UNAVAILABLE` | 요청은 맞지만 처리 불가 |
@@ -144,7 +144,7 @@
   "start_date": "2026-10-14", "due_date": "2026-10-20", "due_at": "2026-10-20T14:59:59Z",
   "assignees": [ { "user_id": 3, "name": "현우" }, { "user_id": 2, "name": "서연" } ],
   "created_by": { "user_id": 1, "name": "민준" },
-  "deliverable_type": "TEXT", "last_submitted_at": null }
+  "deliverable_type": "TEXT", "last_submitted_at": null, "comment_count": 2 }
 ```
 
 ### 작업 상세 (작업 페이지) `TaskDetail` = 요약 + 아래
@@ -272,6 +272,29 @@
 - 못 하는 조건이면 400 `AI_CHECK_UNAVAILABLE` (메시지 그대로 표시), 오늘 횟수를 다 쓰면 429 `AI_LIMIT_REACHED`
 - 같은 본문·같은 조건이면 AI를 다시 부르지 않고 지난 결과를 돌려줘요 (횟수도 안 셈)
 
+### 댓글 (작업 페이지 "댓글 2", 사이드보드)
+멤버 누구나 보고 쓸 수 있어요 (담당이 아니어도). 고치기는 쓴 사람만, 지우기는 쓴 사람과 조장.
+
+**GET `/api/projects/{id}/tasks/{task_id}/comments`** — 목록 (오래된 순)
+```json
+[ { "id": 5, "author": { "user_id": 2, "name": "서연" },
+    "body": "가격대는 공식 홈페이지 기준으로 맞추자", "deleted": false,
+    "created_at": "...", "edited_at": null, "can_edit": false, "can_delete": true } ]
+```
+- `deleted=true`면 `body`가 `null` → 화면에 "삭제된 댓글"로 표시
+- `edited_at`이 있으면 "(수정됨)"
+- `can_edit` / `can_delete`로 버튼을 보여 줄지 정하세요
+- 댓글 수는 작업 목록·상세의 `comment_count` (삭제된 댓글 제외)
+
+**POST `/api/projects/{id}/tasks/{task_id}/comments`** — 쓰기
+요청 `{ "body": "댓글 내용" }` (1~2000자, 앞뒤 공백 지움) → 응답 201 (목록 항목과 같은 모양)
+
+**PATCH `/api/projects/{id}/tasks/{task_id}/comments/{comment_id}`** — 고치기
+요청 `{ "body": "고친 내용" }` → 응답 200. 쓴 사람이 아니면 403
+
+**DELETE `/api/projects/{id}/tasks/{task_id}/comments/{comment_id}`** — 지우기
+응답 204. 쓴 사람·조장만 (아니면 403). 이미 지운 댓글이면 404 `COMMENT_NOT_FOUND`
+
 ---
 
 ## 4. 마감 자동 판정 (API 아님, 서버가 1분마다)
@@ -310,5 +333,7 @@
 | AI 제공사·모델 | 미정. 개발용 가짜 AI(`fake`)로 화면 연결 가능 | `.env`의 `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` |
 | AI 하루 확인 횟수 | 작업당 10번 (미리 확인 + 판정 합산, 같은 내용 재확인은 안 셈) | `LLM_DAILY_LIMIT_PER_TASK` |
 | AI 동의 범위 | 담당자 전원이 동의해야 확인 (설계서 9장 5번 기본값) | 회의 |
-| 댓글·수정 이력 보기 | 없음 (P0-a "되면") | 다음 단계 |
+| 수정 이력 보기 (최근 활동) | 없음 (P0-a "되면") | 다음 단계 |
+| 댓글 지우기 권한 | 쓴 사람 + 조장 | 회의 |
+| 댓글 알림 | 없음 (설계서 9장 7번 미정) | 알림 기능과 함께 |
 | 알림 | 없음 (P0-b) | 다음 단계 |
