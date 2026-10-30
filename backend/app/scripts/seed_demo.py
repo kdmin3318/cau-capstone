@@ -4,7 +4,7 @@
     python -m app.scripts.seed_demo
 
 - 계정 3개 (비밀번호 모두 password123): minjun@example.com(조장), seoyeon@example.com, hyunwoo@example.com
-- 프로젝트 "리트리버 팀"과 상태가 여러 가지인 작업 5개 (시작 전 · 작성 중 · 제출됨/완료 · 미제출+지각 대상)
+- 프로젝트 "리트리버 팀"과 상태가 여러 가지인 작업 5개 (시작 전 · 작성 중 · 제출됨/완료 · 미제출 대상), 댓글 2개
 - 이미 있으면 다시 만들지 않습니다. 처음부터 다시 넣으려면 --reset (개발 DB의 모든 데이터를 지움)
 - APP_ENV=local 일 때만 돌아갑니다.
 """
@@ -88,6 +88,8 @@ def main() -> None:
                  "10/17 기준으로 비슷한 가격대의 브랜드를 정리했다.\n\n브랜드 A — 2~5만 원대, 20대 남녀")
     _ok(c.post(f"{base}/{brand['id']}/links", json={"url": "https://docs.google.com/spreadsheets/d/demo", "title": "브랜드 비교표"},
                headers=headers["hyunwoo"]))
+    for who, body in [("seoyeon", "가격대는 공식 홈페이지 기준으로 맞추자"), ("minjun", "10/18까지 초안 보면 발표 자료에 바로 쓸 수 있을 것 같아")]:
+        _ok(c.post(f"{base}/{brand['id']}/comments", json={"body": body}, headers=headers[who]))
     flow = task("minjun", "화면 흐름도", ["hyunwoo"], d(0), d(0))
     task("minjun", "발표 자료 초안", ["minjun"], d(1), d(7))
 

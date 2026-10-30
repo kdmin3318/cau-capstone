@@ -133,6 +133,7 @@ class TaskSummary(BaseModel):
     created_by: PersonRef
     deliverable_type: str
     last_submitted_at: datetime | None
+    comment_count: int = Field(0, description="삭제되지 않은 댓글 수")
 
 
 class PageOut(BaseModel):
@@ -226,3 +227,39 @@ class LinkCreate(BaseModel):
     @classmethod
     def _title(cls, v: str | None) -> str | None:
         return (v.strip() or None) if v is not None else None
+
+
+COMMENT_MAX_LENGTH = 2000
+
+
+def _clean_comment(v: str) -> str:
+    v = v.strip()
+    if not v:
+        raise ValueError("댓글 내용을 입력해 주세요.")
+    if len(v) > COMMENT_MAX_LENGTH:
+        raise ValueError(f"댓글은 {COMMENT_MAX_LENGTH}자까지 쓸 수 있어요.")
+    return v
+
+
+class CommentCreate(BaseModel):
+    body: str = Field(description="댓글 내용 (1~2000자, 앞뒤 공백은 지움)")
+
+    @field_validator("body")
+    @classmethod
+    def _body(cls, v: str) -> str:
+        return _clean_comment(v)
+
+
+class CommentUpdate(CommentCreate):
+    pass
+
+
+class CommentOut(BaseModel):
+    id: int
+    author: PersonRef
+    body: str | None = Field(description="댓글 내용. 삭제된 댓글이면 null")
+    deleted: bool = Field(description="true면 화면에 '삭제된 댓글'로 표시")
+    created_at: datetime
+    edited_at: datetime | None = Field(description="고친 시각. 있으면 '(수정됨)' 표시")
+    can_edit: bool = Field(description="내가 고칠 수 있는지 (쓴 사람만)")
+    can_delete: bool = Field(description="내가 지울 수 있는지 (쓴 사람, 조장)")
