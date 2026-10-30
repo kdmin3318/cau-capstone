@@ -12,7 +12,7 @@ import TeamPlan from "./TeamPlan"
 import ProjectHome from "./ProjectHome"
 
 import type { Project } from "./projectStore"
-import { listProjects, setAccessToken } from "./api"
+import { listProjects, setAccessToken, request } from "./api"
 import { navigate, useRoute, returnPath } from "./router"
 
 
@@ -416,12 +416,21 @@ function AuthPage({
 }) {
   const isLogin = view === "login"
 
-  const handleSubmit = (event: FormEvent) => {
+  const [pending, setPending] = useState(false)
+  const [authError, setAuthError] = useState("")
+  const submitting = useRef(false)
+  const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
-
+    if (submitting.current) return
     const data = new FormData(event.currentTarget as HTMLFormElement)
-
-    onSuccess(String(data.get("email")).trim().toLowerCase())
+    submitting.current = true; setPending(true); setAuthError("")
+    try {
+      const result = await request(isLogin ? "/auth/login" : "/auth/signup", { method: "POST", body: JSON.stringify({ email: String(data.get("email")).trim().toLowerCase(), password: String(data.get("password")), ...(!isLogin ? { name: String(data.get("name")).trim() } : {}) }) }) as { access_token: string; user: { email: string } }
+      if (!result.access_token || !result.user?.email) throw new Error("로그인 응답을 확인할 수 없어요.")
+      setAccessToken(result.access_token)
+      onSuccess(result.user.email)
+    } catch (e) { setAuthError(e instanceof Error ? e.message : "로그인하지 못했어요.") }
+    finally { submitting.current = false; setPending(false) }
   }
 
   return (
@@ -512,7 +521,7 @@ function AuthPage({
                     <input
                       required
                       className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
-                      placeholder="이름을 입력해 주세요"
+                      name="name" placeholder="이름을 입력해 주세요"
                     />
                   </div>
                 </label>
@@ -540,10 +549,10 @@ function AuthPage({
                   <Icon name="lock" className="size-5 text-muted" />
                   <input
                     required
-                    type="password"
-                    minLength={6}
+                    name="password" type="password"
+                    minLength={isLogin ? undefined : 8}
                     className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
-                    placeholder="6자 이상 입력해 주세요"
+                    placeholder="8자 이상 입력해 주세요"
                   />
                 </div>
               </label>
@@ -554,8 +563,9 @@ function AuthPage({
                   </button>
                 </div>
               )}
-              <button className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3.5 text-sm font-extrabold text-white shadow-brand transition hover:bg-brand-hover">
-                {isLogin ? "로그인하기" : "계정 만들기"}
+              {authError && <p role="alert" className="text-sm text-danger">{authError}</p>}
+              <button disabled={pending} className="disabled:opacity-50 flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3.5 text-sm font-extrabold text-white shadow-brand transition hover:bg-brand-hover">
+                {pending ? "처리 중…" : isLogin ? "로그인하기" : "계정 만들기"}
                 <Icon name="arrow" className="size-4" />
               </button>
             </form>
