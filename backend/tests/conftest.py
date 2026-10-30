@@ -16,6 +16,7 @@ os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["APP_ENV"] = "local"
 os.environ["SECRET_KEY"] = "test-secret-key-for-pytest-only-0123456789"
 os.environ["EMAIL_BACKEND"] = "console"
+os.environ["LLM_PROVIDER"] = "off"  # .env에 실제 AI 키가 있어도 테스트는 외부 AI를 부르지 않음 (AI 테스트는 가짜를 직접 끼움)
 os.environ["SCHEDULER_ENABLED"] = "false"  # 테스트에서는 판정을 직접 호출합니다
 
 from pathlib import Path  # noqa: E402

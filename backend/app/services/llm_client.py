@@ -99,6 +99,86 @@ class OpenAICompatibleClient:
         return LlmReply(parse_json(text), self.model)
 
 
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+# Gemini가 반드시 이 모양으로 답하게 하는 스키마 (ai_check.SYSTEM_PROMPT의 출력 형식과 같음)
+GEMINI_RESPONSE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "items": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "index": {"type": "INTEGER"},
+                    "verdict": {"type": "STRING", "enum": ["MET", "NOT_MET", "UNDETERMINED"]},
+                    "quote": {"type": "STRING"},
+                    "feedback": {"type": "STRING"},
+                },
+                "required": ["index", "verdict", "quote", "feedback"],
+                "propertyOrdering": ["index", "verdict", "quote", "feedback"],
+            },
+        }
+    },
+    "required": ["items"],
+}
+
+
+class GeminiClient:
+    """Google Gemini API (generateContent). 응답 스키마로 JSON 모양을 강제해서 형식 오류를 줄입니다."""
+
+    def __init__(self, s: Settings):
+        self.model = s.LLM_MODEL
+        self._key = s.LLM_API_KEY
+        self._timeout = s.LLM_TIMEOUT_SECONDS
+        self._thinking_level = s.LLM_THINKING_LEVEL
+
+    def complete_json(self, system: str, user: str, *, criteria: list[str], content: str) -> LlmReply:
+        config: dict = {
+            "temperature": 0,
+            "responseMimeType": "application/json",
+            "responseSchema": GEMINI_RESPONSE_SCHEMA,
+        }
+        if self._thinking_level:
+            config["thinkingConfig"] = {"thinkingLevel": self._thinking_level}
+        try:
+            r = httpx.post(
+                GEMINI_URL.format(model=self.model),
+                # 키는 주소(?key=)가 아니라 헤더로 보냄: 주소는 로그·에러 메시지에 남을 수 있어서
+                headers={"x-goog-api-key": self._key, "content-type": "application/json"},
+                json={
+                    "systemInstruction": {"parts": [{"text": system}]},
+                    "contents": [{"role": "user", "parts": [{"text": user}]}],
+                    "generationConfig": config,
+                },
+                timeout=self._timeout,
+            )
+            r.raise_for_status()
+            data = r.json()
+        except httpx.HTTPStatusError as e:
+            raise LlmError(f"Gemini 호출 실패: HTTP {e.response.status_code}") from e
+        except (httpx.HTTPError, ValueError) as e:
+            raise LlmError(f"Gemini 호출 실패: {type(e).__name__}") from e
+        return LlmReply(parse_json(_gemini_text(data)), self.model)
+
+
+def _gemini_text(data: object) -> str:
+    """응답에서 답 글자만 꺼냅니다. 차단·중단이면 LlmError."""
+    if not isinstance(data, dict):
+        raise LlmError("Gemini 응답 형식이 틀림")
+    candidates = data.get("candidates") or []
+    if not candidates or not isinstance(candidates[0], dict):
+        reason = (data.get("promptFeedback") or {}).get("blockReason", "없음")
+        raise LlmError(f"Gemini 답 없음 (차단 사유: {reason})")
+    candidate = candidates[0]
+    finish = candidate.get("finishReason")
+    if finish not in (None, "STOP"):
+        raise LlmError(f"Gemini가 답을 끝내지 못함: {finish}")
+    parts = (candidate.get("content") or {}).get("parts") or []
+    # 생각(thought) 부분은 빼고 실제 답만
+    return "".join(p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought"))
+
+
 _WORD = re.compile(r"[0-9A-Za-z가-힣]{2,}")
 # 조사·어미를 대충 떼어 내서 "브랜드마다" → "브랜드" 처럼 비교 (가짜 AI 전용)
 _SUFFIXES = ("마다", "에서", "으로", "에게", "까지", "부터", "이랑", "하고", "은", "는", "이", "가", "을", "를", "와", "과", "의", "도", "로", "에")
@@ -148,4 +228,6 @@ def get_client() -> LlmClient | None:
         return AnthropicClient(s)
     if s.LLM_PROVIDER == "openai":
         return OpenAICompatibleClient(s)
+    if s.LLM_PROVIDER == "gemini":
+        return GeminiClient(s)
     return None

@@ -82,11 +82,15 @@ class Settings(BaseSettings):
     #   off: AI 확인 안 함 (완료하기 → 제출됨)
     #   fake: 키 없이 쓰는 개발용 가짜 AI (조건 단어가 본문에 있으면 충족)
     #   anthropic: Claude API / openai: OpenAI 또는 OpenAI 호환 API (LLM_BASE_URL로 다른 회사도 가능)
-    LLM_PROVIDER: Literal["off", "fake", "anthropic", "openai"] = "off"
+    #   gemini: Google Gemini API (응답 JSON 모양을 스키마로 강제)
+    LLM_PROVIDER: Literal["off", "fake", "anthropic", "openai", "gemini"] = "off"
     LLM_API_KEY: str = ""
     LLM_MODEL: str = ""
     # openai 호환 API 주소. 비우면 https://api.openai.com/v1
     LLM_BASE_URL: str = ""
+    # gemini만. 답하기 전에 "생각"하는 정도. 낮을수록 빠르고 쌈. 비우면 모델 기본값
+    # minimal을 지원하는 모델: gemini-3.5-flash-lite 등 (모델마다 다름, Gemini 2.5는 비워 두기)
+    LLM_THINKING_LEVEL: Literal["", "minimal", "low", "medium", "high"] = ""
     # 이 시간 안에 답이 없으면 일단 "제출됨"으로 두고 나중에 다시 확인 (PRD: 10초 목표)
     LLM_TIMEOUT_SECONDS: int = 10
     # 작업 하나당 하루(한국 시간) 실제 AI 호출 횟수 상한. 같은 내용 재확인은 세지 않음
@@ -116,7 +120,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check_llm(self) -> "Settings":
-        if self.LLM_PROVIDER in ("anthropic", "openai") and not (self.LLM_API_KEY and self.LLM_MODEL):
+        if self.LLM_PROVIDER in ("anthropic", "openai", "gemini") and not (self.LLM_API_KEY and self.LLM_MODEL):
             raise ValueError(f"LLM_PROVIDER={self.LLM_PROVIDER}이면 LLM_API_KEY와 LLM_MODEL을 적어야 해요.")
         return self
 
