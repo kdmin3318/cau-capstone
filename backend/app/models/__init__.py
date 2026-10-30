@@ -8,6 +8,7 @@ from app.models.task import (
     Submission,
     Task,
     TaskAssignee,
+    TaskComment,
     TaskEditLog,
     TaskFlag,
     TaskPage,
@@ -28,6 +29,7 @@ __all__ = [
     "TaskStatusLog",
     "TaskFlag",
     "TaskEditLog",
+    "TaskComment",
     "LlmEvaluation",
     "LlmEvaluationItem",
 ]
