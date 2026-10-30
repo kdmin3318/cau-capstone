@@ -1,4 +1,4 @@
-export type Person = { id: string; name: string; email?: string }
+export type Person = { id: string; name: string; email?: string; role?: string }
 export function parsePeople(value: unknown): Person[] {
   if (!Array.isArray(value)) return []
   return value.flatMap(item => {
@@ -9,6 +9,6 @@ export function parsePeople(value: unknown): Person[] {
     const p = item.user || item
     const id = p.id ?? item.user_id ?? p.email
     if (id === undefined || id === null) return []
-    return [{ id: String(id), name: typeof p.name === "string" ? p.name : String(p.email || id), email: typeof p.email === "string" ? p.email : undefined }]
+    return [{ id: String(id), name: typeof p.name === "string" ? p.name : String(p.email || id), email: typeof p.email === "string" ? p.email : undefined, role: typeof item.role === "string" ? item.role : undefined }]
   })
 }
