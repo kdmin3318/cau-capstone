@@ -3,7 +3,8 @@ import { parsePeople } from "./people"
 import type { Project } from "./projectStore"
 
 // Set VITE_API_BASE_URL to the backend URL/prefix. Same-origin /api is the development default.
-const base = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "")
+const configuredBase = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "")
+const base = configuredBase.endsWith("/api") ? configuredBase : `${configuredBase}/api`
 // Keep the login token in localStorage so a page refresh does not log the user out.
 const TOKEN_KEY = "teamon.access_token"
 function readStoredToken() { try { return localStorage.getItem(TOKEN_KEY) } catch { return null } }
@@ -31,7 +32,7 @@ export async function request(path: string, init: RequestInit = {}): Promise<unk
   let body: unknown
   try { body = await response.json() } catch { throw new Error("서버 응답 형식을 확인할 수 없어요. API 주소를 확인해 주세요.") }
   if (!response.ok) {
-    if (response.status === 401) { accessToken = null; window.dispatchEvent(new Event("auth-expired")) }
+    if (response.status === 401 && path !== "/auth/login" && path !== "/auth/signup") { accessToken = null; window.dispatchEvent(new Event("auth-expired")) }
     throw new ApiError(response.status, typeof body === "object" && body !== null ? body as Record<string, unknown> : {})
   }
   return body

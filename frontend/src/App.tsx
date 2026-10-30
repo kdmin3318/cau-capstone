@@ -417,15 +417,18 @@ function AuthPage({
   const isLogin = view === "login"
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState("")
+  // A ref blocks a fast double click before the disabled button re-renders
+  const submittingRef = useRef(false)
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
-    if (submitting) return
+    if (submittingRef.current) return
 
     const data = new FormData(event.currentTarget as HTMLFormElement)
     const email = String(data.get("email")).trim().toLowerCase()
     const password = String(data.get("password"))
 
+    submittingRef.current = true
     setSubmitting(true)
     setFormError("")
     try {
@@ -438,6 +441,7 @@ function AuthPage({
       const fieldErrors = error instanceof ApiError && Array.isArray(error.body.errors) ? error.body.errors as { message?: unknown }[] : []
       const fieldMessage = fieldErrors.find(e => typeof e.message === "string")?.message
       setFormError(typeof fieldMessage === "string" ? fieldMessage : error instanceof Error ? error.message : "로그인하지 못했어요. 다시 시도해 주세요.")
+      submittingRef.current = false
       setSubmitting(false)
     }
   }
@@ -592,7 +596,7 @@ function AuthPage({
                 disabled={submitting}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3.5 text-sm font-extrabold text-white shadow-brand transition hover:bg-brand-hover disabled:opacity-60"
               >
-                {submitting ? "잠시만요…" : isLogin ? "로그인하기" : "계정 만들기"}
+                {submitting ? "처리 중…" : isLogin ? "로그인하기" : "계정 만들기"}
                 <Icon name="arrow" className="size-4" />
               </button>
             </form>
