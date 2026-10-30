@@ -4,6 +4,8 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.common import RequestModel
+
 DeliverableType = Literal["TEXT", "FILE", "LINK", "PHOTO"]
 
 CRITERIA_MAX_ITEMS = 20
@@ -35,7 +37,7 @@ def _clean_assignees(v: list[int]) -> list[int]:
     return ids
 
 
-class TaskCreate(BaseModel):
+class TaskCreate(RequestModel):
     title: str = Field(min_length=1, max_length=100)
     description: str | None = Field(default=None, max_length=2000)
     assignee_ids: list[int] = Field(description="담당자 user_id 목록. 프로젝트 멤버, 1명 이상")
@@ -65,7 +67,7 @@ class TaskCreate(BaseModel):
         return (v.strip() or None) if v is not None else None
 
 
-class TaskUpdate(BaseModel):
+class TaskUpdate(RequestModel):
     """바꿀 칸만 보냅니다. 보내지 않은 칸은 그대로."""
 
     title: str | None = Field(default=None, min_length=1, max_length=100)
@@ -196,7 +198,7 @@ class TaskDetail(TaskSummary):
     updated_at: datetime
 
 
-class PageSave(BaseModel):
+class PageSave(RequestModel):
     content: str = Field(max_length=BODY_MAX_LENGTH, description="마크다운 본문 전체")
     base_version: int | None = Field(
         default=None,
@@ -209,7 +211,7 @@ class PageSaveResult(BaseModel):
     status: str
 
 
-class LinkCreate(BaseModel):
+class LinkCreate(RequestModel):
     url: str = Field(max_length=LINK_MAX_LENGTH)
     title: str | None = Field(default=None, max_length=255)
 
@@ -241,8 +243,9 @@ def _clean_comment(v: str) -> str:
     return v
 
 
-class CommentCreate(BaseModel):
-    body: str = Field(description="댓글 내용 (1~2000자, 앞뒤 공백은 지움)")
+class CommentCreate(RequestModel):
+    # 아주 긴 글은 검사 함수까지 가기 전에 스키마 단계에서 바로 거절
+    body: str = Field(max_length=COMMENT_MAX_LENGTH, description="댓글 내용 (1~2000자, 앞뒤 공백은 지움)")
 
     @field_validator("body")
     @classmethod

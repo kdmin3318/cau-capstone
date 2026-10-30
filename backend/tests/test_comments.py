@@ -84,3 +84,58 @@ def test_outsider_and_wrong_task(client, project, people):
     # 삭제된 작업에는 댓글 못 씀
     client.delete(f"{_base(project)}/{t['id']}", headers=people["minjun"].headers)
     assert _post(client, project, t, people["seoyeon"], "a").json()["code"] == "TASK_NOT_FOUND"
+
+
+# ---------- PR #9 리뷰 반영 ----------
+
+def test_nul_character_is_422_not_500(client, project, people):
+    t = _create(client, project, people["minjun"]).json()
+    res = _post(client, project, t, people["seoyeon"], "안녕\u0000하세요")
+    assert res.status_code == 422
+    assert res.json()["errors"][0]["field"] == "body"
+    # 같은 문제가 있던 다른 입력도 공통으로 막힘: 본문 저장, 작업명, 완료 조건, 프로젝트 이름, 가입 이름
+    page = client.put(f"{_base(project)}/{t['id']}/page", json={"content": "a\u0000"}, headers=people["minjun"].headers)
+    assert page.status_code == 422
+    assert _create(client, project, people["minjun"], title="a\u0000b").status_code == 422
+    assert _create(client, project, people["minjun"], completion_criteria=["ok", "x\u0000"]).status_code == 422
+    assert client.post("/api/projects", json={"name": "팀\u0000"}, headers=people["minjun"].headers).status_code == 422
+    res = client.post("/api/auth/signup", json={"email": "nul@example.com", "password": "password123", "name": "a\u0000"})
+    assert res.status_code == 422
+
+
+def test_too_long_rejected_by_schema(client, project, people):
+    t = _create(client, project, people["minjun"]).json()
+    res = _post(client, project, t, people["seoyeon"], "가" * 100_000)
+    assert res.status_code == 422
+    assert res.json()["errors"][0]["message"] == "2000자 이하로 입력해 주세요."
+
+
+def test_comment_waits_for_task_delete_lock(client, project, people, db):
+    """작업 삭제가 진행 중(행 잠금)이면 댓글은 기다렸다가, 삭제가 끝나면 404."""
+    import threading
+
+    t = _create(client, project, people["minjun"]).json()
+    db.execute(text("SELECT id FROM tasks WHERE id = :id FOR UPDATE"), {"id": t["id"]})  # 삭제 트랜잭션 흉내
+    result = {}
+
+    def comment():
+        result["res"] = _post(client, project, t, people["seoyeon"], "늦은 댓글")
+
+    th = threading.Thread(target=comment)
+    th.start()
+    th.join(timeout=1)
+    assert th.is_alive()  # 잠금 때문에 기다리는 중
+    db.execute(text("UPDATE tasks SET deleted_at = now() WHERE id = :id"), {"id": t["id"]})
+    db.commit()
+    th.join(timeout=10)
+    assert result["res"].status_code == 404
+    assert db.execute(text("SELECT count(*) FROM task_comments")).scalar() == 0
+
+
+def test_edited_and_deleted_use_db_clock(client, project, people, db):
+    t = _create(client, project, people["minjun"]).json()
+    c = _post(client, project, t, people["seoyeon"], "처음").json()
+    client.patch(_url(project, t, f"/{c['id']}"), json={"body": "고침"}, headers=people["seoyeon"].headers)
+    client.delete(_url(project, t, f"/{c['id']}"), headers=people["seoyeon"].headers)
+    row = db.execute(text("SELECT created_at <= edited_at, edited_at <= deleted_at FROM task_comments")).one()
+    assert row == (True, True)

@@ -39,3 +39,12 @@ def test_known_errors_still_keep_cors():
     res = client.get("/api/users/me", headers={"Origin": FRONT})
     assert res.status_code == 401
     assert res.headers.get("access-control-allow-origin") == FRONT
+
+
+def test_field_named_body_is_kept():
+    from app.core.errors import _field_name
+
+    assert _field_name(("body", "due_date")) == "due_date"
+    assert _field_name(("body", "body")) == "body"
+    assert _field_name(("query", "from")) == "from"
+    assert _field_name(("body", "completion_criteria", 1)) == "completion_criteria.1"

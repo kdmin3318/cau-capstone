@@ -11,7 +11,6 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, forbidden
-from app.core.time import now_utc
 from app.models import TaskComment, User
 from app.schemas.task import CommentOut, PersonRef
 from app.services.projects import ProjectContext
@@ -54,7 +53,8 @@ def list_comments(db: Session, ctx: ProjectContext, task_id: int) -> list[TaskCo
 
 
 def create_comment(db: Session, ctx: ProjectContext, task_id: int, body: str) -> TaskComment:
-    get_task(db, ctx, task_id)
+    # 작업 행을 잠가서, 조장이 같은 순간 작업을 지우면 그 삭제가 끝난 뒤 404로 막힘
+    get_task(db, ctx, task_id, lock=True)
     c = TaskComment(task_id=task_id, author_id=ctx.member.user_id, body=body)
     db.add(c)
     db.commit()
@@ -69,7 +69,7 @@ def update_comment(db: Session, ctx: ProjectContext, task_id: int, comment_id: i
         raise forbidden("댓글은 쓴 사람만 고칠 수 있어요.")
     if body != c.body:
         c.body = body
-        c.edited_at = now_utc()
+        c.edited_at = func.now()  # created_at과 같은 DB 시계 (앱·DB 서버 시계가 달라도 순서가 꼬이지 않게)
     db.commit()
     db.refresh(c)
     return c
@@ -80,7 +80,7 @@ def delete_comment(db: Session, ctx: ProjectContext, task_id: int, comment_id: i
     c = _get(db, task_id, comment_id)
     if c.author_id != ctx.member.user_id and not ctx.is_leader:
         raise forbidden("댓글은 쓴 사람이나 조장만 지울 수 있어요.")
-    c.deleted_at = now_utc()
+    c.deleted_at = func.now()
     db.commit()
 
 

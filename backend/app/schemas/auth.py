@@ -1,6 +1,7 @@
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.core.security import BCRYPT_MAX_BYTES
+from app.schemas.common import RequestModel
 from app.schemas.user import UserOut
 
 PASSWORD_MIN_LENGTH = 8
@@ -16,7 +17,7 @@ def _check_password(v: str) -> str:
     return v
 
 
-class SignupRequest(BaseModel):
+class SignupRequest(RequestModel):
     email: EmailStr
     password: str
     name: str = Field(min_length=1, max_length=50)
@@ -35,7 +36,7 @@ class SignupRequest(BaseModel):
         return v
 
 
-class LoginRequest(BaseModel):
+class LoginRequest(RequestModel):
     email: EmailStr
     # 로그인은 예전 규칙으로 만든 비밀번호도 받아야 하니 길이 검사를 하지 않습니다.
     password: str = Field(min_length=1, max_length=200)
@@ -48,11 +49,11 @@ class TokenResponse(BaseModel):
     user: UserOut
 
 
-class PasswordResetRequest(BaseModel):
+class PasswordResetRequest(RequestModel):
     email: EmailStr
 
 
-class PasswordResetConfirm(BaseModel):
+class PasswordResetConfirm(RequestModel):
     token: str = Field(min_length=10, max_length=200)
     new_password: str
 
