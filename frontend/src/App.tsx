@@ -12,7 +12,7 @@ import TeamPlan from "./TeamPlan"
 import ProjectHome from "./ProjectHome"
 
 import type { Project } from "./projectStore"
-import { listProjects, setAccessToken, request } from "./api"
+import { ApiError, fetchMe, getProject, hasAccessToken, listProjects, login, setAccessToken, signup, type AuthUser } from "./api"
 import { navigate, useRoute, returnPath } from "./router"
 
 
@@ -412,25 +412,43 @@ function AuthPage({
 
   onChangeView: (view: AuthView) => void
 
-  onSuccess: (email: string) => void
+  onSuccess: (user: AuthUser) => void
 }) {
   const isLogin = view === "login"
+  const [submitting, setSubmitting] = useState(false)
+  const [formError, setFormError] = useState("")
+  // A ref blocks a fast double click before the disabled button re-renders
+  const submittingRef = useRef(false)
 
-  const [pending, setPending] = useState(false)
-  const [authError, setAuthError] = useState("")
-  const submitting = useRef(false)
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
-    if (submitting.current) return
+    if (submittingRef.current) return
+
     const data = new FormData(event.currentTarget as HTMLFormElement)
-    submitting.current = true; setPending(true); setAuthError("")
+    const email = String(data.get("email")).trim().toLowerCase()
+    const password = String(data.get("password"))
+
+    submittingRef.current = true
+    setSubmitting(true)
+    setFormError("")
     try {
-      const result = await request(isLogin ? "/auth/login" : "/auth/signup", { method: "POST", body: JSON.stringify({ email: String(data.get("email")).trim().toLowerCase(), password: String(data.get("password")), ...(!isLogin ? { name: String(data.get("name")).trim() } : {}) }) }) as { access_token: string; user: { email: string } }
-      if (!result.access_token || !result.user?.email) throw new Error("로그인 응답을 확인할 수 없어요.")
-      setAccessToken(result.access_token)
-      onSuccess(result.user.email)
-    } catch (e) { setAuthError(e instanceof Error ? e.message : "로그인하지 못했어요.") }
-    finally { submitting.current = false; setPending(false) }
+      const user = isLogin
+        ? await login(email, password)
+        : await signup(String(data.get("name")).trim(), email, password)
+      onSuccess(user)
+    } catch (error) {
+      // 422 has per-field messages in body.errors; show the first one
+      const fieldErrors = error instanceof ApiError && Array.isArray(error.body.errors) ? error.body.errors as { message?: unknown }[] : []
+      const fieldMessage = fieldErrors.find(e => typeof e.message === "string")?.message
+      setFormError(typeof fieldMessage === "string" ? fieldMessage : error instanceof Error ? error.message : "로그인하지 못했어요. 다시 시도해 주세요.")
+      submittingRef.current = false
+      setSubmitting(false)
+    }
+  }
+
+  const changeView = (next: AuthView) => {
+    setFormError("")
+    onChangeView(next)
   }
 
   return (
@@ -520,8 +538,11 @@ function AuthPage({
                     <Icon name="user" className="size-5 text-muted" />
                     <input
                       required
+                      name="name"
+                      maxLength={50}
+                      autoComplete="name"
                       className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
-                      name="name" placeholder="이름을 입력해 주세요"
+                      placeholder="이름을 입력해 주세요"
                     />
                   </div>
                 </label>
@@ -536,6 +557,7 @@ function AuthPage({
                     required
                     name="email"
                     type="email"
+                    autoComplete="email"
                     className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
                     placeholder="name@example.com"
                   />
@@ -549,10 +571,12 @@ function AuthPage({
                   <Icon name="lock" className="size-5 text-muted" />
                   <input
                     required
-                    name="password" type="password"
+                    name="password"
+                    type="password"
                     minLength={isLogin ? undefined : 8}
+                    autoComplete={isLogin ? "current-password" : "new-password"}
                     className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
-                    placeholder="8자 이상 입력해 주세요"
+                    placeholder={isLogin ? "비밀번호를 입력해 주세요" : "8자 이상 입력해 주세요"}
                   />
                 </div>
               </label>
@@ -563,16 +587,23 @@ function AuthPage({
                   </button>
                 </div>
               )}
-              {authError && <p role="alert" className="text-sm text-danger">{authError}</p>}
-              <button disabled={pending} className="disabled:opacity-50 flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3.5 text-sm font-extrabold text-white shadow-brand transition hover:bg-brand-hover">
-                {pending ? "처리 중…" : isLogin ? "로그인하기" : "계정 만들기"}
+              {formError && (
+                <p role="alert" className="text-sm font-bold text-danger">
+                  {formError}
+                </p>
+              )}
+              <button
+                disabled={submitting}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3.5 text-sm font-extrabold text-white shadow-brand transition hover:bg-brand-hover disabled:opacity-60"
+              >
+                {submitting ? "처리 중…" : isLogin ? "로그인하기" : "계정 만들기"}
                 <Icon name="arrow" className="size-4" />
               </button>
             </form>
             <p className="mt-7 text-center text-sm text-muted">
               {isLogin ? "아직 계정이 없나요?" : "이미 계정이 있나요?"}{" "}
               <button
-                onClick={() => onChangeView(isLogin ? "signup" : "login")}
+                onClick={() => changeView(isLogin ? "signup" : "login")}
                 className="font-extrabold text-brand"
               >
                 {isLogin ? "회원가입" : "로그인"}
@@ -714,7 +745,7 @@ function FilesPage({
   )
 }
 
-function ProfilePage() {
+function ProfilePage({ name, email }: { name: string; email: string }) {
   const [saved, setSaved] = useState(false)
 
   return (
@@ -733,13 +764,14 @@ function ProfilePage() {
         <aside className="rounded-card border border-line bg-white p-6 text-center shadow-card">
           <div className="relative mx-auto w-fit">
             <div className="grid size-profile-avatar place-items-center rounded-profile bg-avatar-blue text-3xl font-extrabold text-avatar-blue-text">
-              민
+              {name.slice(0, 1) || "나"}
             </div>
             <button className="absolute -bottom-1 -right-1 grid size-9 place-items-center rounded-xl border-4 border-white bg-brand text-white">
               <Icon name="upload" className="size-3.5" />
             </button>
           </div>
-          <h2 className="mt-5 text-xl font-extrabold text-ink">김민준</h2>
+          <h2 className="mt-5 text-xl font-extrabold text-ink">{name}</h2>
+          <p className="mt-1 text-sm text-muted">{email}</p>
           <span className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-success-soft px-3 py-1.5 text-xs font-bold text-success">
             <span className="size-2 rounded-full bg-success" /> 활동 중
           </span>
@@ -776,21 +808,22 @@ function ProfilePage() {
               window.setTimeout(() => setSaved(false), 2000)
             }}
           >
-            {[
-              ["이름", "김민준"],
+            {/* 이름·이메일은 서버의 회원 정보. 바꾸는 API가 아직 없어서 읽기 전용 */}
+            {([
+              ["이름", name, true],
 
+              ["이메일", email, true],
 
-              ["이메일", "minjun@teamon.kr"],
-
-              ["연락 가능 시간", "평일 10:00 - 22:00"],
-            ].map(([label, value]) => (
+              ["연락 가능 시간", "평일 10:00 - 22:00", false],
+            ] as const).map(([label, value, readOnly]) => (
               <label key={label} className="block">
                 <span className="mb-2 block text-sm font-bold text-ink">
                   {label}
                 </span>
                 <input
                   defaultValue={value}
-                  className="w-full rounded-xl border border-line bg-white px-4 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand-soft"
+                  readOnly={readOnly}
+                  className="w-full rounded-xl border border-line bg-white px-4 py-3 text-sm text-ink outline-none read-only:bg-surface read-only:text-muted focus:border-brand focus:ring-4 focus:ring-brand-soft"
                 />
               </label>
             ))}
@@ -818,6 +851,8 @@ function ProfilePage() {
 
 function ProjectWorkspace({
   email,
+  userName,
+  userId,
   project,
   projects,
   onSelect,
@@ -829,6 +864,8 @@ function ProjectWorkspace({
   setScreen: (screen: Screen) => void
   taskId?: string
   email: string
+  userName: string
+  userId: string
   project: Project
   projects: Project[]
   onSelect: (project: Project) => void
@@ -949,7 +986,7 @@ function ProjectWorkspace({
               aria-label="내 프로필 열기"
               className="ml-1 grid size-10 place-items-center rounded-xl bg-avatar-blue text-sm font-extrabold text-avatar-blue-text"
             >
-              민
+              {userName.slice(0, 1) || "나"}
             </button>
           </div>
         </header>
@@ -988,10 +1025,17 @@ function ProjectWorkspace({
             <section className="mt-6 rounded-card border border-line bg-white p-6 shadow-card">
               <h2 className="text-lg font-extrabold">참여 중인 팀원 <span className="text-brand">{project.memberCount}</span></h2>
               <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {project.members.map(member => <div key={member} className="flex min-w-0 items-center gap-3 rounded-xl bg-surface p-3">
-                  <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-sm font-bold text-brand">{member.slice(0, 1).toUpperCase()}</span>
-                  <div className="min-w-0"><p className="truncate text-sm font-bold">{member}</p><p className="mt-1 text-xs text-muted">{member === email ? (project.my_role === "LEADER" ? "조장 · 나" : "팀원 · 나") : "참여자"}</p></div>
-                </div>)}
+                {project.people.map(person => {
+                  const isMe = person.id === userId || (!!person.email && person.email === email)
+                  const roleLabel = person.role === "LEADER" ? "조장" : person.role === "MEMBER" ? "팀원" : "참여자"
+                  return <div key={person.id} className="flex min-w-0 items-center gap-3 rounded-xl bg-surface p-3">
+                    <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-sm font-bold text-brand">{person.name.slice(0, 1).toUpperCase()}</span>
+                    <div className="min-w-0">
+                      <p className="flex min-w-0 items-center gap-1.5 text-sm font-bold"><span className="truncate">{person.name}</span>{person.role === "LEADER" && <span className="shrink-0 rounded-full bg-warning-soft px-2 py-0.5 text-xs font-bold text-warning">조장</span>}</p>
+                      <p className="mt-1 text-xs text-muted">{isMe ? `${roleLabel} · 나` : roleLabel}</p>
+                    </div>
+                  </div>
+                })}
               </div>
             </section>
             <section className="mt-6 rounded-card border border-line bg-white p-6 shadow-card md:p-8">
@@ -1068,7 +1112,7 @@ function ProjectWorkspace({
         {screen === "files" && (
           <FilesPage files={files} onUpload={handleUpload} />
         )}
-        {screen === "profile" && <ProfilePage />}
+        {screen === "profile" && <ProfilePage name={userName} email={email} />}
       </main>
     </div>
   )
@@ -1144,19 +1188,47 @@ function InviteDialog({
 
 function App() {
   const [email, setEmail] = useState(demoMode ? demoEmail : "")
+  const [userName, setUserName] = useState(demoMode ? "김민준" : "")
+  const [userId, setUserId] = useState(demoMode ? "1" : "")
   const [authView, setAuthView] = useState<AuthView>("login")
   const [projects, setProjects] = useState<Project[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [retry, setRetry] = useState(0)
+  // A token saved from an earlier visit: check it with /users/me before showing the login page
+  const [restoring, setRestoring] = useState(!demoMode && hasAccessToken())
+  const [restoreError, setRestoreError] = useState("")
+  const [restoreAttempt, setRestoreAttempt] = useState(0)
+  // Detail of the opened project: loading or failed (null when loaded or not needed)
+  const [detailStatus, setDetailStatus] = useState<{ id: string; state: "loading" | "error"; message?: string } | null>(null)
+  const [detailRetry, setDetailRetry] = useState(0)
   const route = useRoute()
   const path = route.pathname.replace(/\/$/, "") || "/"
   useEffect(() => {
+    if (!restoring) return
+    const controller = new AbortController()
+    setRestoreError("")
+    fetchMe(controller.signal)
+      .then(me => {
+        if (controller.signal.aborted) return
+        setEmail(me.email); setUserName(me.name); setUserId(me.id)
+        setRestoring(false)
+      })
+      .catch(error => {
+        if (controller.signal.aborted) return
+        // Only a 401 means the saved token is no longer valid. On a network or server error keep it so the user can retry
+        if (error instanceof ApiError && error.status === 401) { setAccessToken(null); setRestoring(false) }
+        else setRestoreError(error instanceof Error ? error.message : "로그인 정보를 확인하지 못했어요.")
+      })
+    return () => controller.abort()
+  }, [restoring, restoreAttempt])
+  useEffect(() => {
+    if (restoring) return
     if (!email && path !== "/login") navigate(`/login?returnTo=${encodeURIComponent(path === "/" ? "/projects" : path + route.search)}`, true)
     if (email && (path === "/" || path === "/login")) navigate(returnPath(route.searchParams.get("returnTo")), true)
-  }, [email, path, route.search])
+  }, [email, path, route.search, restoring])
   useEffect(() => {
-    const expired = () => { setEmail(""); setProjects([]); setAccessToken(null) }
+    const expired = () => { setEmail(""); setUserName(""); setUserId(""); setProjects([]); setAccessToken(null) }
     window.addEventListener("auth-expired", expired)
     return () => window.removeEventListener("auth-expired", expired)
   }, [])
@@ -1167,8 +1239,37 @@ function App() {
     listProjects(controller.signal).then(value => { if (!controller.signal.aborted) setProjects(value) }).catch(error => { if (!controller.signal.aborted) setError(error.message) }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
   }, [email, retry])
-  if (!email) return <AuthPage view={authView} onChangeView={setAuthView} onSuccess={value => { setLoading(true); setEmail(value) }} />
-  const logout = () => { setEmail(""); setProjects([]); setAccessToken(null); setAuthView("login"); navigate("/login", true) }
+  // The project list has no members or invite code, so load the detail of the opened project and merge it in
+  const routeProjectId = (() => { const m = path.match(/^\/projects\/([^/]+)/); try { return m ? decodeURIComponent(m[1]) : "" } catch { return "" } })()
+  useEffect(() => {
+    if (demoMode || !email || loading || !routeProjectId) { setDetailStatus(null); return }
+    const controller = new AbortController()
+    setDetailStatus({ id: routeProjectId, state: "loading" })
+    getProject(routeProjectId, controller.signal)
+      .then(detail => {
+        if (controller.signal.aborted) return
+        setProjects(current => current.map(p => p.id === detail.id ? detail : p))
+        setDetailStatus(null)
+      })
+      .catch(error => {
+        // Without the detail the page would show no members or invite code as if there were none, so say so
+        if (!controller.signal.aborted) setDetailStatus({ id: routeProjectId, state: "error", message: error instanceof Error ? error.message : "" })
+      })
+    return () => controller.abort()
+  }, [email, loading, routeProjectId, retry, detailRetry])
+  if (restoring) return (
+    <main className="min-h-screen bg-canvas p-8 text-ink">
+      <div className="mx-auto max-w-lg rounded-card border border-line bg-white p-8">
+        <p role={restoreError ? "alert" : "status"}>{restoreError ? `로그인 정보를 확인하지 못했어요. ${restoreError}` : "로그인 정보를 확인하는 중이에요…"}</p>
+        {restoreError && <>
+          <button onClick={() => setRestoreAttempt(value => value + 1)} className="mt-4 rounded-xl bg-brand px-5 py-3 text-white">다시 시도</button>
+          <button onClick={() => { setAccessToken(null); setRestoring(false) }} className="ml-4 text-sm text-muted">로그아웃</button>
+        </>}
+      </div>
+    </main>
+  )
+  if (!email) return <AuthPage view={authView} onChangeView={setAuthView} onSuccess={user => { setLoading(true); setEmail(user.email); setUserName(user.name); setUserId(user.id) }} />
+  const logout = () => { setEmail(""); setUserName(""); setUserId(""); setProjects([]); setAccessToken(null); setAuthView("login"); navigate("/login", true) }
   const open = (project: Project) => navigate(`/projects/${encodeURIComponent(project.id)}`)
   const home = () => navigate("/projects")
   if (loading || error) return <main className="min-h-screen bg-canvas p-8 text-ink"><div className="mx-auto max-w-lg rounded-card border border-line bg-white p-8"><p role={error ? "alert" : "status"}>{error || "프로젝트를 불러오는 중이에요…"}</p>{error && <button onClick={() => setRetry(value => value + 1)} className="mt-4 rounded-xl bg-brand px-5 py-3 text-white">다시 시도</button>}<button onClick={logout} className="ml-4 text-sm text-muted">로그아웃</button></div></main>
@@ -1179,7 +1280,16 @@ function App() {
   const project = projects.find(p => p.id === id)
   if (!match || !project || (match[3] && match[2] !== "tasks")) return <main className="min-h-screen bg-canvas p-8"><h1 className="text-xl font-bold">페이지를 찾을 수 없거나 접근 권한이 없어요.</h1><button onClick={home} className="mt-5 rounded-xl bg-brand px-5 py-3 text-white">내 프로젝트로 돌아가기</button></main>
   const screen: Screen = match[2] === "profile" ? "profile" : "plan"
-  return <ProjectWorkspace key={project.id} email={email} project={project} projects={projects} onSelect={open} onHome={home} onLogout={logout} screen={screen} taskId={match[3]} setScreen={screen => navigate(`/projects/${encodeURIComponent(project.id)}${screen === "dashboard" ? "" : screen === "plan" ? "" : `/${screen}`}`)} />
+  const detail = detailStatus?.id === project.id ? detailStatus : null
+  // Show "loading" only before members are known, so moving between screens doesn't flash it
+  const detailNotice = detail && (detail.state === "error" || !project.people.length) && (
+    <div role={detail.state === "error" ? "alert" : "status"} className="fixed bottom-5 left-1/2 z-50 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-4 rounded-card border border-line bg-white px-5 py-3 text-sm text-ink shadow-card">
+      {detail.state === "error"
+        ? <><span>팀원·초대 코드를 불러오지 못했어요.{detail.message ? ` ${detail.message}` : ""}</span><button onClick={() => setDetailRetry(value => value + 1)} className="shrink-0 font-bold text-brand">다시 시도</button></>
+        : <span>팀원·초대 코드를 불러오는 중이에요…</span>}
+    </div>
+  )
+  return <>{detailNotice}<ProjectWorkspace key={project.id} email={email} userName={userName} userId={userId} project={project} projects={projects} onSelect={open} onHome={home} onLogout={logout} screen={screen} taskId={match[3]} setScreen={screen => navigate(`/projects/${encodeURIComponent(project.id)}${screen === "dashboard" ? "" : screen === "plan" ? "" : `/${screen}`}`)} /></>
 }
 
 export default App
