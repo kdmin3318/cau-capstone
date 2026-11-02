@@ -288,3 +288,21 @@ class TaskEditLog(Base):
     edited_by: Mapped[int] = _user_fk()
     self_approved: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     created_at: Mapped[datetime] = _created_at()
+
+
+class TaskComment(Base):
+    """task_comments · 댓글 (설계서 3.14). 담당이 아닌 팀원도 보고 쓸 수 있음. 지워도 '삭제된 댓글'로 남김."""
+
+    __tablename__ = "task_comments"
+    __table_args__ = (
+        CheckConstraint("char_length(body) BETWEEN 1 AND 2000", name="ck_task_comments_body_length"),
+        Index("ix_task_comments_task_time", "task_id", "created_at", postgresql_where=text("deleted_at IS NULL")),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    task_id: Mapped[int] = _task_fk()
+    author_id: Mapped[int] = _user_fk()
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = _created_at()
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

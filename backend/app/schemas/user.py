@@ -2,6 +2,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
 
+from app.schemas.common import RequestModel
+
 
 class UserOut(BaseModel):
     """화면에 내려주는 회원 정보. 비밀번호 해시 같은 값은 넣지 않습니다."""
@@ -16,5 +18,5 @@ class UserOut(BaseModel):
     created_at: datetime
 
 
-class LlmConsentRequest(BaseModel):
+class LlmConsentRequest(RequestModel):
     agree: bool

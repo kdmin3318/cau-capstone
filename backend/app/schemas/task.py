@@ -4,6 +4,8 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.common import RequestModel
+
 DeliverableType = Literal["TEXT", "FILE", "LINK", "PHOTO"]
 
 CRITERIA_MAX_ITEMS = 20
@@ -35,7 +37,7 @@ def _clean_assignees(v: list[int]) -> list[int]:
     return ids
 
 
-class TaskCreate(BaseModel):
+class TaskCreate(RequestModel):
     title: str = Field(min_length=1, max_length=100)
     description: str | None = Field(default=None, max_length=2000)
     assignee_ids: list[int] = Field(description="담당자 user_id 목록. 프로젝트 멤버, 1명 이상")
@@ -65,7 +67,7 @@ class TaskCreate(BaseModel):
         return (v.strip() or None) if v is not None else None
 
 
-class TaskUpdate(BaseModel):
+class TaskUpdate(RequestModel):
     """바꿀 칸만 보냅니다. 보내지 않은 칸은 그대로."""
 
     title: str | None = Field(default=None, min_length=1, max_length=100)
@@ -133,6 +135,7 @@ class TaskSummary(BaseModel):
     created_by: PersonRef
     deliverable_type: str
     last_submitted_at: datetime | None
+    comment_count: int = Field(0, description="삭제되지 않은 댓글 수")
 
 
 class PageOut(BaseModel):
@@ -195,7 +198,7 @@ class TaskDetail(TaskSummary):
     updated_at: datetime
 
 
-class PageSave(BaseModel):
+class PageSave(RequestModel):
     content: str = Field(max_length=BODY_MAX_LENGTH, description="마크다운 본문 전체")
     base_version: int | None = Field(
         default=None,
@@ -208,7 +211,7 @@ class PageSaveResult(BaseModel):
     status: str
 
 
-class LinkCreate(BaseModel):
+class LinkCreate(RequestModel):
     url: str = Field(max_length=LINK_MAX_LENGTH)
     title: str | None = Field(default=None, max_length=255)
 
@@ -226,3 +229,40 @@ class LinkCreate(BaseModel):
     @classmethod
     def _title(cls, v: str | None) -> str | None:
         return (v.strip() or None) if v is not None else None
+
+
+COMMENT_MAX_LENGTH = 2000
+
+
+def _clean_comment(v: str) -> str:
+    v = v.strip()
+    if not v:
+        raise ValueError("댓글 내용을 입력해 주세요.")
+    if len(v) > COMMENT_MAX_LENGTH:
+        raise ValueError(f"댓글은 {COMMENT_MAX_LENGTH}자까지 쓸 수 있어요.")
+    return v
+
+
+class CommentCreate(RequestModel):
+    # 아주 긴 글은 검사 함수까지 가기 전에 스키마 단계에서 바로 거절
+    body: str = Field(max_length=COMMENT_MAX_LENGTH, description="댓글 내용 (1~2000자, 앞뒤 공백은 지움)")
+
+    @field_validator("body")
+    @classmethod
+    def _body(cls, v: str) -> str:
+        return _clean_comment(v)
+
+
+class CommentUpdate(CommentCreate):
+    pass
+
+
+class CommentOut(BaseModel):
+    id: int
+    author: PersonRef
+    body: str | None = Field(description="댓글 내용. 삭제된 댓글이면 null")
+    deleted: bool = Field(description="true면 화면에 '삭제된 댓글'로 표시")
+    created_at: datetime
+    edited_at: datetime | None = Field(description="고친 시각. 있으면 '(수정됨)' 표시")
+    can_edit: bool = Field(description="내가 고칠 수 있는지 (쓴 사람만)")
+    can_delete: bool = Field(description="내가 지울 수 있는지 (쓴 사람, 조장)")

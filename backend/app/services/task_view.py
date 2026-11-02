@@ -19,7 +19,7 @@ from app.schemas.task import (
     TaskDetail,
     TaskSummary,
 )
-from app.services import ai_check
+from app.services import ai_check, comments
 from app.services.projects import ProjectContext
 from app.services.tasks import permissions_for
 
@@ -64,6 +64,7 @@ def summaries(db: Session, tasks: list[Task]) -> list[TaskSummary]:
     assignees = _assignees(db, ids)
     flags = _flags(db, ids)
     creators = _people(db, {t.created_by for t in tasks})
+    comment_counts = comments.counts(db, ids)
     return [
         TaskSummary(
             id=t.id,
@@ -77,6 +78,7 @@ def summaries(db: Session, tasks: list[Task]) -> list[TaskSummary]:
             created_by=creators[t.created_by],
             deliverable_type=t.deliverable_type,
             last_submitted_at=t.last_submitted_at,
+            comment_count=comment_counts.get(t.id, 0),
         )
         for t in tasks
     ]

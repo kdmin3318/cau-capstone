@@ -6,6 +6,9 @@ from fastapi import APIRouter, Depends, Query, status
 from app.api.deps import DbSession, get_project
 from app.schemas.task import (
     AiCheckOut,
+    CommentCreate,
+    CommentOut,
+    CommentUpdate,
     LinkCreate,
     LinkOut,
     PageSave,
@@ -15,6 +18,7 @@ from app.schemas.task import (
     TaskSummary,
     TaskUpdate,
 )
+from app.services import comments as comment_service
 from app.services import task_view
 from app.services import tasks as task_service
 from app.services.projects import ProjectContext
@@ -139,3 +143,46 @@ def ai_check(task_id: int, ctx: Project, db: DbSession) -> AiCheckOut:
     ev = task_service.ai_preview(db, ctx, task_id)
     task = task_service.get_task(db, ctx, task_id)
     return task_view.evaluation_out(db, task, ev)
+
+
+_comment_errors = {**_common, 404: {"description": "TASK_NOT_FOUND / COMMENT_NOT_FOUND"}}
+
+
+@router.get(
+    "/{task_id}/comments", response_model=list[CommentOut], summary="댓글 목록 (오래된 순)", responses=_comment_errors
+)
+def list_comments(task_id: int, ctx: Project, db: DbSession) -> list[CommentOut]:
+    return comment_service.out(db, ctx, comment_service.list_comments(db, ctx, task_id))
+
+
+@router.post(
+    "/{task_id}/comments",
+    response_model=CommentOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="댓글 쓰기 (멤버 누구나)",
+    responses=_comment_errors,
+)
+def create_comment(task_id: int, body: CommentCreate, ctx: Project, db: DbSession) -> CommentOut:
+    c = comment_service.create_comment(db, ctx, task_id, body.body)
+    return comment_service.out(db, ctx, [c])[0]
+
+
+@router.patch(
+    "/{task_id}/comments/{comment_id}",
+    response_model=CommentOut,
+    summary="댓글 고치기 (쓴 사람만)",
+    responses=_comment_errors,
+)
+def update_comment(task_id: int, comment_id: int, body: CommentUpdate, ctx: Project, db: DbSession) -> CommentOut:
+    c = comment_service.update_comment(db, ctx, task_id, comment_id, body.body)
+    return comment_service.out(db, ctx, [c])[0]
+
+
+@router.delete(
+    "/{task_id}/comments/{comment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="댓글 지우기 (쓴 사람·조장, '삭제된 댓글'로 남음)",
+    responses=_comment_errors,
+)
+def delete_comment(task_id: int, comment_id: int, ctx: Project, db: DbSession) -> None:
+    comment_service.delete_comment(db, ctx, task_id, comment_id)
