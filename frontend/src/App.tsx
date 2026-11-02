@@ -1197,17 +1197,31 @@ function App() {
   const [retry, setRetry] = useState(0)
   // A token saved from an earlier visit: check it with /users/me before showing the login page
   const [restoring, setRestoring] = useState(!demoMode && hasAccessToken())
+  const [restoreError, setRestoreError] = useState("")
+  const [restoreAttempt, setRestoreAttempt] = useState(0)
+  // Detail of the opened project: loading or failed (null when loaded or not needed)
+  const [detailStatus, setDetailStatus] = useState<{ id: string; state: "loading" | "error"; message?: string } | null>(null)
+  const [detailRetry, setDetailRetry] = useState(0)
   const route = useRoute()
   const path = route.pathname.replace(/\/$/, "") || "/"
   useEffect(() => {
     if (!restoring) return
     const controller = new AbortController()
+    setRestoreError("")
     fetchMe(controller.signal)
-      .then(me => { if (!controller.signal.aborted) { setEmail(me.email); setUserName(me.name); setUserId(me.id) } })
-      .catch(() => { if (!controller.signal.aborted) setAccessToken(null) })
-      .finally(() => { if (!controller.signal.aborted) setRestoring(false) })
+      .then(me => {
+        if (controller.signal.aborted) return
+        setEmail(me.email); setUserName(me.name); setUserId(me.id)
+        setRestoring(false)
+      })
+      .catch(error => {
+        if (controller.signal.aborted) return
+        // Only a 401 means the saved token is no longer valid. On a network or server error keep it so the user can retry
+        if (error instanceof ApiError && error.status === 401) { setAccessToken(null); setRestoring(false) }
+        else setRestoreError(error instanceof Error ? error.message : "로그인 정보를 확인하지 못했어요.")
+      })
     return () => controller.abort()
-  }, [restoring])
+  }, [restoring, restoreAttempt])
   useEffect(() => {
     if (restoring) return
     if (!email && path !== "/login") navigate(`/login?returnTo=${encodeURIComponent(path === "/" ? "/projects" : path + route.search)}`, true)
@@ -1228,14 +1242,32 @@ function App() {
   // The project list has no members or invite code, so load the detail of the opened project and merge it in
   const routeProjectId = (() => { const m = path.match(/^\/projects\/([^/]+)/); try { return m ? decodeURIComponent(m[1]) : "" } catch { return "" } })()
   useEffect(() => {
-    if (demoMode || !email || loading || !routeProjectId) return
+    if (demoMode || !email || loading || !routeProjectId) { setDetailStatus(null); return }
     const controller = new AbortController()
+    setDetailStatus({ id: routeProjectId, state: "loading" })
     getProject(routeProjectId, controller.signal)
-      .then(detail => { if (!controller.signal.aborted) setProjects(current => current.map(p => p.id === detail.id ? detail : p)) })
-      .catch(() => { /* keep the list data; the page shows its own not-found message */ })
+      .then(detail => {
+        if (controller.signal.aborted) return
+        setProjects(current => current.map(p => p.id === detail.id ? detail : p))
+        setDetailStatus(null)
+      })
+      .catch(error => {
+        // Without the detail the page would show no members or invite code as if there were none, so say so
+        if (!controller.signal.aborted) setDetailStatus({ id: routeProjectId, state: "error", message: error instanceof Error ? error.message : "" })
+      })
     return () => controller.abort()
-  }, [email, loading, routeProjectId, retry])
-  if (restoring) return <main className="min-h-screen bg-canvas p-8 text-ink"><div className="mx-auto max-w-lg rounded-card border border-line bg-white p-8"><p role="status">로그인 정보를 확인하는 중이에요…</p></div></main>
+  }, [email, loading, routeProjectId, retry, detailRetry])
+  if (restoring) return (
+    <main className="min-h-screen bg-canvas p-8 text-ink">
+      <div className="mx-auto max-w-lg rounded-card border border-line bg-white p-8">
+        <p role={restoreError ? "alert" : "status"}>{restoreError ? `로그인 정보를 확인하지 못했어요. ${restoreError}` : "로그인 정보를 확인하는 중이에요…"}</p>
+        {restoreError && <>
+          <button onClick={() => setRestoreAttempt(value => value + 1)} className="mt-4 rounded-xl bg-brand px-5 py-3 text-white">다시 시도</button>
+          <button onClick={() => { setAccessToken(null); setRestoring(false) }} className="ml-4 text-sm text-muted">로그아웃</button>
+        </>}
+      </div>
+    </main>
+  )
   if (!email) return <AuthPage view={authView} onChangeView={setAuthView} onSuccess={user => { setLoading(true); setEmail(user.email); setUserName(user.name); setUserId(user.id) }} />
   const logout = () => { setEmail(""); setUserName(""); setUserId(""); setProjects([]); setAccessToken(null); setAuthView("login"); navigate("/login", true) }
   const open = (project: Project) => navigate(`/projects/${encodeURIComponent(project.id)}`)
@@ -1248,7 +1280,16 @@ function App() {
   const project = projects.find(p => p.id === id)
   if (!match || !project || (match[3] && match[2] !== "tasks")) return <main className="min-h-screen bg-canvas p-8"><h1 className="text-xl font-bold">페이지를 찾을 수 없거나 접근 권한이 없어요.</h1><button onClick={home} className="mt-5 rounded-xl bg-brand px-5 py-3 text-white">내 프로젝트로 돌아가기</button></main>
   const screen: Screen = match[2] === "profile" ? "profile" : "plan"
-  return <ProjectWorkspace key={project.id} email={email} userName={userName} userId={userId} project={project} projects={projects} onSelect={open} onHome={home} onLogout={logout} screen={screen} taskId={match[3]} setScreen={screen => navigate(`/projects/${encodeURIComponent(project.id)}${screen === "dashboard" ? "" : screen === "plan" ? "" : `/${screen}`}`)} />
+  const detail = detailStatus?.id === project.id ? detailStatus : null
+  // Show "loading" only before members are known, so moving between screens doesn't flash it
+  const detailNotice = detail && (detail.state === "error" || !project.people.length) && (
+    <div role={detail.state === "error" ? "alert" : "status"} className="fixed bottom-5 left-1/2 z-50 flex w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-4 rounded-card border border-line bg-white px-5 py-3 text-sm text-ink shadow-card">
+      {detail.state === "error"
+        ? <><span>팀원·초대 코드를 불러오지 못했어요.{detail.message ? ` ${detail.message}` : ""}</span><button onClick={() => setDetailRetry(value => value + 1)} className="shrink-0 font-bold text-brand">다시 시도</button></>
+        : <span>팀원·초대 코드를 불러오는 중이에요…</span>}
+    </div>
+  )
+  return <>{detailNotice}<ProjectWorkspace key={project.id} email={email} userName={userName} userId={userId} project={project} projects={projects} onSelect={open} onHome={home} onLogout={logout} screen={screen} taskId={match[3]} setScreen={screen => navigate(`/projects/${encodeURIComponent(project.id)}${screen === "dashboard" ? "" : screen === "plan" ? "" : `/${screen}`}`)} /></>
 }
 
 export default App
