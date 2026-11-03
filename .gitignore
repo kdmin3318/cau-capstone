@@ -36,3 +36,6 @@ htmlcov/
 *.sqlite3
 *.db
 *.log
+
+# 첨부 파일 (내 컴퓨터용 저장 폴더)
+backend/uploads/
