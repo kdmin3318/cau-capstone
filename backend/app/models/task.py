@@ -177,6 +177,10 @@ class Attachment(Base):
             name="ck_attachments_kind_fields",
         ),
         CheckConstraint("size_bytes IS NULL OR size_bytes >= 0", name="ck_attachments_size"),
+        CheckConstraint(
+            "extract_status IS NULL OR extract_status IN ('READABLE', 'UNREADABLE', 'FAILED')",
+            name="ck_attachments_extract_status",
+        ),
         Index("ix_attachments_task_active", "task_id", postgresql_where=text("deleted_at IS NULL")),
     )
 
@@ -190,6 +194,10 @@ class Attachment(Base):
     mime_type: Mapped[str | None] = mapped_column(String(100))
     size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     url: Mapped[str | None] = mapped_column(Text)
+    # 파일에서 뽑아낸 글 (PPT·Word·PDF 등). AI 완료 조건 확인에 씀. 링크는 NULL
+    extracted_text: Mapped[str | None] = mapped_column(Text)
+    # READABLE: 글을 뽑음 / UNREADABLE: 아직 못 읽는 형식(사진 등) / FAILED: 읽다가 실패
+    extract_status: Mapped[str | None] = mapped_column(String(12))
     created_at: Mapped[datetime] = _created_at()
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
