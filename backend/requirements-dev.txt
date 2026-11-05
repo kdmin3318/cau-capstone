@@ -1,4 +1,5 @@
-# 테스트까지 돌릴 때: pip install -r requirements-dev.txt
+# For running tests too: pip install -r requirements-dev.txt
+# Keep this file ASCII only (see requirements.txt).
 -r requirements.txt
 pytest>=8,<9
 httpx>=0.27,<1
