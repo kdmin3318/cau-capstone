@@ -364,6 +364,14 @@ def test_quote_matching_ignores_spacing_and_quotes():
     assert ai_check.quote_in_text('"브랜드 A —  가격대"', "브랜드 A — 가격대 2~5만")
     assert not ai_check.quote_in_text("", "아무 글")
     assert not ai_check.quote_in_text("없는 문장", "아무 글")
+    # 위치 표시를 붙이거나 지어내도 내용이 같으면 인정 (11/06 실험 S24: 없는 [페이지 1]을 붙임)
+    text = "본문\n\n[첨부 파일: 해결.docx]\n해결 방법: 완료 조건을 정한다.\n\n[슬라이드 2]\n일정표"
+    assert ai_check.quote_in_text("[페이지 1] 해결 방법: 완료 조건을 정한다.", text)
+    assert ai_check.quote_in_text("[첨부 파일: 해결.docx] 해결 방법:", text)
+    assert ai_check.quote_in_text("완료 조건을 정한다. [슬라이드 2] 일정표", text)
+    # 위치 표시만 인용한 건 근거가 아님
+    assert not ai_check.quote_in_text("[슬라이드 2]", text)
+    assert not ai_check.quote_in_text("[페이지 1] 지어낸 문장", text)
 
 
 def test_parse_json_accepts_code_fence():

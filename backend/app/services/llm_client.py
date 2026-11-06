@@ -6,6 +6,7 @@
 
 import json
 import re
+import time
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -124,6 +125,16 @@ GEMINI_RESPONSE_SCHEMA = {
 }
 
 
+# 서버가 붐빌 때(503)·잠깐 한도(429)는 금방 풀리는 경우가 많아서 한 번만 바로 다시 해 본다.
+# 사용자가 '완료하기'를 누른 요청 안에서도 불리므로 오래 기다리지 않는다. 그래도 실패하면
+# 판정은 '제출됨'으로 남고 1분 주기 재판정(process_pending)이 LLM_MAX_ATTEMPTS번까지 다시 시도한다.
+# (11/06 실험: 78번 호출 중 503이 9~13번. 몇 초 뒤 다시 하면 대부분 성공)
+GEMINI_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+GEMINI_QUICK_RETRIES = 1
+GEMINI_RETRY_WAIT_SECONDS = 2.0
+_sleep = time.sleep  # 테스트에서 바꿔 끼움
+
+
 class GeminiClient:
     """Google Gemini API (generateContent). 응답 스키마로 JSON 모양을 강제해서 형식 오류를 줄입니다."""
 
@@ -141,24 +152,31 @@ class GeminiClient:
         }
         if self._thinking_level:
             config["thinkingConfig"] = {"thinkingLevel": self._thinking_level}
-        try:
-            r = httpx.post(
-                GEMINI_URL.format(model=self.model),
-                # 키는 주소(?key=)가 아니라 헤더로 보냄: 주소는 로그·에러 메시지에 남을 수 있어서
-                headers={"x-goog-api-key": self._key, "content-type": "application/json"},
-                json={
-                    "systemInstruction": {"parts": [{"text": system}]},
-                    "contents": [{"role": "user", "parts": [{"text": user}]}],
-                    "generationConfig": config,
-                },
-                timeout=self._timeout,
-            )
-            r.raise_for_status()
-            data = r.json()
-        except httpx.HTTPStatusError as e:
-            raise LlmError(f"Gemini 호출 실패: HTTP {e.response.status_code}") from e
-        except (httpx.HTTPError, ValueError) as e:
-            raise LlmError(f"Gemini 호출 실패: {type(e).__name__}") from e
+        body = {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": [{"role": "user", "parts": [{"text": user}]}],
+            "generationConfig": config,
+        }
+        for attempt in range(1 + GEMINI_QUICK_RETRIES):
+            try:
+                r = httpx.post(
+                    GEMINI_URL.format(model=self.model),
+                    # 키는 주소(?key=)가 아니라 헤더로 보냄: 주소는 로그·에러 메시지에 남을 수 있어서
+                    headers={"x-goog-api-key": self._key, "content-type": "application/json"},
+                    json=body,
+                    timeout=self._timeout,
+                )
+                r.raise_for_status()
+                data = r.json()
+                break
+            except httpx.HTTPStatusError as e:
+                status = e.response.status_code
+                if status in GEMINI_RETRY_STATUSES and attempt < GEMINI_QUICK_RETRIES:
+                    _sleep(GEMINI_RETRY_WAIT_SECONDS)
+                    continue
+                raise LlmError(f"Gemini 호출 실패: HTTP {status}") from e
+            except (httpx.HTTPError, ValueError) as e:
+                raise LlmError(f"Gemini 호출 실패: {type(e).__name__}") from e
         return LlmReply(parse_json(_gemini_text(data)), self.model)
 
 
