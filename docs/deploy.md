@@ -13,9 +13,10 @@
 |---|---|
 | 리전 | 아시아 태평양(시드니) ap-southeast-2 |
 | 인스턴스 | `team-on-backend`, t4g.small (Arm, 2GB), Ubuntu 24.04, 디스크 30GB gp3 |
-| 주소 | 탄력적 IP `13.54.234.244` → `https://13.54.234.244.sslip.io` |
+| 주소 | 탄력적 IP `13.54.234.244` → 백엔드 `https://13.54.234.244.sslip.io` |
+| 프론트 | Vercel, 운영 `https://cau-capstone.vercel.app` (main 브랜치), 나머지 브랜치는 Preview |
 | 보안 그룹 | 22(SSH), 80(HTTP), 443(HTTPS)만 열기. 8000·5432는 열지 않음 |
-| 파일 | `backend/Dockerfile`, `deploy/docker-compose.yml`, `deploy/Caddyfile`, `deploy/env.example`, `deploy/backup.sh` |
+| 파일 | `backend/Dockerfile`, `deploy/docker-compose.yml`, `deploy/Caddyfile`, `deploy/env.example`, `deploy/backup.sh`, `frontend/vercel.json` |
 
 ## 1. 서버 접속
 
@@ -103,6 +104,8 @@ backend는 켜질 때 `alembic upgrade head`로 DB 구조를 먼저 맞춥니다
 
 ## 6. 새 버전 올리기
 
+서버는 **main 브랜치**를 씁니다 (main = 배포된 버전). 처음 다른 브랜치로 받았다면 한 번만 `git checkout main`.
+
 ```bash
 cd ~/cau-capstone
 git pull
@@ -129,6 +132,27 @@ scp "team-on:~/backups/db-*.sql.gz" .
 ```bash
 gunzip -c ~/backups/db-날짜.sql.gz | docker compose exec -T db psql -U capstone -d capstone
 ```
+
+## 8. 프론트 (Vercel)
+
+1. <https://vercel.com> → GitHub로 로그인 → Add New → Project → `cau-capstone` 레포 Import
+2. 설정
+   - **Root Directory: `frontend`** (Edit을 눌러 바꿈)
+   - Framework, 설치·빌드 명령은 `frontend/vercel.json`이 정함 (pnpm 사용, 모든 경로를 index.html로)
+   - Environment Variables: `VITE_API_BASE_URL` = `https://13.54.234.244.sslip.io/api`
+3. Deploy → 나온 주소(예: `https://cau-capstone.vercel.app`)를 서버 `.env`에 넣고 적용
+
+```bash
+cd ~/cau-capstone/deploy
+nano .env   # FRONTEND_URL=https://<vercel 주소>
+            # CORS_ORIGINS=https://<vercel 주소>,http://localhost:5173
+docker compose up -d
+```
+
+- 주소 끝에 `/`를 붙이지 않습니다. CORS는 글자가 정확히 같아야 통과합니다.
+- `VITE_API_BASE_URL`은 빌드할 때 코드에 박히므로, 바꾸면 Vercel에서 Redeploy해야 적용됩니다.
+- 프론트 패키지는 **pnpm**으로 관리합니다 (`pnpm-lock.yaml`이 기준). `package-lock.json`은 오래된 파일입니다.
+- 내 컴퓨터 프론트를 배포 서버에 붙이려면 `frontend/.env.local`에 `VITE_API_BASE_URL=https://13.54.234.244.sslip.io/api`를 넣고 `npm run dev`를 다시 켭니다. 서버 `CORS_ORIGINS`에 `http://localhost:5173`이 있어야 합니다.
 
 ## 자주 쓰는 명령
 
