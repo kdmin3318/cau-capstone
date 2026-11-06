@@ -369,8 +369,12 @@ def test_quote_matching_ignores_spacing_and_quotes():
     assert ai_check.quote_in_text("[페이지 1] 해결 방법: 완료 조건을 정한다.", text)
     assert ai_check.quote_in_text("[첨부 파일: 해결.docx] 해결 방법:", text)
     assert ai_check.quote_in_text("완료 조건을 정한다. [슬라이드 2] 일정표", text)
-    # 위치 표시만 인용한 건 근거가 아님
-    assert not ai_check.quote_in_text("[슬라이드 2]", text)
+    # 원문에 있는 위치 표시는 그 자체로 근거가 될 수 있음 (11/06 S20: '슬라이드 5장 이상'의 근거 '(슬라이드 5장)')
+    assert ai_check.quote_in_text("[슬라이드 2]", text)
+    assert ai_check.quote_in_text("(슬라이드 5장)", "[첨부 파일: a.pptx]\n(슬라이드 5장)\n\n[슬라이드 1]\n제목")
+    # 원문에 없는 위치 표시만, 또는 지어낸 문장은 불인정
+    assert not ai_check.quote_in_text("[슬라이드 9]", text)
+    assert not ai_check.quote_in_text("(슬라이드 7장)", "[첨부 파일: a.pptx]\n(슬라이드 5장)")
     assert not ai_check.quote_in_text("[페이지 1] 지어낸 문장", text)
 
 

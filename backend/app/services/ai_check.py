@@ -107,19 +107,26 @@ def input_hash(model: str, criteria: list[str], content: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-# 첨부 파일 글에 붙는 위치 표시. AI가 인용에 이것까지 붙이거나 지어내도 인용 확인에는 영향 없게 뺀다.
+# 첨부 파일 글에 붙는 위치 표시. AI가 인용에 이것까지 붙이거나 지어내도 인용 확인에는 영향 없게 한다.
 _LOCATION_MARK = re.compile(r"\[(?:슬라이드|페이지) \d+\]|\[첨부 파일: [^\]\n]*\]|\((?:슬라이드|페이지) \d+(?:장|쪽)\)")
 
 
 def _norm(s: str) -> str:
-    s = _LOCATION_MARK.sub(" ", s)
     s = s.strip().strip("\"'“”‘’").replace("…", "").replace("...", "")
     return re.sub(r"\s+", " ", s).strip()
 
 
 def quote_in_text(quote: str | None, text: str) -> bool:
+    """인용이 원문에 있는지. 먼저 그대로 비교하고(예: '슬라이드 5장 이상'의 근거 '(슬라이드 5장)'),
+    안 맞으면 위치 표시를 빼고 한 번 더 비교한다 (AI가 없는 '[페이지 1]'을 붙인 경우)."""
     q = _norm(quote or "")
-    return bool(q) and q in _norm(text)
+    if not q:
+        return False
+    t = _norm(text)
+    if q in t:
+        return True
+    q2 = _norm(_LOCATION_MARK.sub(" ", q))
+    return bool(q2) and q2 in _norm(_LOCATION_MARK.sub(" ", t))
 
 
 def _files(db: Session, task_id: int, ids: list[int] | None = None) -> list[Attachment]:
