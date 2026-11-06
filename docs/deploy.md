@@ -1,0 +1,151 @@
+# 배포 (AWS EC2 + Docker)
+
+백엔드·DB·HTTPS를 EC2 한 대에서 Docker로 띄우고, 프론트는 Vercel에 올립니다.
+
+```
+브라우저 ─▶ Vercel (프론트)
+   │
+   └─ API ─▶ EC2 :443 caddy (HTTPS 자동) ─▶ backend :8000 ─▶ db :5432
+                                              └─ uploads 볼륨      └─ pgdata 볼륨
+```
+
+| 항목 | 값 |
+|---|---|
+| 리전 | 아시아 태평양(시드니) ap-southeast-2 |
+| 인스턴스 | `team-on-backend`, t4g.small (Arm, 2GB), Ubuntu 24.04, 디스크 30GB gp3 |
+| 주소 | 탄력적 IP `13.54.234.244` → `https://13.54.234.244.sslip.io` |
+| 보안 그룹 | 22(SSH), 80(HTTP), 443(HTTPS)만 열기. 8000·5432는 열지 않음 |
+| 파일 | `backend/Dockerfile`, `deploy/docker-compose.yml`, `deploy/Caddyfile`, `deploy/env.example`, `deploy/backup.sh` |
+
+## 1. 서버 접속
+
+키 파일(`team-on-key.pem`)은 `C:\Users\<나>\.ssh\`에 두고 나만 읽게 잠급니다. 레포 폴더에는 절대 두지 않습니다.
+
+```powershell
+icacls $HOME\.ssh\team-on-key.pem /inheritance:r
+icacls $HOME\.ssh\team-on-key.pem /grant:r "$($env:USERNAME):(R)"
+```
+
+`C:\Users\<나>\.ssh\config`에 별명을 등록하면 `ssh team-on`으로 접속됩니다 (VS Code Remote-SSH도 이 파일을 씀).
+
+```
+Host team-on
+    HostName 13.54.234.244
+    User ubuntu
+    IdentityFile C:\Users\<나>\.ssh\team-on-key.pem
+```
+
+## 2. 서버 준비 (처음 한 번)
+
+```bash
+sudo apt update && sudo apt upgrade -y
+
+# 스왑 2GB (메모리 2GB라 빌드·DB가 몰릴 때 대비)
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
+sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+
+# Docker
+curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker ubuntu   # 적용하려면 exit 후 다시 접속
+```
+
+`do-release-upgrade`(우분투 판 올리기)는 하지 않습니다.
+
+## 3. 레포 받기 (Deploy key)
+
+레포가 private이라 서버 전용 읽기 키를 만듭니다. 이 키로는 이 레포를 **읽기만** 할 수 있습니다.
+
+```bash
+ssh-keygen -t ed25519 -C "team-on-server" -f ~/.ssh/github_deploy -N ""
+cat ~/.ssh/github_deploy.pub
+```
+
+출력된 한 줄을 GitHub 레포 → Settings → Deploy keys → Add deploy key에 붙여 넣습니다 ("Allow write access"는 체크하지 않음).
+
+```bash
+cat >> ~/.ssh/config <<'EOF'
+Host github.com
+    IdentityFile ~/.ssh/github_deploy
+    IdentitiesOnly yes
+EOF
+
+git clone git@github.com:kdmin3318/cau-capstone.git ~/cau-capstone
+```
+
+## 4. 설정 파일 (.env)
+
+```bash
+cd ~/cau-capstone/deploy
+cp env.example .env
+openssl rand -hex 24   # → POSTGRES_PASSWORD
+openssl rand -hex 32   # → SECRET_KEY
+nano .env              # 값 채우기 (Gemini 키 포함). 저장: Ctrl+O, 엔터, 종료: Ctrl+X
+chmod 600 .env
+```
+
+`.env`는 서버에만 있습니다. 커밋하거나 채팅에 붙여 넣지 않습니다.
+`POSTGRES_PASSWORD`는 DB를 처음 만들 때 정해지므로, 나중에 바꾸려면 DB 안에서도 바꿔야 합니다.
+
+## 5. 실행
+
+```bash
+cd ~/cau-capstone/deploy
+docker compose up -d --build
+docker compose ps              # 셋 다 running, backend는 (healthy)
+docker compose logs -f backend # 로그 보기 (나가기: Ctrl+C)
+```
+
+backend는 켜질 때 `alembic upgrade head`로 DB 구조를 먼저 맞춥니다.
+처음 실행하면 Caddy가 인증서를 받느라 수십 초 걸릴 수 있습니다.
+
+확인: <https://13.54.234.244.sslip.io/api/health>, API 문서 <https://13.54.234.244.sslip.io/docs>
+
+## 6. 새 버전 올리기
+
+```bash
+cd ~/cau-capstone
+git pull
+cd deploy && docker compose up -d --build
+docker image prune -f          # 옛 이미지 정리 (디스크 절약)
+```
+
+## 7. 백업
+
+```bash
+bash ~/cau-capstone/deploy/backup.sh   # ~/backups에 db-날짜.sql.gz, uploads-날짜.tar.gz
+crontab -e                             # 매일 한국 시간 새벽 4시 자동 백업
+# 0 19 * * * bash /home/ubuntu/cau-capstone/deploy/backup.sh >> /home/ubuntu/backups/backup.log 2>&1
+```
+
+백업은 같은 서버 디스크에 있으므로, 중요한 시점(발표 전 등)에는 내 컴퓨터로도 받아 둡니다.
+
+```powershell
+scp "team-on:~/backups/db-*.sql.gz" .
+```
+
+복원 (DB를 덮어쓰니 주의):
+
+```bash
+gunzip -c ~/backups/db-날짜.sql.gz | docker compose exec -T db psql -U capstone -d capstone
+```
+
+## 자주 쓰는 명령
+
+| 하고 싶은 것 | 명령 (deploy/ 폴더에서) |
+|---|---|
+| 상태 보기 | `docker compose ps` |
+| 로그 보기 | `docker compose logs -f backend` (caddy, db도 가능) |
+| 다시 시작 | `docker compose restart backend` |
+| .env 고친 뒤 적용 | `docker compose up -d` |
+| 전부 멈추기 | `docker compose down` (데이터는 남음) |
+| DB 직접 보기 | `docker compose exec db psql -U capstone -d capstone` |
+| 디스크·메모리 | `df -h`, `free -h`, `docker stats` |
+
+`docker compose down -v`는 **DB와 업로드 파일까지 지웁니다.** 쓰지 않습니다.
+
+## 주의
+
+- backend는 프로세스 하나(worker 1개)로 돌립니다. 마감 자동 판정이 서버 안에서 돌기 때문에, 늘리면 판정이 여러 번 돕니다.
+- 탄력적 IP는 인스턴스에 붙어 있는 동안은 무료입니다. 인스턴스를 지우면 IP도 해제해야 요금이 나가지 않습니다.
+- 인스턴스를 새로 만들어 같은 IP를 붙이면, 내 컴퓨터에서 `REMOTE HOST IDENTIFICATION HAS CHANGED` 경고가 납니다. 그때는 `ssh-keygen -R 13.54.234.244`로 옛 기록을 지웁니다.
