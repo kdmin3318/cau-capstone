@@ -66,3 +66,43 @@ def test_runner_end_to_end_with_fake(tmp_path, monkeypatch):
     log = (tmp_path / "experiment-log.md").read_text(encoding="utf-8")
     assert "| current-v1.1 | fake-keyword-v1 | 3×1 |" in log
     assert list((tmp_path / "results").glob("*.json"))
+
+
+def test_transient_errors_are_retried_and_not_counted_as_wrong():
+    from app.services.llm_client import LlmError
+
+    s = next(x for x in SCENARIOS if x["id"] == "S01")
+    content = run_eval.build_content(s)
+    waits: list[float] = []
+
+    class _Flaky(_Echo):
+        calls = 0
+
+        def complete_json(self, system, user, *, criteria, content):
+            _Flaky.calls += 1
+            if _Flaky.calls <= 2:
+                raise LlmError("Gemini 호출 실패: HTTP 503")
+            return super().complete_json(system, user, criteria=criteria, content=content)
+
+    ok = run_eval.judge_once(_Flaky(s["expected"]), "sys", s["criteria"], content, sleep=waits.append)
+    assert "items" in ok and ok["retries"] == 2 and waits == [5, 15]
+
+    class _Down(_Echo):
+        def complete_json(self, system, user, *, criteria, content):
+            raise LlmError("Gemini 호출 실패: HTTP 503")
+
+    down = run_eval.judge_once(_Down([]), "sys", s["criteria"], content, sleep=lambda _: None)
+    assert "error" in down and down["retries"] == len(run_eval.RETRY_WAITS)
+
+    class _Bad(_Echo):
+        def complete_json(self, system, user, *, criteria, content):
+            raise LlmError("Gemini 응답 형식이 틀림")
+
+    bad = run_eval.judge_once(_Bad([]), "sys", s["criteria"], content, sleep=lambda _: 1 / 0)
+    assert "error" in bad and bad["retries"] == 0  # 일시 오류가 아니면 다시 안 함
+
+    # 실패한 호출은 일치도에서 빠지고 따로 집계
+    summary = run_eval.summarize([s], [[ok], [down]])
+    assert summary["item_accuracy"] == 1 and summary["scenario_accuracy"] == 1
+    assert summary["errors"] == 1 and summary["failure_rate"] == 0.5
+    assert summary["judged_items"] == len(s["criteria"])

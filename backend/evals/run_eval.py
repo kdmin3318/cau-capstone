@@ -87,17 +87,35 @@ def build_content(sc: dict) -> str:
     return compose_content(sc.get("content", ""), [_make_file(f) for f in sc.get("files", [])])
 
 
-def judge_once(client, system: str, criteria: list[str], content: str) -> dict:
-    """서비스(run_evaluation)와 같은 규칙으로 한 번 판정."""
+TRANSIENT_MARKERS = ("HTTP 503", "HTTP 429", "HTTP 500", "HTTP 502", "HTTP 504", "Timeout")
+RETRY_WAITS = (5, 15, 30)  # 서버 과부하(503)·분당 한도(429)는 잠깐 기다리면 대부분 풀림
+
+
+def is_transient(message: str) -> bool:
+    """잠깐 뒤 다시 하면 되는 오류인지 (프롬프트 탓이 아닌 오류)."""
+    return any(m in message for m in TRANSIENT_MARKERS)
+
+
+def judge_once(client, system: str, criteria: list[str], content: str, *, sleep=time.sleep) -> dict:
+    """서비스(run_evaluation)와 같은 규칙으로 한 번 판정. 일시 오류는 기다렸다 다시 시도."""
     from app.services.ai_check import _parse_items, build_user_prompt, quote_in_text
     from app.services.llm_client import LlmError
 
     started = time.monotonic()
-    try:
-        reply = client.complete_json(system, build_user_prompt(criteria, content), criteria=criteria, content=content)
-        items = _parse_items(reply.data, criteria)
-    except LlmError as e:
-        return {"error": str(e), "seconds": round(time.monotonic() - started, 2)}
+    retries = 0
+    while True:
+        try:
+            reply = client.complete_json(
+                system, build_user_prompt(criteria, content), criteria=criteria, content=content
+            )
+            items = _parse_items(reply.data, criteria)
+            break
+        except LlmError as e:
+            if is_transient(str(e)) and retries < len(RETRY_WAITS):
+                sleep(RETRY_WAITS[retries])
+                retries += 1
+                continue
+            return {"error": str(e), "retries": retries, "seconds": round(time.monotonic() - started, 2)}
     out = []
     for it in items:
         verdict = it["verdict"]
@@ -113,12 +131,13 @@ def judge_once(client, system: str, criteria: list[str], content: str) -> dict:
                 "feedback": it["feedback"],
             }
         )
-    return {"items": out, "seconds": round(time.monotonic() - started, 2)}
+    return {"items": out, "retries": retries, "seconds": round(time.monotonic() - started, 2)}
 
 
 def summarize(scenarios: list[dict], runs: list[list[dict]]) -> dict:
     """runs[r][s] = 문제 s의 r번째 결과."""
-    total = correct = sc_total = sc_correct = errors = downgraded = 0
+    # 호출 실패(서버 과부하 등)는 프롬프트 실력과 무관하므로 일치도 계산에서 빼고 따로 센다.
+    total = correct = sc_total = sc_correct = errors = failed_items = downgraded = retries = 0
     by_cat: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     confusion: Counter = Counter()
     wrong: list[dict] = []
@@ -129,13 +148,13 @@ def summarize(scenarios: list[dict], runs: list[list[dict]]) -> dict:
         for r in runs:
             res = r[s_idx]
             seconds.append(res["seconds"])
-            sc_total += 1
+            retries += res.get("retries", 0)
             if "error" in res:
                 errors += 1
-                total += len(sc["criteria"])
-                by_cat[sc["category"]][1] += len(sc["criteria"])
+                failed_items += len(sc["criteria"])
                 wrong.append({"id": sc["id"], "item": None, "expected": None, "got": "ERROR", "detail": res["error"]})
                 continue
+            sc_total += 1
             all_ok = True
             for i, (exp, got) in enumerate(zip(sc["expected"], res["items"], strict=True)):
                 total += 1
@@ -168,7 +187,11 @@ def summarize(scenarios: list[dict], runs: list[list[dict]]) -> dict:
         "item_accuracy": round(correct / total, 4) if total else 0,
         "scenario_accuracy": round(sc_correct / sc_total, 4) if sc_total else 0,
         "consistency": round(stable / stable_total, 4) if stable_total else 0,
+        "judged_items": total,
         "errors": errors,
+        "failed_items": failed_items,
+        "failure_rate": round(errors / (errors + sc_total), 4) if errors + sc_total else 0,
+        "retries": retries,
         "quote_downgraded": downgraded,
         "avg_seconds": round(sum(seconds) / len(seconds), 2) if seconds else 0,
         "by_category": {k: f"{v[0]}/{v[1]}" for k, v in sorted(by_cat.items())},
@@ -188,7 +211,7 @@ LOG_HEADER = (
 def append_log(path: Path, row: dict) -> None:
     if not path.exists():
         path.write_text(LOG_HEADER, encoding="utf-8")
-    wrong_ids = sorted({w["id"] for w in row["summary"]["wrong"]})
+    wrong_ids = sorted({w["id"] for w in row["summary"]["wrong"] if w["got"] != "ERROR"})
     s = row["summary"]
     line = (
         f"| {row['started_at'][:16].replace('T', ' ')} | {row['label']} | {row['model']} | "
@@ -273,10 +296,16 @@ def main(argv=None) -> int:
         append_log(EVAL_DIR / "experiment-log.md", row)
 
     print()
-    print(f"항목 일치도      {summary['item_accuracy']:.0%}   (목표 80%, PRD 3장)")
+    print(
+        f"항목 일치도      {summary['item_accuracy']:.0%}   (목표 80%, PRD 3장 · 답을 받은 {summary['judged_items']}개 항목 기준)"
+    )
     print(f"문제 단위 정답률 {summary['scenario_accuracy']:.0%}")
     print(f"일관성           {summary['consistency']:.0%}   (같은 문제를 여러 번 돌려 결과가 같은 비율)")
-    print(f"실패             {summary['errors']}번, 인용 검증으로 판단 불가가 된 항목 {summary['quote_downgraded']}개")
+    print(
+        f"호출 실패        {summary['errors']}번 ({summary['failure_rate']:.0%}, 일치도 계산에서 뺌) · "
+        f"자동 재시도 {summary['retries']}번"
+    )
+    print(f"인용 검증        판단 불가로 바뀐 항목 {summary['quote_downgraded']}개")
     print(f"평균 응답        {summary['avg_seconds']}초")
     print(f"유형별           {summary['by_category']}")
     if summary["wrong"]:
