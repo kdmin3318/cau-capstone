@@ -2,13 +2,16 @@
 
 팀 프로젝트 진행 공유 협업 도구 · 캡스톤디자인(1) 팀 리트리버
 
+**서비스: https://cau-capstone.vercel.app** (main 브랜치가 배포됨) · 서버 주소·운영 방법은 [docs/deploy.md](docs/deploy.md)
+
 ## 폴더 구조
 
 ```
 cau-capstone/
 ├── frontend/      # 웹 화면 (팀원 B)
 ├── backend/       # API, DB, 판정 (팀원 C)
-├── docs/          # PRD, ERD, API 명세, 아키텍처 (팀원 A)
+├── deploy/        # 배포 서버(EC2)용 docker-compose·Caddy·백업 (팀원 A)
+├── docs/          # PRD, ERD, API 명세, 아키텍처, 배포 방법 (팀원 A)
 ├── .github/       # 이슈·PR 템플릿
 ├── .gitignore
 ├── .gitattributes
@@ -73,6 +76,8 @@ npm run dev                                    # http://localhost:5173
 ```
 
 - 백엔드 없이 화면만 보려면 http://localhost:5173/?demo=1 (샘플 데이터)
+
+- 백엔드를 안 켜고 배포 서버에 붙이려면 `frontend/.env.local`의 주소를 배포 서버 주소([docs/deploy.md](docs/deploy.md))로 바꾸고 `npm run dev`를 다시 켜세요. 이때 만든 데이터는 **실제 서비스 DB에 저장**돼요.
 - 누가 새 마이그레이션 파일을 올렸으면 `git pull` 뒤에 `alembic upgrade head`를 한 번 더 실행하세요.
 
 ### 끄기
@@ -89,6 +94,8 @@ npm run dev                                    # http://localhost:5173
 | `UnicodeDecodeError: 'cp949'` (Windows) | `backend/alembic.ini`에 한글이 들어가면 생겨요. 이 파일은 영어로만 쓰세요 |
 | 화면에서 "서버 응답 형식을 확인할 수 없어요" | `frontend/.env.local`의 `VITE_API_BASE_URL`이 없거나 `/api`가 빠졌어요. 고친 뒤 `npm run dev`를 다시 켜세요 |
 | 서버가 안 뜨고 `APP_ENV` 에러 | `.env`에 `APP_ENV=local`이 있는지 확인하세요 |
+| `npm install` 뒤 `package-lock.json`이 바뀜 | 프론트 패키지 기준은 `pnpm-lock.yaml`이에요 (Vercel도 pnpm으로 빌드). 바뀐 `package-lock.json`은 커밋하지 말고 `git checkout frontend/package-lock.json`으로 되돌리세요. pnpm이 있으면 `pnpm install`을 쓰세요 |
+| 배포된 화면에서 "서버에 연결할 수 없어요" | 서버 상태 주소([docs/deploy.md](docs/deploy.md))가 열리는지 확인하고, 안 열리면 팀원 A에게 알려 주세요 |
 
 백엔드 테스트·메일·AI 설정 등 자세한 내용은 [backend/README.md](backend/README.md)를 보세요.
 

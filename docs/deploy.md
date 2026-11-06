@@ -9,12 +9,24 @@
                                               └─ uploads 볼륨      └─ pgdata 볼륨
 ```
 
+## 주소
+
+| | 주소 | 설명 |
+|---|---|---|
+| **서비스** | https://cau-capstone.vercel.app | main 브랜치가 배포됨. 다른 브랜치는 push하면 Vercel Preview 주소가 따로 생김 |
+| 백엔드 API | https://13.54.234.244.sslip.io/api | 내 컴퓨터 프론트를 배포 서버에 붙일 때 `frontend/.env.local`의 `VITE_API_BASE_URL` |
+| API 문서 | https://13.54.234.244.sslip.io/docs | 배포된 API 목록·직접 호출 |
+| 서버 상태 | https://13.54.234.244.sslip.io/api/health | `{"status":"ok"}`면 서버·DB 정상 |
+
+배포 서버의 데이터는 실제 서비스 데이터입니다. 기능을 막 시험할 때는 로컬 환경(README)을 씁니다.
+
+## 서버 구성
+
 | 항목 | 값 |
 |---|---|
 | 리전 | 아시아 태평양(시드니) ap-southeast-2 |
 | 인스턴스 | `team-on-backend`, t4g.small (Arm, 2GB), Ubuntu 24.04, 디스크 30GB gp3 |
-| 주소 | 탄력적 IP `13.54.234.244` → 백엔드 `https://13.54.234.244.sslip.io` |
-| 프론트 | Vercel, 운영 `https://cau-capstone.vercel.app` (main 브랜치), 나머지 브랜치는 Preview |
+| 탄력적 IP | `13.54.234.244` (sslip.io가 이 IP로 연결해 주는 무료 도메인) |
 | 보안 그룹 | 22(SSH), 80(HTTP), 443(HTTPS)만 열기. 8000·5432는 열지 않음 |
 | 파일 | `backend/Dockerfile`, `deploy/docker-compose.yml`, `deploy/Caddyfile`, `deploy/env.example`, `deploy/backup.sh`, `frontend/vercel.json` |
 
