@@ -1,0 +1,65 @@
+# 배포 서버(EC2)에서 쓰는 구성. 내 컴퓨터 개발용은 레포 루트의 docker-compose.yml입니다.
+# 실행 (deploy/ 폴더에서): docker compose up -d --build
+# 값은 같은 폴더의 .env에서 읽습니다 (env.example을 복사해서 채우기, 커밋 금지).
+#
+#   인터넷 → caddy(80·443, HTTPS) → backend(8000, 내부망만) → db(5432, 내부망만)
+#   backend·db는 포트를 밖으로 열지 않습니다.
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN을 .env에 적어 주세요}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data        # HTTPS 인증서. 지우면 다시 발급받아야 함
+      - caddy_config:/config
+    depends_on:
+      - backend
+
+  backend:
+    build: ../backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      APP_ENV: production
+      # DB 주소는 아래 db 서비스로 고정. 비밀번호는 .env의 POSTGRES_PASSWORD
+      DATABASE_URL: postgresql+psycopg://capstone:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD를 .env에 적어 주세요}@db:5432/capstone
+      UPLOAD_DIR: /data/uploads
+    volumes:
+      - uploads:/data/uploads   # 올린 파일. 컨테이너를 새로 만들어도 남음
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: capstone
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: capstone
+      TZ: Asia/Seoul
+    volumes:
+      - pgdata:/var/lib/postgresql/data   # DB 데이터. docker compose down -v 하면 지워지니 주의
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U capstone -d capstone"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:
+  uploads:
+  caddy_data:
+  caddy_config:
