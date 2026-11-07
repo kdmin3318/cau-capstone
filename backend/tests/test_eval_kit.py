@@ -64,7 +64,9 @@ def test_runner_end_to_end_with_fake(tmp_path, monkeypatch):
     scen.write_text(json.dumps({"scenarios": SCENARIOS[:3]}, ensure_ascii=False), encoding="utf-8")
     assert run_eval.main(["--provider", "fake", "--scenarios", str(scen), "--delay", "0"]) == 0
     log = (tmp_path / "experiment-log.md").read_text(encoding="utf-8")
-    assert "| current-v1.1 | fake-keyword-v1 | 3×1 |" in log
+    from app.services.ai_check import PROMPT_VERSION
+
+    assert f"| current-{PROMPT_VERSION} | fake-keyword-v1 | 3×1 |" in log
     assert list((tmp_path / "results").glob("*.json"))
 
 
