@@ -27,13 +27,20 @@ def fake_post(monkeypatch):
     calls: list[dict] = []
     reply: dict = {"status": 200, "json": ok_body(), "error": None}
 
+    reply["first_statuses"] = []  # 앞쪽 호출만 이 상태 코드로 실패시키고 싶을 때 (재시도 확인용)
+    reply["slept"] = []
+
     def post(url, **kwargs):
         calls.append({"url": url, **kwargs})
         if reply["error"]:
             raise reply["error"]
+        if reply["first_statuses"]:
+            status = reply["first_statuses"].pop(0)
+            return httpx.Response(status, json={"error": {}}, request=httpx.Request("POST", url))
         return httpx.Response(reply["status"], json=reply["json"], request=httpx.Request("POST", url))
 
     monkeypatch.setattr(llm_client.httpx, "post", post)
+    monkeypatch.setattr(llm_client, "_sleep", reply["slept"].append)
     return calls, reply
 
 
@@ -109,3 +116,30 @@ def test_gemini_needs_key_and_model():
 def test_get_client_picks_gemini(monkeypatch):
     monkeypatch.setattr(llm_client, "get_settings", lambda: gemini_settings())
     assert isinstance(llm_client.get_client(), GeminiClient)
+
+
+def test_busy_server_is_retried_once_quickly(fake_post):
+    """503(서버 과부하)은 2초 뒤 한 번 더. 두 번째에 되면 정상 답."""
+    calls, reply = fake_post
+    reply["first_statuses"] = [503]
+    assert ask(GeminiClient(gemini_settings())).data["items"][0]["verdict"] == "MET"
+    assert len(calls) == 2 and reply["slept"] == [llm_client.GEMINI_RETRY_WAIT_SECONDS]
+
+
+def test_still_busy_after_retry_becomes_llm_error(fake_post):
+    """두 번 다 503이면 LlmError → '제출됨'으로 두고 1분 주기 재판정이 이어서 시도."""
+    calls, reply = fake_post
+    reply.update(status=503, json={"error": {}})
+    with pytest.raises(LlmError, match="HTTP 503"):
+        ask(GeminiClient(gemini_settings()))
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("status", [400, 403])
+def test_request_errors_are_not_retried(fake_post, status):
+    """키가 틀렸거나 요청이 잘못된 건 다시 해도 같으니 바로 실패."""
+    calls, reply = fake_post
+    reply.update(status=status, json={"error": {}})
+    with pytest.raises(LlmError, match=f"HTTP {status}"):
+        ask(GeminiClient(gemini_settings()))
+    assert len(calls) == 1 and reply["slept"] == []

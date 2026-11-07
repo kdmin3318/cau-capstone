@@ -1,11 +1,13 @@
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, File, Query, UploadFile, status
+from fastapi.responses import FileResponse
 
 from app.api.deps import DbSession, get_project
 from app.schemas.task import (
     AiCheckOut,
+    FileOut,
     CommentCreate,
     CommentOut,
     CommentUpdate,
@@ -19,6 +21,8 @@ from app.schemas.task import (
     TaskUpdate,
 )
 from app.services import comments as comment_service
+from app.services import files as file_service
+from app.services.storage import get_storage
 from app.services import task_view
 from app.services import tasks as task_service
 from app.services.projects import ProjectContext
@@ -186,3 +190,51 @@ def update_comment(task_id: int, comment_id: int, body: CommentUpdate, ctx: Proj
 )
 def delete_comment(task_id: int, comment_id: int, ctx: Project, db: DbSession) -> None:
     comment_service.delete_comment(db, ctx, task_id, comment_id)
+
+
+_file_errors = {
+    **_common,
+    400: {"description": "FILE_TYPE_NOT_ALLOWED, FILE_TYPE_MISMATCH, FILE_EMPTY, FILE_NAME_INVALID, TOO_MANY_ATTACHMENTS"},
+    404: {"description": "TASK_NOT_FOUND / FILE_NOT_FOUND"},
+    413: {"description": "FILE_TOO_LARGE (파일당 상한) / TEAM_STORAGE_FULL (팀 전체 상한)"},
+}
+
+
+@router.post(
+    "/{task_id}/files",
+    response_model=FileOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="파일 올리기 (multipart/form-data, 칸 이름 file)",
+    description="PPT·Word·PDF·텍스트는 내용을 읽어서 AI 완료 조건 확인에 함께 씁니다. "
+    "사진·한글·엑셀·zip은 저장만 하고 AI는 아직 읽지 않아요.",
+    responses=_file_errors,
+)
+def upload_file(task_id: int, ctx: Project, db: DbSession, file: UploadFile = File(...)) -> FileOut:
+    att = file_service.upload_file(db, ctx, task_id, filename=file.filename, stream=file.file)
+    return task_view.file_out(att, db=db)
+
+
+@router.get(
+    "/{task_id}/files/{file_id}/download",
+    summary="파일 내려받기 (멤버 누구나)",
+    response_class=FileResponse,
+    responses=_file_errors,
+)
+def download_file(task_id: int, file_id: int, ctx: Project, db: DbSession) -> FileResponse:
+    att = file_service.get_file(db, ctx, task_id, file_id)
+    return FileResponse(
+        get_storage().open_path(att.storage_key),
+        media_type=att.mime_type or "application/octet-stream",
+        filename=att.original_name,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.delete(
+    "/{task_id}/files/{file_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="파일 지우기 (본문 수정 권한, 기본은 담당자)",
+    responses=_file_errors,
+)
+def delete_file(task_id: int, file_id: int, ctx: Project, db: DbSession) -> None:
+    file_service.delete_file(db, ctx, task_id, file_id)

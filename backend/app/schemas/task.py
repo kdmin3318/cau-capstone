@@ -153,6 +153,17 @@ class LinkOut(BaseModel):
     created_at: datetime
 
 
+class FileOut(BaseModel):
+    id: int
+    name: str = Field(description="올린 파일 이름")
+    size_bytes: int
+    mime_type: str
+    readable: bool = Field(description="AI가 내용을 읽을 수 있는지 (PPT·Word·PDF·텍스트에서 글을 뽑았으면 true)")
+    read_note: str | None = Field(description="못 읽었을 때 이유. 화면에 작게 표시")
+    created_by: PersonRef
+    created_at: datetime
+
+
 class AiItemOut(BaseModel):
     index: int
     criterion: str = Field(description="완료 조건 문구")
@@ -188,6 +199,7 @@ class TaskDetail(TaskSummary):
     completion_criteria: list[str]
     page: PageOut
     links: list[LinkOut]
+    files: list[FileOut] = Field(default_factory=list, description="첨부 파일 (올린 순)")
     permissions: Permissions
     judged_at: datetime | None = Field(description="마감 판정이 끝난 시각. null이면 아직 판정 전")
     ai: AiAvailability

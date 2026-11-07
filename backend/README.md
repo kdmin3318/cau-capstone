@@ -112,6 +112,9 @@ DB 연결 끊김처럼 예상 못 한 에러는 500 `INTERNAL_ERROR`("잠시 후
 | PUT | `/api/users/me/llm-consent` | 외부 AI 전송 동의·철회 | 200 | |
 | GET / POST | `/api/projects/{id}/tasks/{task_id}/comments` | 댓글 목록 / 쓰기 (멤버 누구나) | 200 / 201 | 403, 404, 422 |
 | PATCH / DELETE | `/api/projects/{id}/tasks/{task_id}/comments/{comment_id}` | 댓글 고치기 (쓴 사람) / 지우기 (쓴 사람·조장) | 200 / 204 | 403, 404 `COMMENT_NOT_FOUND` |
+| POST | `/api/projects/{id}/tasks/{task_id}/files` | 파일 올리기 (multipart, PPT·Word·PDF는 AI가 내용을 읽음) | 201 | 400, 413 `FILE_TOO_LARGE`·`TEAM_STORAGE_FULL` |
+| GET | `/api/projects/{id}/tasks/{task_id}/files/{file_id}/download` | 파일 내려받기 | 200 | 404 `FILE_NOT_FOUND` |
+| DELETE | `/api/projects/{id}/tasks/{task_id}/files/{file_id}` | 파일 지우기 | 204 | 403, 404 |
 
 가입·로그인 응답:
 
@@ -181,6 +184,13 @@ LLM_THINKING_LEVEL=minimal
 프롬프트는 `app/services/ai_check.py`의 `SYSTEM_PROMPT` 한 곳에 있어서,
 AI 판정 실험 결과에 맞게 바꾸면 됩니다 (바꾸면 `PROMPT_VERSION`도 올려 주세요. 지난 결과 재사용이 버전별로 나뉩니다).
 담당자 모두가 `PUT /api/users/me/llm-consent`로 동의해야 그 작업을 AI로 확인합니다.
+
+## 첨부 파일
+
+올린 파일은 `backend/uploads/`(`UPLOAD_DIR`)에 무작위 이름으로 저장됩니다 (커밋되지 않음).
+PPT·Word·PDF·텍스트는 올릴 때 글을 뽑아 DB에 같이 저장하고, AI 완료 조건 확인 때 본문 뒤에 붙여 보냅니다.
+배포할 때는 서버 디스크가 사라질 수 있어서 Supabase Storage·Cloudflare R2 같은 외부 저장소로 바꿔야 해요
+(`app/services/storage.py`에 같은 함수를 가진 클래스를 추가).
 
 ## 메일 보내기 (비밀번호 재설정)
 
