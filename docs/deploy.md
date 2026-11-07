@@ -163,8 +163,8 @@ docker compose up -d
 
 - 주소 끝에 `/`를 붙이지 않습니다. CORS는 글자가 정확히 같아야 통과합니다.
 - `VITE_API_BASE_URL`은 빌드할 때 코드에 박히므로, 바꾸면 Vercel에서 Redeploy해야 적용됩니다.
-- 프론트 패키지는 **pnpm**으로 관리합니다 (`pnpm-lock.yaml`이 기준). `package-lock.json`은 오래된 파일입니다.
-- 내 컴퓨터 프론트를 배포 서버에 붙이려면 `frontend/.env.local`에 `VITE_API_BASE_URL=https://13.54.234.244.sslip.io/api`를 넣고 `npm run dev`를 다시 켭니다. 서버 `CORS_ORIGINS`에 `http://localhost:5173`이 있어야 합니다.
+- 프론트 패키지는 **pnpm**으로 관리합니다 (`pnpm-lock.yaml`이 기준, 버전은 `package.json`의 `packageManager`).
+- 내 컴퓨터 프론트를 배포 서버에 붙이려면 `frontend/.env.local`에 `VITE_API_BASE_URL=https://13.54.234.244.sslip.io/api`를 넣고 `pnpm dev`를 다시 켭니다. 서버 `CORS_ORIGINS`에 `http://localhost:5173`이 있어야 합니다.
 
 ## 자주 쓰는 명령
 
