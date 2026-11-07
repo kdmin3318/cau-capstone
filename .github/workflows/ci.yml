@@ -1,0 +1,55 @@
+# 백엔드 테스트 (pytest). PR을 올리거나 고칠 때마다 자동으로 돌고, main 배포(deploy.yml) 전에도 돕니다.
+name: CI
+
+on:
+  pull_request:
+    paths:
+      - "backend/**"
+      - ".github/workflows/ci.yml"
+  workflow_call:      # deploy.yml이 배포 전에 불러 씀
+  workflow_dispatch:  # Actions 탭에서 직접 실행
+
+permissions:
+  contents: read
+
+jobs:
+  backend-test:
+    name: backend pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      # 테스트 전용 DB. 테스트 코드의 기본 주소(capstone:capstone@localhost:5432/capstone_test)와 맞춤
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: capstone
+          POSTGRES_PASSWORD: capstone
+          POSTGRES_DB: capstone_test
+          TZ: Asia/Seoul
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U capstone -d capstone_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"   # 배포 이미지(backend/Dockerfile)와 같은 버전
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+
+      - name: Install packages
+        run: pip install -r requirements-dev.txt
+
+      - name: Run pytest
+        run: pytest

@@ -116,13 +116,11 @@ backend는 켜질 때 `alembic upgrade head`로 DB 구조를 먼저 맞춥니다
 
 ## 6. 새 버전 올리기
 
-서버는 **main 브랜치**를 씁니다 (main = 배포된 버전). 처음 다른 브랜치로 받았다면 한 번만 `git checkout main`.
+서버는 **main 브랜치**를 씁니다 (main = 배포된 버전).
+**보통은 main에 머지하면 GitHub Actions가 자동으로 합니다 (9번).** 손으로 할 때는:
 
 ```bash
-cd ~/cau-capstone
-git pull
-cd deploy && docker compose up -d --build
-docker image prune -f          # 옛 이미지 정리 (디스크 절약)
+bash ~/cau-capstone/deploy/update.sh   # main pull → 다시 빌드 → /api/health 확인 → 옛 이미지 정리
 ```
 
 ## 7. 백업
@@ -165,6 +163,42 @@ docker compose up -d
 - `VITE_API_BASE_URL`은 빌드할 때 코드에 박히므로, 바꾸면 Vercel에서 Redeploy해야 적용됩니다.
 - 프론트 패키지는 **pnpm**으로 관리합니다 (`pnpm-lock.yaml`이 기준, 버전은 `package.json`의 `packageManager`).
 - 내 컴퓨터 프론트를 배포 서버에 붙이려면 `frontend/.env.local`에 `VITE_API_BASE_URL=https://13.54.234.244.sslip.io/api`를 넣고 `pnpm dev`를 다시 켭니다. 서버 `CORS_ORIGINS`에 `http://localhost:5173`이 있어야 합니다.
+
+## 9. CI/CD (GitHub Actions)
+
+| 워크플로 | 언제 | 하는 일 |
+|---|---|---|
+| `.github/workflows/ci.yml` | `backend/`를 바꾼 PR | PostgreSQL을 띄우고 `pytest` |
+| `.github/workflows/deploy.yml` | main에 push(머지) | `pytest` 통과하면 SSH로 서버에 들어가 `deploy/update.sh` 실행 |
+
+프론트는 Vercel이 main을 따로 배포합니다. **main 머지는 레포 주인(팀원 A)이 합니다**: Vercel 무료 플랜은 주인이 아닌 사람의 커밋을 배포하지 않습니다.
+
+### 처음 한 번: 배포용 키 연결
+
+Actions 전용 키를 만들고, 서버에서는 이 키로 **main을 받아 `update.sh`를 실행하는 것만** 할 수 있게 묶습니다 (`restrict,command=`). 키가 새도 서버 셸은 열리지 않습니다.
+main을 먼저 받고 나서 `update.sh`를 실행하므로, 이 파일이 아직 서버에 없을 때 등록해도 첫 배포부터 동작합니다.
+
+서버에서:
+
+```bash
+ssh-keygen -t ed25519 -f ~/actions_key -N "" -C "github-actions-deploy"
+echo "restrict,command=\"cd /home/ubuntu/cau-capstone && git checkout -q main && git pull -q --ff-only origin main && bash deploy/update.sh\" $(cat ~/actions_key.pub)" >> ~/.ssh/authorized_keys
+```
+
+내 컴퓨터(Git Bash, 레포 폴더)에서 Secrets 등록. 개인 키는 화면에 띄우지 않고 바로 GitHub로 보냅니다:
+
+```bash
+gh secret set EC2_HOST --body "13.54.234.244"
+ssh team-on 'cat ~/actions_key' | gh secret set EC2_SSH_KEY
+ssh team-on 'echo "13.54.234.244 $(cut -d" " -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"' | gh secret set EC2_KNOWN_HOSTS
+ssh team-on 'rm ~/actions_key ~/actions_key.pub'   # 서버에 남은 개인 키 삭제
+gh secret list
+```
+
+확인: GitHub → Actions → Deploy → **Run workflow** (main). 초록색이면 연결 끝.
+
+- 배포가 실패하면 Actions 로그 마지막에 `docker compose logs`가 찍힙니다.
+- 키를 바꾸거나 끊으려면 서버 `~/.ssh/authorized_keys`에서 `github-actions-deploy` 줄을 지웁니다.
 
 ## 자주 쓰는 명령
 
