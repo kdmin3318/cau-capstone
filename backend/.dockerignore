@@ -1,0 +1,10 @@
+# Keep the image small and never copy secrets or local data into it
+.env
+.env.*
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+uploads/
+tests/
