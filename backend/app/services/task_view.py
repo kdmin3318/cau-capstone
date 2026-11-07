@@ -3,7 +3,7 @@
 from collections import defaultdict
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.core.time import kst_date
 from app.models import Attachment, Task, TaskAssignee, TaskFlag, TaskPage, User
@@ -91,6 +91,7 @@ def detail(db: Session, ctx: ProjectContext, task: Task) -> TaskDetail:
     attachments = list(
         db.scalars(
             select(Attachment)
+            .options(defer(Attachment.extracted_text))  # 화면엔 필요 없음 (파일마다 최대 5만 자)
             .where(Attachment.task_id == task.id, Attachment.deleted_at.is_(None))
             .order_by(Attachment.id)
         )
@@ -114,11 +115,17 @@ def detail(db: Session, ctx: ProjectContext, task: Task) -> TaskDetail:
         files=[file_out(f, people) for f in files],
         permissions=Permissions(**perms.__dict__),
         judged_at=task.judged_at,
-        ai=ai_availability(db, task, assignee_ids, ai_check.compose_content(page.content, files)),
+        ai=ai_availability(db, task, assignee_ids, _has_text(page.content, files)),
         ai_check=ai_check_out(db, task) if ctx.member.user_id in set(assignee_ids) else None,
         created_at=task.created_at,
         updated_at=task.updated_at,
     )
+
+
+def _has_text(page_content: str, files: list[Attachment]) -> str:
+    """AI 확인 가능 여부만 볼 때: 뽑은 글을 불러오지 않고 '읽을 글이 있는지'만 (unavailable_reason은 비었는지만 봄)."""
+    has = bool(page_content.strip()) or any(f.extract_status == "READABLE" for f in files)
+    return "있음" if has else ""
 
 
 def file_out(f: Attachment, people: dict[int, PersonRef] | None = None, db: Session | None = None) -> FileOut:
@@ -126,9 +133,9 @@ def file_out(f: Attachment, people: dict[int, PersonRef] | None = None, db: Sess
         people = _people(db, {f.uploader_id})
     note = None
     if f.extract_status == "UNREADABLE":
-        note = "이 형식은 아직 AI가 내용을 읽지 못해요."
+        note = f.extract_note or "이 형식은 아직 AI가 내용을 읽지 못해요."
     elif f.extract_status == "FAILED":
-        note = "파일 내용을 읽지 못했어요. AI 확인에서 빠져요."
+        note = (f.extract_note or "파일 내용을 읽지 못했어요.") + " AI 확인에서 빠져요."
     return FileOut(
         id=f.id,
         name=f.original_name or "",

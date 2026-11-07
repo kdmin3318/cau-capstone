@@ -198,6 +198,8 @@ class Attachment(Base):
     extracted_text: Mapped[str | None] = mapped_column(Text)
     # READABLE: 글을 뽑음 / UNREADABLE: 아직 못 읽는 형식(사진 등) / FAILED: 읽다가 실패
     extract_status: Mapped[str | None] = mapped_column(String(12))
+    # 글을 못 뽑은 이유 (화면 표시용). 예: "파일에서 글을 찾지 못했어요. (그림으로만 된 PDF 등)"
+    extract_note: Mapped[str | None] = mapped_column(String(200))
     created_at: Mapped[datetime] = _created_at()
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

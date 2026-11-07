@@ -4,7 +4,9 @@
 - 내려받기는 프로젝트 멤버 누구나
 - 파일만 있어도 마감 판정에서 "내용 있음"
 - PPT·Word·PDF·텍스트는 글을 뽑아 AI 완료 조건 확인에 씀 (file_text.py)
-- 지워도 저장된 파일과 뽑은 글은 남김: 예전 제출본이 그 파일을 가리킬 수 있어서
+- 지울 때: 제출본에 들어간 적 없는 파일은 디스크에서도 바로 지움.
+  제출본에 들어간 파일은 제출 기록·재판정 때문에 남기되 팀 용량에서는 뺌
+- 팀 용량은 삭제된 작업의 파일을 빼고 계산 (지울 수도 없는 파일이 용량을 막지 않게)
 """
 
 import mimetypes
@@ -12,13 +14,13 @@ import os
 import re
 import unicodedata
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.time import now_utc
-from app.models import Attachment, Task
+from app.models import Attachment, Submission, Task
 from app.services import file_text, task_state
 from app.services.projects import ProjectContext
 from app.services.storage import get_storage
@@ -85,8 +87,19 @@ def team_usage_bytes(db: Session, team_id: int) -> int:
     return db.scalar(
         select(func.coalesce(func.sum(Attachment.size_bytes), 0))
         .join(Task, Task.id == Attachment.task_id)
-        .where(Task.team_id == team_id, Attachment.kind == "FILE", Attachment.deleted_at.is_(None))
+        .where(
+            Task.team_id == team_id,
+            Task.deleted_at.is_(None),
+            Attachment.kind == "FILE",
+            Attachment.deleted_at.is_(None),
+        )
     )
+
+
+def _lock_team_storage(db: Session, team_id: int) -> None:
+    """같은 팀이 동시에 여러 작업에 올려도 용량 확인이 겹치지 않게 (트랜잭션 끝나면 풀림).
+    파일 올리기에서만 쓰는 잠금이라 다른 잠금과 순서가 꼬이지 않음."""
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtext('team_storage'), :team_id)"), {"team_id": team_id})
 
 
 def read_limited(stream, limit: int) -> bytes:
@@ -105,19 +118,32 @@ def upload_file(db: Session, ctx: ProjectContext, task_id: int, *, filename: str
     if not data:
         raise AppError(400, "FILE_EMPTY", "빈 파일은 올릴 수 없어요.")
     _check_content(ext, data)
+    # 글 뽑기는 오래 걸릴 수 있어서(큰 PDF) 작업을 잠그기 전에
+    extracted = file_text.extract(ext, data)
 
     now = now_utc()
     task = lock_and_judge(db, ctx, task_id, now)
     _require_body_permission(db, ctx, task, "담당자만 파일을 올릴 수 있어요.")
     if len(task_state.active_link_ids(db, task.id)) >= MAX_LINKS_PER_TASK:
         raise AppError(400, "TOO_MANY_ATTACHMENTS", f"링크·파일은 작업 하나에 {MAX_LINKS_PER_TASK}개까지 붙일 수 있어요.")
+    _lock_team_storage(db, ctx.team.id)
     if team_usage_bytes(db, ctx.team.id) + len(data) > s.TEAM_STORAGE_MAX_MB * 1024 * 1024:
         raise AppError(413, "TEAM_STORAGE_FULL", f"팀 저장 공간({s.TEAM_STORAGE_MAX_MB}MB)이 가득 찼어요. 안 쓰는 파일을 지워 주세요.")
 
-    extracted = file_text.extract(ext, data)
     storage = get_storage()
     key = storage.new_key(ext)
     storage.save(key, data)
+    try:
+        att = _save_record(db, ctx, task, now, name=name, ext=ext, key=key, size=len(data), extracted=extracted)
+    except Exception:
+        db.rollback()
+        storage.delete(key)  # DB에 못 남겼으면 디스크에도 남기지 않음
+        raise
+    db.refresh(att)
+    return att
+
+
+def _save_record(db, ctx, task, now, *, name, ext, key, size, extracted) -> Attachment:
     att = Attachment(
         task_id=task.id,
         uploader_id=ctx.member.user_id,
@@ -125,16 +151,24 @@ def upload_file(db: Session, ctx: ProjectContext, task_id: int, *, filename: str
         original_name=name,
         storage_key=key,
         mime_type=mimetypes.guess_type(name)[0] or _MIME_FALLBACK.get(ext, "application/octet-stream"),
-        size_bytes=len(data),
+        size_bytes=size,
         extracted_text=extracted.text,
         extract_status=extracted.status,
+        extract_note=extracted.note,
     )
     db.add(att)
     db.flush()
     task_state.after_content_change(db, task, actor_id=ctx.member.user_id, now=now)
     db.commit()
-    db.refresh(att)
     return att
+
+
+def _in_any_submission(db: Session, task_id: int, att_id: int) -> bool:
+    return db.scalar(
+        select(func.count())
+        .select_from(Submission)
+        .where(Submission.task_id == task_id, Submission.attachment_ids.any(att_id))
+    ) > 0
 
 
 def get_file(db: Session, ctx: ProjectContext, task_id: int, file_id: int) -> Attachment:
@@ -166,6 +200,11 @@ def delete_file(db: Session, ctx: ProjectContext, task_id: int, file_id: int) ->
     if att is None:
         raise AppError(404, "FILE_NOT_FOUND", "파일을 찾을 수 없어요.")
     att.deleted_at = now
+    remove_from_disk = not _in_any_submission(db, task.id, att.id)
+    if remove_from_disk:
+        att.extracted_text = None  # 다시 쓸 일이 없음
     db.flush()
     task_state.after_content_change(db, task, actor_id=ctx.member.user_id, now=now)
     db.commit()
+    if remove_from_disk:
+        get_storage().delete(att.storage_key)  # DB에 반영된 뒤에 지움 (반대 순서면 실패 시 파일만 사라짐)

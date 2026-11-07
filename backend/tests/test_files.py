@@ -2,6 +2,7 @@
 
 import io
 import zipfile
+from pathlib import Path
 
 import pytest
 from sqlalchemy import select, text
@@ -133,15 +134,17 @@ def test_image_is_stored_but_not_readable(client, project, people, task):
     assert "아직" in res.json()["read_note"]
 
 
-def test_delete_file(client, project, people, task, db):
+def test_delete_file(client, project, people, task, db, settings):
     f = _upload(client, project, task, people["seoyeon"], "a.txt", "메모".encode()).json()
     url = f"{_base(project)}/{task['id']}/files/{f['id']}"
     assert client.delete(url, headers=people["hyunwoo"].headers).status_code == 403  # 담당자 아님
     assert client.delete(url, headers=people["seoyeon"].headers).status_code == 204
     assert _detail(client, project, task, people["seoyeon"])["files"] == []
     assert client.get(url + "/download", headers=people["seoyeon"].headers).status_code == 404
-    # 행과 뽑은 글은 남음 (예전 제출본이 가리킬 수 있어서)
-    assert db.execute(text("SELECT extracted_text FROM attachments")).scalar() == "메모"
+    # 제출본에 들어간 적 없는 파일 → 디스크에서도 지우고 뽑은 글도 비움 (기록용 행만 남음)
+    row = db.execute(text("SELECT extracted_text, storage_key FROM attachments")).one()
+    assert row.extracted_text is None
+    assert not (Path(settings.UPLOAD_DIR) / row.storage_key).exists()
     # 링크 지우기 API로는 파일을 못 지움
     assert client.delete(f"{_base(project)}/{task['id']}/links/{f['id']}", headers=people["seoyeon"].headers).status_code == 404
 
@@ -316,3 +319,86 @@ def test_judgment_uses_files_at_submit_time(client, project, people, use_client,
     ai = use_client(ScriptedClient(["MET"], quotes={0: "결론"}))
     run_judgment_cycle(now=ai_check.now_utc() + timedelta(minutes=1))
     assert "[첨부 파일: a.pptx]" in ai.calls[0]["user"]
+
+
+
+# ---------- PR #11 리뷰 반영 ----------
+
+def test_deleting_submitted_file_keeps_it_on_disk(client, project, people, task, db, settings):
+    """제출본에 들어간 파일은 지워도 디스크·뽑은 글을 남김 (재판정·제출 기록용). 팀 용량에서는 빠짐."""
+    from app.services.files import team_usage_bytes
+
+    f = _upload(client, project, task, people["seoyeon"], "a.txt", "메모".encode()).json()
+    client.post(f"{_base(project)}/{task['id']}/submit", headers=people["seoyeon"].headers)
+    assert client.delete(f"{_base(project)}/{task['id']}/files/{f['id']}", headers=people["seoyeon"].headers).status_code == 204
+    row = db.execute(text("SELECT extracted_text, storage_key FROM attachments")).one()
+    assert row.extracted_text == "메모"
+    assert (Path(settings.UPLOAD_DIR) / row.storage_key).exists()
+    assert team_usage_bytes(db, project["id"]) == 0
+
+
+def test_files_of_deleted_task_do_not_count_toward_team_storage(client, project, people, task, monkeypatch, settings):
+    monkeypatch.setattr(settings, "TEAM_STORAGE_MAX_MB", 1)
+    assert _upload(client, project, task, people["seoyeon"], "a.txt", b"a" * 700_000).status_code == 201
+    other = _create(client, project, people["minjun"], assignee_ids=[people["seoyeon"].id]).json()
+    assert _upload(client, project, other, people["seoyeon"], "b.txt", b"a" * 700_000).status_code == 413
+    # 첫 작업을 지우면 그 파일은 지울 방법이 없으니 용량에서 빠져야 함
+    assert client.delete(f"{_base(project)}/{task['id']}", headers=people["minjun"].headers).status_code == 204
+    assert _upload(client, project, other, people["seoyeon"], "b.txt", b"a" * 700_000).status_code == 201
+
+
+def test_db_failure_does_not_leave_file_on_disk(client, project, people, task, monkeypatch, settings):
+    from app.services import files
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("DB 저장 실패")
+
+    monkeypatch.setattr(files, "_save_record", boom)
+    assert _upload(client, project, task, people["seoyeon"], "a.txt", b"hello").status_code == 500
+    assert list(Path(settings.UPLOAD_DIR).rglob("*.txt")) == []
+
+
+def test_specific_read_failure_reason_is_shown(client, project, people, task):
+    res = _upload(client, project, task, people["seoyeon"], "깨짐.pptx", b"PK\x03\x04 broken")
+    assert res.status_code == 201
+    note = res.json()["read_note"]
+    assert "읽지 못했어요" in note and "(" in note and "AI 확인에서 빠져요" in note  # 실패 이유(예외 이름)까지
+    assert _detail(client, project, task, people["seoyeon"])["files"][0]["read_note"] == note
+
+
+def _att(name, status, text=None):
+    from app.models import Attachment
+
+    return Attachment(kind="FILE", original_name=name, extract_status=status, extracted_text=text)
+
+
+def test_unreadable_file_is_mentioned_to_ai():
+    out = ai_check.compose_content("본문", [_att("poster.png", "UNREADABLE"), _att("a.hwp", "FAILED")])
+    assert out == "본문\n\n[첨부 파일: poster.png, 내용 확인 불가]\n\n[첨부 파일: a.hwp, 내용 확인 불가]"
+    # 읽을 글이 하나도 없으면 AI를 부르지 않음 (NO_TEXT)
+    assert ai_check.compose_content("  ", [_att("poster.png", "UNREADABLE")]) == ""
+
+
+def test_long_body_does_not_push_files_out():
+    """본문이 길어도 첨부 파일이 통째로 빠지지 않고, 잘린 곳은 표시가 남음."""
+    body = "가" * 40_000
+    out = ai_check.compose_content(body, [_att("결론.pptx", "READABLE", "결론 슬라이드 " + "나" * 100), _att("b.docx", "READABLE", "다" * 20_000)])
+    assert len(out) <= ai_check.MAX_INPUT_CHARS
+    assert "[첨부 파일: 결론.pptx]\n결론 슬라이드 " + "나" * 100 in out  # 짧은 파일은 통째로
+    assert "[첨부 파일: b.docx]" in out
+    assert out.count("확인 못 함") == 2  # 긴 본문과 긴 파일에 잘림 표시
+    assert "뒷부분" in ai_check.SYSTEM_PROMPT and "내용 확인 불가" in ai_check.SYSTEM_PROMPT
+
+
+def test_short_content_is_unchanged_and_hash_sees_everything():
+    out = ai_check.compose_content("짧은 본문", [_att("a.docx", "READABLE", "파일 글")])
+    assert out == "짧은 본문\n\n[첨부 파일: a.docx]\n파일 글"
+    a = "가" * 30_000 + "끝A"
+    b = "가" * 30_000 + "끝B"
+    assert ai_check.input_hash("m", ["c"], a) != ai_check.input_hash("m", ["c"], b)
+
+
+def test_fair_caps():
+    assert ai_check._fair_caps([10, 20], 100) == [10, 20]
+    assert ai_check._fair_caps([10, 1000, 1000], 210) == [10, 100, 100]
+    assert sum(ai_check._fair_caps([5000, 3, 7000], 1000)) == 1000
