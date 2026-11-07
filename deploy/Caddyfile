@@ -1,0 +1,12 @@
+# DOMAIN은 .env에서 옵니다. 예: 13.54.234.244.sslip.io
+# 도메인을 적어 두면 Caddy가 Let's Encrypt로 HTTPS 인증서를 알아서 받고 갱신합니다.
+{$DOMAIN} {
+	encode gzip
+
+	# 요청 본문 상한. 파일 하나 20MB(UPLOAD_MAX_MB) + 여유. 넘으면 백엔드까지 가지 않고 413
+	request_body {
+		max_size 25MB
+	}
+
+	reverse_proxy backend:8000
+}
