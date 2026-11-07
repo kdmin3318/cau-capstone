@@ -98,6 +98,12 @@ class Settings(BaseSettings):
     # 실패한 판정을 다시 시도하는 최대 횟수
     LLM_MAX_ATTEMPTS: int = 3
 
+    # 첨부 파일 저장 폴더 (내 컴퓨터용). 비우면 backend/uploads. 배포 때는 외부 저장소로 바꿀 예정
+    UPLOAD_DIR: str = ""
+    # 파일 하나 최대 크기, 팀 하나가 쓸 수 있는 전체 용량 (MB)
+    UPLOAD_MAX_MB: int = 20
+    TEAM_STORAGE_MAX_MB: int = 500
+
     @field_validator("DATABASE_URL")
     @classmethod
     def _normalize_db_url(cls, v: str) -> str:
@@ -123,6 +129,10 @@ class Settings(BaseSettings):
         if self.LLM_PROVIDER in ("anthropic", "openai", "gemini") and not (self.LLM_API_KEY and self.LLM_MODEL):
             raise ValueError(f"LLM_PROVIDER={self.LLM_PROVIDER}이면 LLM_API_KEY와 LLM_MODEL을 적어야 해요.")
         return self
+
+    @property
+    def upload_dir(self) -> Path:
+        return Path(self.UPLOAD_DIR) if self.UPLOAD_DIR else BACKEND_DIR / "uploads"
 
     @property
     def cors_origin_list(self) -> list[str]:

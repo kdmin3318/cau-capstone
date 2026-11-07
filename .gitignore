@@ -37,5 +37,7 @@ htmlcov/
 *.db
 *.log
 
+# 첨부 파일 (내 컴퓨터용 저장 폴더)
+backend/uploads/
 # 프론트는 pnpm만 씀 (npm install로 생기는 lock 파일 방지)
 frontend/package-lock.json

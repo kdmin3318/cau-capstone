@@ -304,7 +304,10 @@ def delete_link(db: Session, ctx: ProjectContext, task_id: int, link_id: int) ->
     _require_body_permission(db, ctx, task, "담당자만 링크를 지울 수 있어요.")
     link = db.scalar(
         select(Attachment).where(
-            Attachment.id == link_id, Attachment.task_id == task.id, Attachment.deleted_at.is_(None)
+            Attachment.id == link_id,
+            Attachment.task_id == task.id,
+            Attachment.kind == "LINK",
+            Attachment.deleted_at.is_(None),
         )
     )
     if link is None:
