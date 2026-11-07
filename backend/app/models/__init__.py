@@ -1,0 +1,35 @@
+"""Alembic이 모든 모델을 찾을 수 있도록 여기서 한 번에 불러옵니다."""
+
+from app.models.llm import LlmEvaluation, LlmEvaluationItem
+from app.models.password_reset_token import PasswordResetToken
+from app.models.project import Team, TeamMember
+from app.models.task import (
+    Attachment,
+    Submission,
+    Task,
+    TaskAssignee,
+    TaskComment,
+    TaskEditLog,
+    TaskFlag,
+    TaskPage,
+    TaskStatusLog,
+)
+from app.models.user import User
+
+__all__ = [
+    "User",
+    "PasswordResetToken",
+    "Team",
+    "TeamMember",
+    "Task",
+    "TaskAssignee",
+    "TaskPage",
+    "Attachment",
+    "Submission",
+    "TaskStatusLog",
+    "TaskFlag",
+    "TaskEditLog",
+    "TaskComment",
+    "LlmEvaluation",
+    "LlmEvaluationItem",
+]

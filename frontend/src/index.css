@@ -1,0 +1,228 @@
+@import url("https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap");
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Noto Sans KR", ui-sans-serif, system-ui, sans-serif;
+  --text-tiny: 0.625rem;
+
+  --color-canvas: #f7f8fc;
+  --color-surface: #f1f3f7;
+  --color-white: #ffffff;
+  --color-ink: #19202d;
+  --color-muted: #778092;
+  --color-line: #e8eaf0;
+
+  --color-brand: #6965e8;
+  --color-brand-hover: #5753d9;
+  --color-brand-light: #aaa7ff;
+  --color-brand-soft: #efefff;
+
+  --color-success: #20a474;
+  --color-success-soft: #e8f8f1;
+  --color-warning: #d58a1e;
+  --color-warning-soft: #fff5df;
+  --color-warning-line: #f8e2b6;
+  --color-danger: #db5b65;
+  --color-danger-soft: #fff0f1;
+  --color-danger-line: #f5cfd2;
+
+  --color-avatar-blue: #e3efff;
+  --color-avatar-blue-text: #3975c6;
+  --color-avatar-purple: #eee8ff;
+  --color-avatar-purple-text: #7953c8;
+  --color-avatar-green: #dff6ed;
+  --color-avatar-green-text: #2a8d6b;
+  --color-avatar-orange: #ffecd9;
+  --color-avatar-orange-text: #c8752f;
+
+  --radius-card: 1.25rem;
+  --radius-logo: 0.875rem;
+  --radius-auth: 1.75rem;
+  --radius-profile: 2rem;
+
+  --shadow-card: 0 1px 2px rgba(24, 32, 45, 0.025), 0 10px 30px rgba(24, 32, 45, 0.025);
+  --shadow-brand: 0 8px 20px rgba(105, 101, 232, 0.22);
+  --shadow-auth: 0 28px 80px rgba(24, 32, 45, 0.12);
+
+  --spacing-sidebar: 15.5rem;
+  --spacing-header: 4.75rem;
+  --spacing-dashboard: 86rem;
+  --spacing-search: 11rem;
+  --spacing-health: 10.5rem;
+  --spacing-health-inner: 8rem;
+  --spacing-progress-value: 2.25rem;
+  --spacing-gantt: 58rem;
+  --spacing-auth: 74rem;
+  --spacing-auth-copy: 30rem;
+  --spacing-auth-orb: 25rem;
+  --spacing-form: 25rem;
+  --spacing-profile: 72rem;
+  --spacing-profile-avatar: 7rem;
+  --spacing-min-auth: calc(100vh - 3rem);
+  --blur-auth: 5rem;
+  --spacing-modal: 38rem;
+  --spacing-plan-table: 70rem;
+  --spacing-plan-gantt: 66rem;
+  --spacing-review-progress: 68%;
+  --spacing-max-modal: calc(100vh - 2rem);
+  --spacing-calendar: 64rem;
+  --spacing-calendar-day: 16rem;
+  --spacing-task-timeline: 57%;
+  --spacing-dashboard-calendar: 56rem;
+  --spacing-dashboard-day: 11rem;
+  --spacing-week-label: 9rem;
+  --spacing-dashboard-gantt: 100rem;
+}
+
+@utility grid-cols-auth {
+  grid-template-columns: minmax(0, 1.05fr) minmax(28rem, 0.95fr);
+}
+
+@utility grid-cols-profile {
+  grid-template-columns: 18rem minmax(0, 1fr);
+}
+
+@utility grid-cols-files {
+  grid-template-columns: minmax(15rem, 1.5fr) minmax(8rem, 0.7fr) minmax(7rem, 0.6fr) minmax(5rem, 0.4fr) 2.5rem;
+}
+
+@utility grid-cols-plan-table {
+  grid-template-columns: minmax(15rem, 1.5fr) minmax(10rem, 0.9fr) minmax(6rem, 0.55fr) minmax(6rem, 0.55fr) minmax(5rem, 0.45fr) minmax(6rem, 0.55fr) 3.5rem;
+}
+
+@utility grid-cols-plan-gantt {
+  grid-template-columns: 17rem minmax(0, 1fr);
+}
+
+@utility grid-cols-task-detail {
+  grid-template-columns: minmax(0, 1.65fr) minmax(16rem, 0.65fr);
+}
+
+@utility grid-cols-dashboard-gantt {
+  grid-template-columns: 17rem repeat(21, minmax(0, 1fr));
+}
+
+@utility dashboard-gantt-bar {
+  grid-row: 1;
+}
+
+@utility dashboard-bar-a {
+  grid-column: 1 / span 5;
+}
+
+@utility dashboard-bar-b {
+  grid-column: 5 / span 6;
+}
+
+@utility dashboard-bar-c {
+  grid-column: 8 / span 5;
+}
+
+@utility dashboard-bar-d {
+  grid-column: 8 / span 7;
+}
+
+@utility dashboard-bar-e {
+  grid-column: 9 / span 8;
+}
+
+@utility dashboard-bar-f {
+  grid-column: 11 / span 8;
+}
+
+@utility plan-gantt-bar {
+  grid-row: 1;
+}
+
+@utility task-timeline-marker {
+  left: calc(57% - 0.625rem);
+}
+
+@utility checkpoint-timeline-marker {
+  left: calc(50% - 0.5rem);
+}
+
+@utility grid-cols-dashboard {
+  grid-template-columns: minmax(0, 1.45fr) minmax(22rem, 0.75fr);
+}
+
+@utility grid-cols-team {
+  grid-template-columns: minmax(11rem, 1.2fr) minmax(10rem, 1fr) minmax(9rem, 0.9fr) minmax(7rem, 0.65fr) minmax(6rem, 0.5fr);
+}
+
+@utility grid-cols-gantt {
+  grid-template-columns: 16rem minmax(0, 1fr);
+}
+
+@utility gantt-bar {
+  grid-row: 1;
+}
+
+@utility today-line {
+  left: 21.43%;
+}
+
+@utility bg-health-ring {
+  background: conic-gradient(var(--color-brand) 0deg 281deg, var(--color-brand-soft) 281deg 360deg);
+}
+
+@utility w-health-high {
+  width: 88%;
+}
+
+@utility w-health-mid {
+  width: 72%;
+}
+
+@utility w-health-low {
+  width: 65%;
+}
+
+@utility w-progress-82 {
+  width: 82%;
+}
+
+@utility w-progress-45 {
+  width: 45%;
+}
+
+@utility w-progress-68 {
+  width: 68%;
+}
+
+@utility w-progress-24 {
+  width: 24%;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  background: var(--color-canvas);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+.task-markdown { line-height: 1.85; overflow-wrap: anywhere; }
+.task-markdown p { margin: .6em 0; }
+.task-markdown h1 { font-size: 1.8rem; font-weight: 800; margin: 1em 0 .4em; }
+.task-markdown h2 { font-size: 1.4rem; font-weight: 800; margin: 1em 0 .4em; }
+.task-markdown h3 { font-size: 1.15rem; font-weight: 700; }
+.task-markdown ul { list-style: disc; padding-left: 1.5em; }
+.task-markdown ol { list-style: decimal; padding-left: 1.5em; }
+.task-markdown blockquote { border-left: 3px solid #7367ef; padding-left: 1em; color: #718096; }
+.task-markdown pre { background: #f4f5f9; padding: 1em; border-radius: .75rem; overflow: auto; }
+.task-markdown a { color: #6c5ce7; text-decoration: underline; }
+.task-markdown hr { margin: 1.5em 0; border-color: #e2e5ed; }
