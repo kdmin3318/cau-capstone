@@ -1,7 +1,7 @@
 """첨부 파일 저장소.
 
 지금은 서버 컴퓨터의 폴더(UPLOAD_DIR)에 저장합니다. 배포할 때 Supabase Storage·Cloudflare R2 같은
-외부 저장소로 바꾸려면, 같은 함수(save/open_path/exists)를 가진 클래스를 하나 더 만들어 get_storage에서 고르면 됩니다.
+외부 저장소로 바꾸려면, 같은 함수(save/open_path/exists/delete)를 가진 클래스를 하나 더 만들어 get_storage에서 고르면 됩니다.
 """
 
 import secrets
@@ -35,6 +35,10 @@ class LocalStorage:
 
     def exists(self, key: str) -> bool:
         return self._path(key).is_file()
+
+    def delete(self, key: str) -> None:
+        """없어도 오류 없이 넘어감 (이미 지워졌거나 저장 전에 실패한 경우)."""
+        self._path(key).unlink(missing_ok=True)
 
 
 def get_storage() -> LocalStorage:

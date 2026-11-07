@@ -279,14 +279,15 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 | txt, md | ✅ | ✅ |
 | png, jpg, jpeg, gif, webp, hwp, hwpx, xlsx, zip | ✅ | ❌ 아직 (사진은 3단계 예정) → `readable: false`, `read_note`에 이유 |
 
-- 파일당 20MB(`UPLOAD_MAX_MB`), 팀 전체 500MB(`TEAM_STORAGE_MAX_MB`)
+- 파일당 20MB(`UPLOAD_MAX_MB`), 팀 전체 500MB(`TEAM_STORAGE_MAX_MB`) — 삭제된 작업의 파일은 팀 용량에서 빠짐
+- AI에는 본문+파일 합쳐 3만 자까지 보냄. 넘으면 본문·파일마다 나눠 자르고 잘린 곳을 표시. 못 읽은 파일은 `[첨부 파일: 이름, 내용 확인 불가]`로 있다는 것만 알림
 - 확장자만 바꾼 파일(예: 그림을 .pdf로)은 400 `FILE_TYPE_MISMATCH`
 - 파일만 있어도 "내용 있음"이라 상태가 `작성 중`이 되고, 마감 때 미제출이 되지 않음
 
 **GET `.../files/{file_id}/download`** — 내려받기
 파일 그대로 응답 (`Content-Disposition: attachment`, 한글 이름 유지). 토큰이 필요해서 `<a href>`로는 안 되고, `fetch`로 받아 `URL.createObjectURL(blob)`로 저장하세요.
 
-**DELETE `.../files/{file_id}`** — 지우기 → 204. 목록에서 빠지지만, 예전 제출본 판정을 위해 서버에는 남아요.
+**DELETE `.../files/{file_id}`** — 지우기 → 204. 목록과 팀 용량에서 빠져요. 제출본에 들어간 적 없는 파일은 서버에서도 바로 지우고, 제출본에 들어간 파일은 제출 기록·재판정을 위해 서버에 남겨요.
 
 작업 상세(`TaskDetail`)에 `files: FileOut[]` 추가 (`links`와 별도).
 
