@@ -2,6 +2,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.common import RequestModel
+
 
 def _strip_or_none(v: str | None) -> str | None:
     if v is None:
@@ -10,7 +12,7 @@ def _strip_or_none(v: str | None) -> str | None:
     return v or None
 
 
-class ProjectCreate(BaseModel):
+class ProjectCreate(RequestModel):
     name: str = Field(min_length=1, max_length=60, description="프로젝트 이름 (60자 이하)")
     description: str | None = Field(default=None, max_length=300, description="소개 (300자 이하, 선택)")
 
@@ -28,7 +30,7 @@ class ProjectCreate(BaseModel):
         return _strip_or_none(v)
 
 
-class JoinRequest(BaseModel):
+class JoinRequest(RequestModel):
     invite_code: str = Field(min_length=1, max_length=20, description="초대 코드 8자리 (대소문자·공백 무시)")
 
 

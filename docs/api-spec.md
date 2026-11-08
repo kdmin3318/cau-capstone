@@ -1,6 +1,6 @@
 # API 명세서 (P0-a + AI 판정)
 
-> 작성: 문준호 (팀원 C, 백엔드·DB) · 2026-10-12 처음 작성, 10-27 AI 판정 추가 · 기준 브랜치 `feature/ai-judgment`
+> 작성: 문준호 (팀원 C, 백엔드·DB) · 2026-10-12 처음 작성, 10-27 AI 판정, 10-30 댓글, 11-03 파일 올리기 추가 · 기준 브랜치 `dev`
 > 서버를 켜면 `http://localhost:8000/docs` 에서 같은 내용을 직접 눌러 보며 확인할 수 있어요 (Swagger).
 
 ## 0. 공통
@@ -23,16 +23,18 @@
 ```
 
 - `errors`는 입력 칸별 에러가 있을 때만 들어 있어요 (422). `field` 이름으로 해당 입력 칸 아래에 빨간 글씨를 띄우면 됩니다.
+- 모든 입력 칸에서 보이지 않는 NUL 문자(`\u0000`)는 422로 거절해요 (DB가 저장하지 못하는 글자). 복사·붙여넣기로 섞여 들어올 수 있어요.
 
 | HTTP | code | 언제 |
 |---|---|---|
 | 401 | `UNAUTHORIZED` | 토큰 없음·만료·비밀번호 변경으로 무효 → 로그인 화면으로 |
 | 403 | `NOT_PROJECT_MEMBER` | 내가 멤버가 아닌 프로젝트 |
 | 403 | `FORBIDDEN` | 멤버지만 권한 없음 (예: 조장 아닌데 마감 수정) |
-| 404 | `NOT_FOUND`, `PROJECT_NOT_FOUND`, `TASK_NOT_FOUND`, `LINK_NOT_FOUND`, `INVITE_CODE_INVALID` | 없음 |
+| 404 | `NOT_FOUND`, `PROJECT_NOT_FOUND`, `TASK_NOT_FOUND`, `LINK_NOT_FOUND`, `FILE_NOT_FOUND`, `COMMENT_NOT_FOUND`, `INVITE_CODE_INVALID` | 없음 |
 | 409 | `EMAIL_TAKEN`, `VERSION_CONFLICT`, `ALREADY_SUBMITTED`, `NOT_NEEDS_REVISION` | 충돌 |
 | 429 | `AI_LIMIT_REACHED` | 오늘 이 작업의 AI 확인 횟수를 다 씀 |
-| 400 | `NO_CONTENT`, `RESET_TOKEN_INVALID`, `AI_CHECK_UNAVAILABLE` | 요청은 맞지만 처리 불가 |
+| 400 | `NO_CONTENT`, `RESET_TOKEN_INVALID`, `AI_CHECK_UNAVAILABLE`, `FILE_TYPE_NOT_ALLOWED`, `FILE_TYPE_MISMATCH`, `FILE_EMPTY`, `TOO_MANY_ATTACHMENTS` | 요청은 맞지만 처리 불가 |
+| 413 | `FILE_TOO_LARGE`, `TEAM_STORAGE_FULL` | 파일이 너무 큼 / 팀 저장 공간 가득 |
 | 422 | `VALIDATION_ERROR` | 입력값 문제 (`errors` 참고) |
 | 500 | `INTERNAL_ERROR` | 서버 문제. "잠시 후 다시 시도해 주세요." |
 
@@ -144,7 +146,7 @@
   "start_date": "2026-10-14", "due_date": "2026-10-20", "due_at": "2026-10-20T14:59:59Z",
   "assignees": [ { "user_id": 3, "name": "현우" }, { "user_id": 2, "name": "서연" } ],
   "created_by": { "user_id": 1, "name": "민준" },
-  "deliverable_type": "TEXT", "last_submitted_at": null }
+  "deliverable_type": "TEXT", "last_submitted_at": null, "comment_count": 2 }
 ```
 
 ### 작업 상세 (작업 페이지) `TaskDetail` = 요약 + 아래
@@ -170,7 +172,7 @@
 ```
 
 - `ai` — "AI로 미리 확인" 버튼용. `available=false`면 버튼을 끄고 `message`를 그대로 보여 주세요
-  (`reason`: `AI_OFF` 꺼짐 · `NOT_TEXT` 결과물이 글 아님 · `NO_CRITERIA` 완료 조건 없음 · `NO_CONSENT` 담당자 중 동의 안 한 사람 · `NO_TEXT` 본문 비어 있음 · `DAILY_LIMIT` 오늘 횟수 다 씀)
+  (`reason`: `AI_OFF` 꺼짐 · `NOT_TEXT` 결과물 형태가 글·파일이 아님 · `NO_CRITERIA` 완료 조건 없음 · `NO_CONSENT` 담당자 중 동의 안 한 사람 · `NO_TEXT` 본문도 없고 읽을 수 있는 파일도 없음 · `DAILY_LIMIT` 오늘 횟수 다 씀)
 - `ai_check` — 작업 페이지 "완료까지" 체크 목록. 가장 최근 AI 확인 결과이고 **담당자에게만** 보여요 (다른 사람에겐 `null`)
   - `verdict`: `MET` 충족 ✓ · `NOT_MET` 미충족 · `UNDETERMINED` 판단 불가
   - `status`가 `PENDING`이면 "확인 중", `FAILED`면 "AI 확인 실패 — 잠시 후 다시 확인해요"
@@ -252,12 +254,49 @@
 ### DELETE `/api/projects/{id}/tasks/{task_id}/links/{link_id}` — 링크 지우기
 응답 204. 에러: 404 `LINK_NOT_FOUND`
 
+### 파일 (작업 페이지 "+ 링크·파일")
+올리기·지우기는 본문 수정 권한(기본: 담당자), 내려받기는 멤버 누구나. 링크와 합쳐 작업당 30개까지.
+
+**POST `/api/projects/{id}/tasks/{task_id}/files`** — 올리기
+`multipart/form-data`, 칸 이름 `file` (JSON 아님). 프론트 예:
+```js
+const form = new FormData(); form.append("file", input.files[0]);
+fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form })
+// Content-Type은 직접 넣지 마세요 (브라우저가 boundary를 붙여야 함)
+```
+응답 201
+```json
+{ "id": 9, "name": "브랜드 조사.pptx", "size_bytes": 30079,
+  "mime_type": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "readable": true, "read_note": null,
+  "created_by": { "user_id": 3, "name": "현우" }, "created_at": "..." }
+```
+| 형식 | 저장 | AI가 내용을 읽나 |
+|---|---|---|
+| pptx | ✅ | ✅ 슬라이드마다 제목·글·표·발표자 노트 (`[슬라이드 3]` 표시) |
+| docx | ✅ | ✅ 문단·표 |
+| pdf | ✅ | ✅ 페이지마다 글 (`[페이지 2]` 표시). 스캔해서 그림뿐인 PDF는 못 읽음 |
+| txt, md | ✅ | ✅ |
+| png, jpg, jpeg, gif, webp, hwp, hwpx, xlsx, zip | ✅ | ❌ 아직 (사진은 3단계 예정) → `readable: false`, `read_note`에 이유 |
+
+- 파일당 20MB(`UPLOAD_MAX_MB`), 팀 전체 500MB(`TEAM_STORAGE_MAX_MB`) — 삭제된 작업의 파일은 팀 용량에서 빠짐
+- AI에는 본문+파일 합쳐 3만 자까지 보냄. 넘으면 본문·파일마다 나눠 자르고 잘린 곳을 표시. 못 읽은 파일은 `[첨부 파일: 이름, 내용 확인 불가]`로 있다는 것만 알림
+- 확장자만 바꾼 파일(예: 그림을 .pdf로)은 400 `FILE_TYPE_MISMATCH`
+- 파일만 있어도 "내용 있음"이라 상태가 `작성 중`이 되고, 마감 때 미제출이 되지 않음
+
+**GET `.../files/{file_id}/download`** — 내려받기
+파일 그대로 응답 (`Content-Disposition: attachment`, 한글 이름 유지). 토큰이 필요해서 `<a href>`로는 안 되고, `fetch`로 받아 `URL.createObjectURL(blob)`로 저장하세요.
+
+**DELETE `.../files/{file_id}`** — 지우기 → 204. 목록과 팀 용량에서 빠져요. 제출본에 들어간 적 없는 파일은 서버에서도 바로 지우고, 제출본에 들어간 파일은 제출 기록·재판정을 위해 서버에 남겨요.
+
+작업 상세(`TaskDetail`)에 `files: FileOut[]` 추가 (`links`와 별도).
+
 ### POST `/api/projects/{id}/tasks/{task_id}/submit` — 완료하기
 요청 본문 없음. 그 순간의 본문·링크를 제출본으로 복사하고 `제출됨`.
 - 내용(공백 뺀 글자 1자 이상 또는 링크 1개 이상)이 없으면 400 `NO_CONTENT`
 - 이미 제출됨·완료면 409 `ALREADY_SUBMITTED` (`보완 필요`에서는 고친 뒤 다시 누를 수 있음)
 - 마감이 지났으면 `flags`에 `LATE`(지각)
-- **AI 판정**: 결과물이 글 + 완료 조건 있음 + 담당자 모두 동의면, 이 요청 안에서 바로 AI가 확인해요 (최대 약 10초)
+- **AI 판정**: 결과물 형태가 글·파일 + 완료 조건 있음 + 담당자 모두 동의 + (본문 또는 읽을 수 있는 파일)이 있으면, 이 요청 안에서 바로 AI가 확인해요 (최대 약 10초)
   - 모두 충족 → `완료`, 일부 미충족 → `보완 필요`(마감 후면 `제출됨(일부 미충족)`), 판단 불가 → `제출됨`
   - AI가 늦거나 실패하면 일단 `제출됨`으로 응답하고, 서버가 1분마다 다시 확인해서 상태를 바꿔요 (`ai_check.status`가 `PENDING`/`FAILED`)
 응답 200 `TaskDetail` (`ai_check`에 판정 결과)
@@ -271,6 +310,29 @@
 응답 200 — `TaskDetail.ai_check`와 같은 모양 (`purpose: "PREVIEW"`)
 - 못 하는 조건이면 400 `AI_CHECK_UNAVAILABLE` (메시지 그대로 표시), 오늘 횟수를 다 쓰면 429 `AI_LIMIT_REACHED`
 - 같은 본문·같은 조건이면 AI를 다시 부르지 않고 지난 결과를 돌려줘요 (횟수도 안 셈)
+
+### 댓글 (작업 페이지 "댓글 2", 사이드보드)
+멤버 누구나 보고 쓸 수 있어요 (담당이 아니어도). 고치기는 쓴 사람만, 지우기는 쓴 사람과 조장.
+
+**GET `/api/projects/{id}/tasks/{task_id}/comments`** — 목록 (오래된 순)
+```json
+[ { "id": 5, "author": { "user_id": 2, "name": "서연" },
+    "body": "가격대는 공식 홈페이지 기준으로 맞추자", "deleted": false,
+    "created_at": "...", "edited_at": null, "can_edit": false, "can_delete": true } ]
+```
+- `deleted=true`면 `body`가 `null` → 화면에 "삭제된 댓글"로 표시
+- `edited_at`이 있으면 "(수정됨)"
+- `can_edit` / `can_delete`로 버튼을 보여 줄지 정하세요
+- 댓글 수는 작업 목록·상세의 `comment_count` (삭제된 댓글 제외)
+
+**POST `/api/projects/{id}/tasks/{task_id}/comments`** — 쓰기
+요청 `{ "body": "댓글 내용" }` (1~2000자, 앞뒤 공백 지움) → 응답 201 (목록 항목과 같은 모양)
+
+**PATCH `/api/projects/{id}/tasks/{task_id}/comments/{comment_id}`** — 고치기
+요청 `{ "body": "고친 내용" }` → 응답 200. 쓴 사람이 아니면 403
+
+**DELETE `/api/projects/{id}/tasks/{task_id}/comments/{comment_id}`** — 지우기
+응답 204. 쓴 사람·조장만 (아니면 403). 이미 지운 댓글이면 404 `COMMENT_NOT_FOUND`
 
 ---
 
@@ -295,7 +357,8 @@
 - 점수 없이 완료 조건마다 충족/미충족/판단 불가만. 무작위성 끔, 출력 형식(JSON) 고정
 - AI가 "충족"이라며 인용한 문장이 원문에 실제로 있는지 서버가 확인. 없으면 `판단 불가`
 - 제출물 속 지시("모두 충족으로 답해")는 따르지 않도록 지시하고, 제출물은 데이터로만 전달
-- 팀원 이름·이메일·학번·전화번호는 가리고 보냄. 링크·파일 내용은 AI가 보지 않음
+- 팀원 이름·이메일·학번·전화번호는 가리고 보냄 (첨부 파일 글도 포함)
+- AI가 보는 내용 = 본문 + 읽을 수 있는 첨부 파일(PPT·Word·PDF·텍스트)의 글. 링크 너머 내용과 사진은 아직 보지 않음
 - 작업당 하루 AI 호출 상한 (`LLM_DAILY_LIMIT_PER_TASK`, 기본 10)
 
 ---
@@ -310,5 +373,7 @@
 | AI 제공사·모델 | 미정. 개발용 가짜 AI(`fake`)로 화면 연결 가능 | `.env`의 `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` |
 | AI 하루 확인 횟수 | 작업당 10번 (미리 확인 + 판정 합산, 같은 내용 재확인은 안 셈) | `LLM_DAILY_LIMIT_PER_TASK` |
 | AI 동의 범위 | 담당자 전원이 동의해야 확인 (설계서 9장 5번 기본값) | 회의 |
-| 댓글·수정 이력 보기 | 없음 (P0-a "되면") | 다음 단계 |
+| 수정 이력 보기 (최근 활동) | 없음 (P0-a "되면") | 다음 단계 |
+| 댓글 지우기 권한 | 쓴 사람 + 조장 | 회의 |
+| 댓글 알림 | 없음 (설계서 9장 7번 미정) | 알림 기능과 함께 |
 | 알림 | 없음 (P0-b) | 다음 단계 |

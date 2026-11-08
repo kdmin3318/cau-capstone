@@ -110,6 +110,11 @@ DB 연결 끊김처럼 예상 못 한 에러는 500 `INTERNAL_ERROR`("잠시 후
 | POST | `/api/projects/{id}/tasks/{task_id}/finish-as-is` | 이대로 마치기 (보완 필요 → 제출됨(일부 미충족)) | 200 | 409 `NOT_NEEDS_REVISION` |
 | POST | `/api/projects/{id}/tasks/{task_id}/ai-check` | AI로 미리 확인 (상태 그대로) | 200 | 400 `AI_CHECK_UNAVAILABLE`, 429 `AI_LIMIT_REACHED` |
 | PUT | `/api/users/me/llm-consent` | 외부 AI 전송 동의·철회 | 200 | |
+| GET / POST | `/api/projects/{id}/tasks/{task_id}/comments` | 댓글 목록 / 쓰기 (멤버 누구나) | 200 / 201 | 403, 404, 422 |
+| PATCH / DELETE | `/api/projects/{id}/tasks/{task_id}/comments/{comment_id}` | 댓글 고치기 (쓴 사람) / 지우기 (쓴 사람·조장) | 200 / 204 | 403, 404 `COMMENT_NOT_FOUND` |
+| POST | `/api/projects/{id}/tasks/{task_id}/files` | 파일 올리기 (multipart, PPT·Word·PDF는 AI가 내용을 읽음) | 201 | 400, 413 `FILE_TOO_LARGE`·`TEAM_STORAGE_FULL` |
+| GET | `/api/projects/{id}/tasks/{task_id}/files/{file_id}/download` | 파일 내려받기 | 200 | 404 `FILE_NOT_FOUND` |
+| DELETE | `/api/projects/{id}/tasks/{task_id}/files/{file_id}` | 파일 지우기 | 204 | 403, 404 |
 
 가입·로그인 응답:
 
@@ -159,10 +164,33 @@ python -m app.scripts.seed_demo --reset  # 개발 DB를 비우고 다시
 | `fake` (`.env.example` 기본) | 키 없이 쓰는 개발용 가짜 AI. 조건의 단어가 본문 한 줄에 절반 이상 있으면 충족. 화면 연결용이고 판단력은 없음 |
 | `anthropic` | Claude API. `LLM_API_KEY`, `LLM_MODEL` 필요 |
 | `openai` | OpenAI API, 또는 OpenAI 호환 API(`LLM_BASE_URL`로 다른 회사). `LLM_API_KEY`, `LLM_MODEL` 필요 |
+| `gemini` | Google Gemini API. 응답 JSON 모양을 스키마로 강제해서 형식 오류가 적음. `LLM_API_KEY`, `LLM_MODEL` 필요 |
 
-제공사·모델은 아직 미정입니다 (PRD 11장). 프롬프트는 `app/services/ai_check.py`의 `SYSTEM_PROMPT` 한 곳에 있어서,
+Gemini로 쓸 때 (`.env`):
+
+```env
+LLM_PROVIDER=gemini
+LLM_API_KEY=AI Studio에서 발급한 키
+LLM_MODEL=gemini-3.5-flash-lite
+LLM_THINKING_LEVEL=minimal
+```
+
+- 키는 [Google AI Studio](https://aistudio.google.com/)에서 발급합니다. `.env`에만 넣고 커밋하지 마세요.
+- `LLM_THINKING_LEVEL`: 답하기 전에 "생각"하는 정도(`minimal`·`low`·`medium`·`high`, 비우면 모델 기본값). 낮을수록 빠르고 쌉니다. 모델마다 지원 값이 달라서, 에러가 나면 비워 두세요.
+- `LLM_TIMEOUT_SECONDS`(기본 10초) 안에 답이 없으면 일단 "제출됨"으로 두고 1분 판정에서 다시 시도합니다. 생각 정도를 올리거나 모델을 바꿔서 자주 넘으면 이 값을 조정하세요.
+- 무료 플랜은 보낸 내용이 학습에 쓰일 수 있어요. 실제 팀원 글을 보내기 전에는 결제를 연결한 유료 플랜으로 바꿔야 합니다 (PRD 9장).
+- 테스트(`pytest`)는 `.env`와 상관없이 AI를 끄고 돌아서 실제 API를 부르지 않습니다.
+
+프롬프트는 `app/services/ai_check.py`의 `SYSTEM_PROMPT` 한 곳에 있어서,
 AI 판정 실험 결과에 맞게 바꾸면 됩니다 (바꾸면 `PROMPT_VERSION`도 올려 주세요. 지난 결과 재사용이 버전별로 나뉩니다).
 담당자 모두가 `PUT /api/users/me/llm-consent`로 동의해야 그 작업을 AI로 확인합니다.
+
+## 첨부 파일
+
+올린 파일은 `backend/uploads/`(`UPLOAD_DIR`)에 무작위 이름으로 저장됩니다 (커밋되지 않음).
+PPT·Word·PDF·텍스트는 올릴 때 글을 뽑아 DB에 같이 저장하고, AI 완료 조건 확인 때 본문 뒤에 붙여 보냅니다.
+배포할 때는 서버 디스크가 사라질 수 있어서 Supabase Storage·Cloudflare R2 같은 외부 저장소로 바꿔야 해요
+(`app/services/storage.py`에 같은 함수를 가진 클래스를 추가).
 
 ## 메일 보내기 (비밀번호 재설정)
 

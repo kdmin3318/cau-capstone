@@ -67,6 +67,15 @@ def _korean_message(err: dict) -> str:
     return str(err["msg"])
 
 
+def _field_name(loc: tuple) -> str:
+    """("body", "due_date") → "due_date". 맨 앞의 위치 표시(body/query/path)만 떼고,
+    댓글의 body처럼 칸 이름이 body인 경우는 남깁니다."""
+    parts = list(loc)
+    if parts and parts[0] in ("body", "query", "path", "header", "cookie"):
+        parts = parts[1:]
+    return ".".join(str(p) for p in parts)
+
+
 def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _app_error(_: Request, exc: AppError) -> JSONResponse:
@@ -79,7 +88,7 @@ def register_error_handlers(app: FastAPI) -> None:
     async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
         errors = [
             {
-                "field": ".".join(str(p) for p in err["loc"] if p != "body"),
+                "field": _field_name(err["loc"]),
                 "message": _korean_message(err),
             }
             for err in exc.errors()

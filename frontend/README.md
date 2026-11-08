@@ -119,27 +119,29 @@ Vite에서 사용하는 환경변수와 정적 파일 가져오기 등에 필요
 페이지 제목, 메타 정보, React가 표시될 root 요소를 정의하고 src/main.tsx를 불러온다.
 
 ├── package.json
-프로젝트에 필요한 패키지와 실행 명령을 정의한다.
-npm install
+프로젝트에 필요한 패키지와 실행 명령을 정의한다. 패키지 관리는 pnpm으로 하며, packageManager 항목에 버전(pnpm@10.34.9)을 고정한다.
+pnpm이 없으면 npm install -g pnpm으로 한 번 설치한다.
+
+pnpm install
 
 필요한 패키지를 설치한다.
 
-npm run dev
+pnpm dev
 
 개발 서버를 실행한다.
 
-npm run build
+pnpm build
 
 배포용 파일을 생성한다.
 
-npm run preview
+pnpm preview
 
 생성된 배포용 결과를 로컬에서 확인한다.
 
-├── package-lock.json
+├── pnpm-lock.yaml
 설치할 패키지의 구체적인 버전과 의존 관계를 기록한다.
 
-팀원 간 설치 결과를 일관되게 유지하기 위해 Git에 포함한다. 직접 수정하지 않고 npm이 관리하도록 한다.
+팀원 간 설치 결과를 일관되게 유지하기 위해 Git에 포함한다. 직접 수정하지 않고 pnpm이 관리하도록 한다. npm install로 생기는 package-lock.json은 쓰지 않는다.
 
 ├── tsconfig.json
 TypeScript 검사 및 코드 해석 방식을 설정한다.
@@ -155,9 +157,9 @@ React와 Tailwind CSS 플러그인, @ 경로 별칭 등을 설정한다. @는 sr
 
 폴더                        설명
 
-node_modules/               npm install로 설치된 패키지다. 직접 수정하거나 Git에 올리지 않는다.
+node_modules/               pnpm install로 설치된 패키지다. 직접 수정하거나 Git에 올리지 않는다.
 
-dist/                       npm run build로 생성되는 배포용 결과다. 직접 수정하지 않으며 일반적으로 Git에서 제외한다.
+dist/                       pnpm build로 생성되는 배포용 결과다. 직접 수정하지 않으며 일반적으로 Git에서 제외한다.
 
 파일 배치 기준
 
