@@ -25,6 +25,9 @@ export async function demoRequest(path:string, init:RequestInit={}):Promise<unkn
  if(path==="/users/me/llm-consent"&&init.method==="PUT"){consentAt=body.agree?new Date().toISOString():null;return {llm_consent_at:consentAt}}
  if(path==="/users/me"&&init.method==="PATCH"){Object.assign(demoProfile,body);return {...demoProfile,llm_consent_at:consentAt}}
  if(path==="/users/me")return {...demoProfile,llm_consent_at:consentAt}
+ // Team files and activity are not simulated in the demo: show empty lists instead of an error
+ if(/^\/projects\/[^/]+\/files$/.test(path))return []
+ if(/^\/projects\/[^/]+\/activity(\?.*)?$/.test(path))return []
  if(path==="/projects" && (!init.method||init.method==="GET"))return structuredClone(projects)
  if(path==="/projects" && init.method==="POST"){
   const project={id:crypto.randomUUID(),name:body.name,description:body.description,invite_code:crypto.randomUUID().slice(0,8).toUpperCase(),my_role:"LEADER",members:[people[0]],member_count:1}

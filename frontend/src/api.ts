@@ -151,3 +151,58 @@ export async function joinProject(code: string) {
     throw error
   }
 }
+
+// ---- Team management (leader only unless noted) ----
+export async function updateProjectInfo(projectId: string, changes: { name?: string; description?: string }) {
+  return parseProject(await request(`/projects/${encodeURIComponent(projectId)}`, { method: "PATCH", body: JSON.stringify(changes) }))
+}
+export async function deleteProject(projectId: string, confirmName: string) {
+  await request(`/projects/${encodeURIComponent(projectId)}`, { method: "DELETE", body: JSON.stringify({ confirm_name: confirmName }) })
+}
+export async function regenerateInviteCode(projectId: string) {
+  const body = unwrap(await request(`/projects/${encodeURIComponent(projectId)}/invite-code`, { method: "POST" })) as Record<string, unknown>
+  if (typeof body?.invite_code !== "string") throw new Error("초대 코드 응답 형식이 맞지 않아요.")
+  return body.invite_code
+}
+export async function transferLeader(projectId: string, userId: string) {
+  return parseProject(await request(`/projects/${encodeURIComponent(projectId)}/leader`, { method: "POST", body: JSON.stringify({ user_id: Number(userId) }) }))
+}
+export async function removeMember(projectId: string, userId: string) {
+  const body = unwrap(await request(`/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}`, { method: "DELETE" })) as Record<string, unknown>
+  return typeof body?.released_task_count === "number" ? body.released_task_count : 0
+}
+// Anyone; a leader must hand over the leader role first when others are left
+export async function leaveProject(projectId: string) {
+  await request(`/projects/${encodeURIComponent(projectId)}/leave`, { method: "POST" })
+}
+
+// ---- Team-wide views ----
+export type TeamFileItem = { id: number; name: string; sizeBytes: number; mimeType: string; readable: boolean; taskId: number; taskTitle: string; uploader: string; createdAt: string; downloadPath: string }
+export async function listTeamFiles(projectId: string, signal?: AbortSignal): Promise<TeamFileItem[]> {
+  const value = unwrap(await request(`/projects/${encodeURIComponent(projectId)}/files`, { signal }))
+  if (!Array.isArray(value)) throw new Error("파일 목록 응답 형식이 맞지 않아요.")
+  return value.map(raw => {
+    const f = raw as Record<string, any>
+    return { id: Number(f.id), name: String(f.name ?? ""), sizeBytes: Number(f.size_bytes ?? 0), mimeType: String(f.mime_type ?? ""), readable: f.readable === true, taskId: Number(f.task?.id), taskTitle: String(f.task?.title ?? ""), uploader: String(f.created_by?.name ?? ""), createdAt: String(f.created_at ?? ""), downloadPath: String(f.download_path ?? "") }
+  })
+}
+export type ActivityItem = { type: string; at: string; actor: string | null; taskId: number | null; taskTitle: string | null; taskDeleted: boolean; detail: Record<string, unknown> }
+export async function listActivity(projectId: string, before?: string, signal?: AbortSignal): Promise<ActivityItem[]> {
+  const query = new URLSearchParams({ limit: "20", ...(before ? { before } : {}) })
+  const value = unwrap(await request(`/projects/${encodeURIComponent(projectId)}/activity?${query}`, { signal }))
+  if (!Array.isArray(value)) throw new Error("활동 응답 형식이 맞지 않아요.")
+  return value.map(raw => {
+    const a = raw as Record<string, any>
+    return { type: String(a.type), at: String(a.at), actor: a.actor?.name ?? null, taskId: a.task ? Number(a.task.id) : null, taskTitle: a.task?.title ?? null, taskDeleted: a.task?.deleted === true, detail: (a.detail ?? {}) as Record<string, unknown> }
+  })
+}
+// Downloads need the login header, so fetch the file and hand it to the browser as a blob
+export async function downloadFile(path: string, filename: string) {
+  if (demoMode) throw new Error("샘플 화면에서는 내려받을 수 없어요.")
+  const response = await fetch(base + path, { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} })
+  if (!response.ok) throw new Error(response.status === 404 ? "파일을 찾을 수 없어요. 지워졌을 수 있어요." : "파일을 내려받지 못했어요.")
+  const url = URL.createObjectURL(await response.blob())
+  const a = document.createElement("a")
+  a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
