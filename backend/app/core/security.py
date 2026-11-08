@@ -30,6 +30,19 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
+def new_verification_code() -> str:
+    """6자리 숫자 인증 코드."""
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def hash_verification_code(user_id: int, code: str) -> str:
+    """코드는 6자리라 그냥 해시하면 쉽게 되돌릴 수 있어서, 서버 비밀 키와 회원 id를 섞어서 해시."""
+    import hmac
+
+    key = get_settings().SECRET_KEY.encode()
+    return hmac.new(key, f"{user_id}:{code}".encode(), hashlib.sha256).hexdigest()
+
+
 def burn_password_check(password: str) -> None:
     """가입되지 않은 이메일일 때 시간을 맞추기 위해 한 번 확인만 하고 버립니다."""
     verify_password(password, _DUMMY_HASH)

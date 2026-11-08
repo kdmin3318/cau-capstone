@@ -53,6 +53,17 @@ class Settings(BaseSettings):
     # 같은 이메일로 재설정 메일을 다시 보낼 수 있는 간격 (초)
     PASSWORD_RESET_RESEND_SECONDS: int = 60
 
+    # 이메일 인증: 가입하면 6자리 코드를 메일로 보내고, 인증 전에는 프로젝트를 만들거나 참여할 수 없음
+    # false면 인증 없이 바로 쓸 수 있음 (메일 설정 전 임시용)
+    REQUIRE_EMAIL_VERIFICATION: bool = True
+    EMAIL_VERIFY_EXPIRE_MINUTES: int = 30
+    EMAIL_VERIFY_RESEND_SECONDS: int = 60
+    EMAIL_VERIFY_MAX_ATTEMPTS: int = 5
+
+    # 로그인 실패 제한: 같은 계정에 LOGIN_MAX_FAILURES번 틀리면 LOGIN_LOCK_MINUTES분 동안 로그인 막기
+    LOGIN_MAX_FAILURES: int = 5
+    LOGIN_LOCK_MINUTES: int = 10
+
     # 재설정 링크가 가리킬 프론트 주소, CORS 허용 주소 (쉼표로 여러 개)
     FRONTEND_URL: str = "http://localhost:5173"
     CORS_ORIGINS: str = "http://localhost:5173"

@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, Identity, Index, Integer, String, func, text
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Identity, Index, Integer, SmallInteger, String, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -36,6 +36,16 @@ class User(Base):
     # (설계서 v0.5에 없는 컬럼. v0.6에 추가 예정)
     token_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
 
+    # 이메일 인증한 시각. NULL이면 미인증 (마이그레이션 0008 전에 가입한 회원은 인증된 것으로 채움)
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # 로그인 연속 실패 횟수와 잠금 해제 시각 (비밀번호 무작위 대입 방지)
+    failed_login_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # 프로필 (팀원에게 보이는 정보)
+    contact_hours: Mapped[str | None] = mapped_column(String(50))  # 연락 가능 시간. 예: "평일 10:00 - 22:00"
+    bio: Mapped[str | None] = mapped_column(String(200))  # 한 줄 소개
+
     llm_consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     phone_number: Mapped[str | None] = mapped_column(String(20))
     kakao_consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -47,3 +57,21 @@ class User(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class EmailVerificationCode(Base):
+    """가입 이메일 인증 코드. 코드 원문은 저장하지 않고 해시만 저장."""
+
+    __tablename__ = "email_verification_codes"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    attempts: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

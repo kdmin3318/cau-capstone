@@ -12,13 +12,13 @@ import TeamPlan from "./TeamPlan"
 import ProjectHome from "./ProjectHome"
 
 import type { Project } from "./projectStore"
-import { ApiError, fetchMe, getProject, hasAccessToken, listProjects, login, setAccessToken, signup, type AuthUser } from "./api"
+import { ApiError, changePassword, confirmEmail, confirmPasswordReset, errorMessage, fetchMe, fetchProfile, getProject, hasAccessToken, listProjects, login, logoutEverywhere, requestPasswordReset, resendVerificationCode, setAccessToken, signup, updateProfile, withdraw, type AuthUser, type Profile } from "./api"
 import { navigate, useRoute, returnPath } from "./router"
 
 
 type Screen = "dashboard" | "plan" | "files" | "profile"
 
-type AuthView = "login" | "signup"
+type AuthView = "login" | "signup" | "forgot"
 
 type IconName = "grid" | "users" | "pulse" | "check" | "settings" | "bell" | "search" | "arrow" | "clock" | "warning" | "message" | "chevron" | "plus" | "calendar" | "sparkle" | "menu" | "folder" | "upload" | "user" | "logout" | "mail" | "lock" | "download" | "file"
 
@@ -582,7 +582,7 @@ function AuthPage({
               </label>
               {isLogin && (
                 <div className="flex items-center justify-end text-xs">
-                  <button type="button" className="font-bold text-brand">
+                  <button type="button" onClick={() => changeView("forgot")} className="font-bold text-brand">
                     비밀번호 찾기
                   </button>
                 </div>
@@ -745,107 +745,279 @@ function FilesPage({
   )
 }
 
-function ProfilePage({ name, email }: { name: string; email: string }) {
-  const [saved, setSaved] = useState(false)
+// Small centered card for the account screens that are not the main login form
+function AccountCard({ title, eyebrow, children }: { title: string; eyebrow: string; children: ReactNode }) {
+  return (
+    <main className="grid min-h-screen place-items-center bg-canvas p-4 text-ink">
+      <section className="w-full max-w-form rounded-card border border-line bg-white p-7 shadow-card md:p-9">
+        <div className="mb-6 flex items-center gap-3">
+          <div className="grid size-10 place-items-center rounded-logo bg-brand text-white shadow-brand"><Icon name="pulse" className="size-5" /></div>
+          <p className="text-xl font-extrabold tracking-tight">팀온</p>
+        </div>
+        <p className="text-sm font-extrabold text-brand">{eyebrow}</p>
+        <h1 className="mt-2 text-2xl font-extrabold tracking-tight">{title}</h1>
+        {children}
+      </section>
+    </main>
+  )
+}
 
+const fieldClass = "w-full rounded-xl border border-line bg-white px-4 py-3 text-sm text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand-soft"
+const primaryButton = "flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3.5 text-sm font-extrabold text-white shadow-brand hover:bg-brand-hover disabled:opacity-60"
+
+// After signup (or login with an unverified account): enter the 6-digit code from the mail
+function VerifyEmailPage({ email, onVerified, onLogout }: { email: string; onVerified: () => void; onLogout: () => void }) {
+  const [code, setCode] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState("")
+  const [error, setError] = useState("")
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true); setError(""); setMessage("")
+    try { await confirmEmail(code.trim()); onVerified() }
+    catch (e) { setError(errorMessage(e, "인증하지 못했어요. 다시 시도해 주세요.")); setBusy(false) }
+  }
+  const resend = async () => {
+    setError(""); setMessage("")
+    try { setMessage(await resendVerificationCode()) } catch (e) { setError(errorMessage(e, "코드를 보내지 못했어요.")) }
+  }
+  return (
+    <AccountCard eyebrow="거의 다 됐어요" title="이메일 인증">
+      <p className="mt-2 text-sm leading-relaxed text-muted"><b className="text-ink">{email}</b>로 보낸 6자리 코드를 입력해 주세요. 메일이 안 보이면 스팸함도 확인해 주세요.</p>
+      <form className="mt-6 space-y-4" onSubmit={submit}>
+        <input value={code} onChange={e => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" placeholder="123456" aria-label="인증 코드 6자리" className={`${fieldClass} text-center text-2xl font-extrabold tracking-[0.5em]`} />
+        {error && <p role="alert" className="text-sm font-bold text-danger">{error}</p>}
+        {message && <p role="status" className="text-sm font-bold text-success">{message}</p>}
+        <button disabled={busy || code.length !== 6} className={primaryButton}>{busy ? "확인 중…" : "인증하기"}</button>
+      </form>
+      <div className="mt-6 flex items-center justify-between text-sm">
+        <button type="button" onClick={resend} className="font-bold text-brand">코드 다시 받기</button>
+        <button type="button" onClick={onLogout} className="text-muted">다른 계정으로 로그인</button>
+      </div>
+    </AccountCard>
+  )
+}
+
+function ForgotPasswordPage({ onBack }: { onBack: () => void }) {
+  const [email, setEmail] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState("")
+  const [error, setError] = useState("")
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true); setError(""); setMessage("")
+    try { setMessage(await requestPasswordReset(email.trim().toLowerCase())) }
+    catch (e) { setError(errorMessage(e, "메일을 보내지 못했어요. 잠시 후 다시 시도해 주세요.")) }
+    setBusy(false)
+  }
+  return (
+    <AccountCard eyebrow="비밀번호 찾기" title="재설정 링크 받기">
+      <p className="mt-2 text-sm leading-relaxed text-muted">가입한 이메일을 적으면 새 비밀번호를 정하는 링크를 보내 드려요.</p>
+      <form className="mt-6 space-y-4" onSubmit={submit}>
+        <input required type="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" placeholder="name@example.com" aria-label="이메일" className={fieldClass} />
+        {error && <p role="alert" className="text-sm font-bold text-danger">{error}</p>}
+        {message && <p role="status" className="text-sm font-bold text-success">{message}</p>}
+        <button disabled={busy} className={primaryButton}>{busy ? "보내는 중…" : "링크 보내기"}</button>
+      </form>
+      <button type="button" onClick={onBack} className="mt-6 text-sm font-bold text-brand">로그인으로 돌아가기</button>
+    </AccountCard>
+  )
+}
+
+// The page the reset mail links to: /reset-password?token=...
+function ResetPasswordPage({ token, onDone }: { token: string; onDone: () => void }) {
+  const [password, setPassword] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState(false)
+  const [error, setError] = useState("")
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true); setError("")
+    try { await confirmPasswordReset(token, password); setDone(true) }
+    catch (e) { setError(errorMessage(e, "비밀번호를 바꾸지 못했어요.")); setBusy(false) }
+  }
+  return (
+    <AccountCard eyebrow="비밀번호 재설정" title={done ? "비밀번호를 바꿨어요" : "새 비밀번호 정하기"}>
+      {done ? (
+        <>
+          <p className="mt-2 text-sm text-muted">새 비밀번호로 로그인해 주세요. 다른 기기의 로그인은 모두 풀렸어요.</p>
+          <button onClick={onDone} className={`${primaryButton} mt-6`}>로그인하러 가기</button>
+        </>
+      ) : !token ? (
+        <>
+          <p role="alert" className="mt-2 text-sm font-bold text-danger">링크가 올바르지 않아요. 메일의 링크를 다시 눌러 주세요.</p>
+          <button onClick={onDone} className={`${primaryButton} mt-6`}>로그인으로</button>
+        </>
+      ) : (
+        <form className="mt-6 space-y-4" onSubmit={submit}>
+          <input required type="password" minLength={8} value={password} onChange={e => setPassword(e.target.value)} autoComplete="new-password" placeholder="8자 이상 입력해 주세요" aria-label="새 비밀번호" className={fieldClass} />
+          {error && <p role="alert" className="text-sm font-bold text-danger">{error}</p>}
+          <button disabled={busy} className={primaryButton}>{busy ? "바꾸는 중…" : "비밀번호 바꾸기"}</button>
+        </form>
+      )}
+    </AccountCard>
+  )
+}
+
+function ProfilePage({ onNameChange, onWithdrawn }: { onNameChange: (name: string) => void; onWithdrawn: () => void }) {
+  const [profile, setProfile] = useState<Profile | null>(null)
+  const [loadError, setLoadError] = useState("")
+  const [reload, setReload] = useState(0)
+  const [form, setForm] = useState({ name: "", contactHours: "", bio: "" })
+  const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [saveError, setSaveError] = useState("")
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoadError("")
+    fetchProfile(controller.signal)
+      .then(p => { if (controller.signal.aborted) return; setProfile(p); setForm({ name: p.name, contactHours: p.contactHours, bio: p.bio }) })
+      .catch(e => { if (!controller.signal.aborted) setLoadError(errorMessage(e, "프로필을 불러오지 못했어요.")) })
+    return () => controller.abort()
+  }, [reload])
+  if (!profile) return (
+    <div className="mx-auto max-w-profile px-5 py-9">
+      <p role={loadError ? "alert" : "status"} className="text-sm text-muted">{loadError || "프로필을 불러오는 중이에요…"}</p>
+      {loadError && <button onClick={() => setReload(v => v + 1)} className="mt-4 rounded-xl bg-brand px-5 py-3 text-sm font-bold text-white">다시 시도</button>}
+    </div>
+  )
+  const changed = form.name.trim() !== profile.name || form.contactHours.trim() !== profile.contactHours || form.bio.trim() !== profile.bio
+  const save = async (event: FormEvent) => {
+    event.preventDefault()
+    if (saving || !changed) return
+    setSaving(true); setSaveError("")
+    try {
+      const next = await updateProfile({ name: form.name.trim(), contact_hours: form.contactHours.trim(), bio: form.bio.trim() })
+      setProfile(next); setForm({ name: next.name, contactHours: next.contactHours, bio: next.bio })
+      onNameChange(next.name)
+      setSaved(true); window.setTimeout(() => setSaved(false), 2000)
+    } catch (e) { setSaveError(errorMessage(e, "저장하지 못했어요. 다시 시도해 주세요.")) }
+    setSaving(false)
+  }
   return (
     <div className="mx-auto max-w-profile px-5 py-7 md:px-8 md:py-9">
       <div>
         <p className="mb-2 text-sm font-bold text-brand">MY PROFILE</p>
-        <h1 className="text-3xl font-extrabold tracking-tight text-ink md:text-4xl">
-          내 프로필
-        </h1>
-        <p className="mt-2 text-sm font-medium text-muted md:text-base">
-          팀원에게 보여지는 정보와 나의 협업 방식을 관리하세요.
-        </p>
+        <h1 className="text-3xl font-extrabold tracking-tight text-ink md:text-4xl">내 프로필</h1>
+        <p className="mt-2 text-sm font-medium text-muted md:text-base">팀원에게 보여지는 정보와 나의 협업 방식을 관리하세요.</p>
       </div>
 
       <div className="mt-7 grid gap-5 lg:grid-cols-profile">
-        <aside className="rounded-card border border-line bg-white p-6 text-center shadow-card">
-          <div className="relative mx-auto w-fit">
-            <div className="grid size-profile-avatar place-items-center rounded-profile bg-avatar-blue text-3xl font-extrabold text-avatar-blue-text">
-              {name.slice(0, 1) || "나"}
-            </div>
-            <button className="absolute -bottom-1 -right-1 grid size-9 place-items-center rounded-xl border-4 border-white bg-brand text-white">
-              <Icon name="upload" className="size-3.5" />
-            </button>
+        <aside className="rounded-card border border-line bg-white p-6 text-center shadow-card lg:self-start">
+          <div className="mx-auto grid size-profile-avatar place-items-center rounded-profile bg-avatar-blue text-3xl font-extrabold text-avatar-blue-text">
+            {profile.name.slice(0, 1) || "나"}
           </div>
-          <h2 className="mt-5 text-xl font-extrabold text-ink">{name}</h2>
-          <p className="mt-1 text-sm text-muted">{email}</p>
-          <span className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-success-soft px-3 py-1.5 text-xs font-bold text-success">
-            <span className="size-2 rounded-full bg-success" /> 활동 중
-          </span>
+          <h2 className="mt-5 text-xl font-extrabold text-ink">{profile.name}</h2>
+          <p className="mt-1 text-sm text-muted">{profile.email}</p>
+          {profile.contactHours && <p className="mt-3 text-xs font-bold text-muted">연락 가능: {profile.contactHours}</p>}
           <div className="mt-6 border-t border-line pt-5">
-            <div>
-              <p className="text-xl font-extrabold text-ink">24</p>
-              <p className="mt-1 text-xs text-muted">완료한 작업</p>
-            </div>
-
+            <p className="text-xl font-extrabold text-ink">{profile.completedTaskCount}</p>
+            <p className="mt-1 text-xs text-muted">완료한 작업</p>
           </div>
         </aside>
 
-        <section className="rounded-card border border-line bg-white p-5 shadow-card md:p-7">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-lg font-extrabold text-ink">기본 정보</h2>
-              <p className="mt-1 text-sm text-muted">
-                팀원들이 나를 이해하는 데 도움이 돼요.
-              </p>
+        <div className="grid gap-5">
+          <section className="rounded-card border border-line bg-white p-5 shadow-card md:p-7">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-extrabold text-ink">기본 정보</h2>
+                <p className="mt-1 text-sm text-muted">팀원들이 나를 이해하는 데 도움이 돼요.</p>
+              </div>
+              {saved && <span role="status" className="rounded-full bg-success-soft px-3 py-1.5 text-xs font-bold text-success">저장 완료</span>}
             </div>
-            {saved && (
-              <span className="rounded-full bg-success-soft px-3 py-1.5 text-xs font-bold text-success">
-                저장 완료
-              </span>
-            )}
-          </div>
-          <form
-            className="mt-6 grid gap-5 md:grid-cols-2"
-            onSubmit={(event) => {
-              event.preventDefault()
-
-              setSaved(true)
-
-              window.setTimeout(() => setSaved(false), 2000)
-            }}
-          >
-            {/* 이름·이메일은 서버의 회원 정보. 바꾸는 API가 아직 없어서 읽기 전용 */}
-            {([
-              ["이름", name, true],
-
-              ["이메일", email, true],
-
-              ["연락 가능 시간", "평일 10:00 - 22:00", false],
-            ] as const).map(([label, value, readOnly]) => (
-              <label key={label} className="block">
-                <span className="mb-2 block text-sm font-bold text-ink">
-                  {label}
-                </span>
-                <input
-                  defaultValue={value}
-                  readOnly={readOnly}
-                  className="w-full rounded-xl border border-line bg-white px-4 py-3 text-sm text-ink outline-none read-only:bg-surface read-only:text-muted focus:border-brand focus:ring-4 focus:ring-brand-soft"
-                />
+            <form className="mt-6 grid gap-5 md:grid-cols-2" onSubmit={save}>
+              <label className="block">
+                <span className="mb-2 block text-sm font-bold text-ink">이름</span>
+                <input required maxLength={50} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} className={fieldClass} />
               </label>
-            ))}
-            <label className="block md:col-span-2">
-              <span className="mb-2 block text-sm font-bold text-ink">
-                한 줄 소개
-              </span>
-              <textarea
-                defaultValue="빠른 공유와 솔직한 피드백을 좋아해요. 막히는 일이 있다면 편하게 알려주세요!"
-                rows={3}
-                className="w-full resize-none rounded-xl border border-line bg-white px-4 py-3 text-sm leading-relaxed text-ink outline-none focus:border-brand focus:ring-4 focus:ring-brand-soft"
-              />
-            </label>
-            <div className="flex justify-end md:col-span-2">
-              <button className="flex items-center gap-2 rounded-xl bg-brand px-5 py-3 text-sm font-extrabold text-white hover:bg-brand-hover">
-                <Icon name="check" className="size-4" /> 변경사항 저장
-              </button>
-            </div>
-          </form>
-        </section>
+              <label className="block">
+                <span className="mb-2 block text-sm font-bold text-ink">이메일</span>
+                <input readOnly value={profile.email} className={`${fieldClass} bg-surface text-muted`} />
+              </label>
+              <label className="block md:col-span-2">
+                <span className="mb-2 block text-sm font-bold text-ink">연락 가능 시간</span>
+                <input maxLength={50} value={form.contactHours} onChange={e => setForm({ ...form, contactHours: e.target.value })} placeholder="예: 평일 10:00 - 22:00" className={fieldClass} />
+              </label>
+              <label className="block md:col-span-2">
+                <span className="mb-2 block text-sm font-bold text-ink">한 줄 소개</span>
+                <textarea maxLength={200} rows={3} value={form.bio} onChange={e => setForm({ ...form, bio: e.target.value })} placeholder="예: 빠른 공유와 솔직한 피드백을 좋아해요." className={`${fieldClass} resize-none leading-relaxed`} />
+              </label>
+              {saveError && <p role="alert" className="text-sm font-bold text-danger md:col-span-2">{saveError}</p>}
+              <div className="flex justify-end md:col-span-2">
+                <button disabled={saving || !changed} className="flex items-center gap-2 rounded-xl bg-brand px-5 py-3 text-sm font-extrabold text-white hover:bg-brand-hover disabled:opacity-50">
+                  <Icon name="check" className="size-4" /> {saving ? "저장 중…" : "변경사항 저장"}
+                </button>
+              </div>
+            </form>
+          </section>
+          <PasswordSection />
+          <WithdrawSection onWithdrawn={onWithdrawn} />
+        </div>
       </div>
     </div>
+  )
+}
+
+function PasswordSection() {
+  const [current, setCurrent] = useState("")
+  const [next, setNext] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState("")
+  const [error, setError] = useState("")
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true); setError(""); setMessage("")
+    try { await changePassword(current, next); setCurrent(""); setNext(""); setMessage("비밀번호를 바꿨어요. 다른 기기는 로그아웃됐어요.") }
+    catch (e) { setError(errorMessage(e, "비밀번호를 바꾸지 못했어요.")) }
+    setBusy(false)
+  }
+  return (
+    <section className="rounded-card border border-line bg-white p-5 shadow-card md:p-7">
+      <h2 className="text-lg font-extrabold text-ink">비밀번호 바꾸기</h2>
+      <form className="mt-5 grid gap-4 md:grid-cols-2" onSubmit={submit}>
+        <input required type="password" value={current} onChange={e => setCurrent(e.target.value)} autoComplete="current-password" placeholder="지금 비밀번호" aria-label="지금 비밀번호" className={fieldClass} />
+        <input required type="password" minLength={8} value={next} onChange={e => setNext(e.target.value)} autoComplete="new-password" placeholder="새 비밀번호 (8자 이상)" aria-label="새 비밀번호" className={fieldClass} />
+        {error && <p role="alert" className="text-sm font-bold text-danger md:col-span-2">{error}</p>}
+        {message && <p role="status" className="text-sm font-bold text-success md:col-span-2">{message}</p>}
+        <div className="flex justify-end md:col-span-2">
+          <button disabled={busy} className="rounded-xl border border-line px-5 py-3 text-sm font-extrabold text-ink hover:bg-surface disabled:opacity-50">{busy ? "바꾸는 중…" : "비밀번호 바꾸기"}</button>
+        </div>
+      </form>
+    </section>
+  )
+}
+
+function WithdrawSection({ onWithdrawn }: { onWithdrawn: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [password, setPassword] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true); setError("")
+    try { await withdraw(password); onWithdrawn() }
+    catch (e) { setError(errorMessage(e, "탈퇴하지 못했어요.")); setBusy(false) }
+  }
+  return (
+    <section className="rounded-card border border-line bg-white p-5 shadow-card md:p-7">
+      <h2 className="text-lg font-extrabold text-ink">회원 탈퇴</h2>
+      <p className="mt-1 text-sm text-muted">모든 프로젝트에서 나가고 다시 로그인할 수 없어요. 내가 쓴 작업·댓글 기록은 팀에 남아요. 조장이면 먼저 조장을 넘겨야 해요.</p>
+      {!open ? (
+        <button onClick={() => setOpen(true)} className="mt-4 text-sm font-bold text-danger">탈퇴하기…</button>
+      ) : (
+        <form className="mt-4 flex flex-wrap items-start gap-3" onSubmit={submit}>
+          <input required type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" placeholder="비밀번호 확인" aria-label="탈퇴 비밀번호 확인" className={`${fieldClass} max-w-xs`} />
+          <button disabled={busy} className="rounded-xl bg-danger px-5 py-3 text-sm font-extrabold text-white disabled:opacity-50">{busy ? "처리 중…" : "탈퇴"}</button>
+          <button type="button" onClick={() => { setOpen(false); setPassword(""); setError("") }} className="px-2 py-3 text-sm text-muted">취소</button>
+          {error && <p role="alert" className="w-full text-sm font-bold text-danger">{error}</p>}
+        </form>
+      )}
+    </section>
   )
 }
 
@@ -858,6 +1030,7 @@ function ProjectWorkspace({
   onSelect,
   onHome,
   onLogout,
+  onNameChange,
   screen, setScreen, taskId,
 }: {
   screen: Screen
@@ -871,6 +1044,7 @@ function ProjectWorkspace({
   onSelect: (project: Project) => void
   onHome: () => void
   onLogout: () => void
+  onNameChange: (name: string) => void
 }) {
   const [inviteOpen, setInviteOpen] = useState(false)
 
@@ -1112,7 +1286,7 @@ function ProjectWorkspace({
         {screen === "files" && (
           <FilesPage files={files} onUpload={handleUpload} />
         )}
-        {screen === "profile" && <ProfilePage name={userName} email={email} />}
+        {screen === "profile" && <ProfilePage onNameChange={onNameChange} onWithdrawn={onLogout} />}
       </main>
     </div>
   )
@@ -1190,6 +1364,8 @@ function App() {
   const [email, setEmail] = useState(demoMode ? demoEmail : "")
   const [userName, setUserName] = useState(demoMode ? "김민준" : "")
   const [userId, setUserId] = useState(demoMode ? "1" : "")
+  // false right after signup until the mailed code is entered; the server blocks projects until then
+  const [verified, setVerified] = useState(true)
   const [authView, setAuthView] = useState<AuthView>("login")
   const [projects, setProjects] = useState<Project[]>([])
   const [loading, setLoading] = useState(true)
@@ -1211,7 +1387,7 @@ function App() {
     fetchMe(controller.signal)
       .then(me => {
         if (controller.signal.aborted) return
-        setEmail(me.email); setUserName(me.name); setUserId(me.id)
+        setEmail(me.email); setUserName(me.name); setUserId(me.id); setVerified(me.emailVerified)
         setRestoring(false)
       })
       .catch(error => {
@@ -1224,7 +1400,7 @@ function App() {
   }, [restoring, restoreAttempt])
   useEffect(() => {
     if (restoring) return
-    if (!email && path !== "/login") navigate(`/login?returnTo=${encodeURIComponent(path === "/" ? "/projects" : path + route.search)}`, true)
+    if (!email && path !== "/login" && path !== "/reset-password") navigate(`/login?returnTo=${encodeURIComponent(path === "/" ? "/projects" : path + route.search)}`, true)
     if (email && (path === "/" || path === "/login")) navigate(returnPath(route.searchParams.get("returnTo")), true)
   }, [email, path, route.search, restoring])
   useEffect(() => {
@@ -1233,12 +1409,12 @@ function App() {
     return () => window.removeEventListener("auth-expired", expired)
   }, [])
   useEffect(() => {
-    if (!email) return
+    if (!email || !verified) return
     const controller = new AbortController()
     setLoading(true); setError("")
     listProjects(controller.signal).then(value => { if (!controller.signal.aborted) setProjects(value) }).catch(error => { if (!controller.signal.aborted) setError(error.message) }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [email, retry])
+  }, [email, verified, retry])
   // The project list has no members or invite code, so load the detail of the opened project and merge it in
   const routeProjectId = (() => { const m = path.match(/^\/projects\/([^/]+)/); try { return m ? decodeURIComponent(m[1]) : "" } catch { return "" } })()
   useEffect(() => {
@@ -1268,8 +1444,13 @@ function App() {
       </div>
     </main>
   )
-  if (!email) return <AuthPage view={authView} onChangeView={setAuthView} onSuccess={user => { setLoading(true); setEmail(user.email); setUserName(user.name); setUserId(user.id) }} />
-  const logout = () => { setEmail(""); setUserName(""); setUserId(""); setProjects([]); setAccessToken(null); setAuthView("login"); navigate("/login", true) }
+  const clearSession = () => { setEmail(""); setUserName(""); setUserId(""); setProjects([]); setVerified(true); setAccessToken(null); setAuthView("login"); navigate("/login", true) }
+  // Server logout ends every device's session; the local state is cleared right away either way
+  const logout = () => { void logoutEverywhere(); clearSession() }
+  if (path === "/reset-password") return <ResetPasswordPage token={route.searchParams.get("token") || ""} onDone={() => { if (email) logout(); else navigate("/login", true) }} />
+  if (!email && authView === "forgot") return <ForgotPasswordPage onBack={() => setAuthView("login")} />
+  if (!email) return <AuthPage view={authView} onChangeView={setAuthView} onSuccess={user => { setLoading(true); setEmail(user.email); setUserName(user.name); setUserId(user.id); setVerified(user.emailVerified) }} />
+  if (!verified) return <VerifyEmailPage email={email} onVerified={() => setVerified(true)} onLogout={logout} />
   const open = (project: Project) => navigate(`/projects/${encodeURIComponent(project.id)}`)
   const home = () => navigate("/projects")
   if (loading || error) return <main className="min-h-screen bg-canvas p-8 text-ink"><div className="mx-auto max-w-lg rounded-card border border-line bg-white p-8"><p role={error ? "alert" : "status"}>{error || "프로젝트를 불러오는 중이에요…"}</p>{error && <button onClick={() => setRetry(value => value + 1)} className="mt-4 rounded-xl bg-brand px-5 py-3 text-white">다시 시도</button>}<button onClick={logout} className="ml-4 text-sm text-muted">로그아웃</button></div></main>
@@ -1289,7 +1470,7 @@ function App() {
         : <span>팀원·초대 코드를 불러오는 중이에요…</span>}
     </div>
   )
-  return <>{detailNotice}<ProjectWorkspace key={project.id} email={email} userName={userName} userId={userId} project={project} projects={projects} onSelect={open} onHome={home} onLogout={logout} screen={screen} taskId={match[3]} setScreen={screen => navigate(`/projects/${encodeURIComponent(project.id)}${screen === "dashboard" ? "" : screen === "plan" ? "" : `/${screen}`}`)} /></>
+  return <>{detailNotice}<ProjectWorkspace key={project.id} email={email} userName={userName} userId={userId} project={project} projects={projects} onSelect={open} onHome={home} onLogout={logout} onNameChange={setUserName} screen={screen} taskId={match[3]} setScreen={screen => navigate(`/projects/${encodeURIComponent(project.id)}${screen === "dashboard" ? "" : screen === "plan" ? "" : `/${screen}`}`)} /></>
 }
 
 export default App

@@ -52,6 +52,16 @@ def send_email(to: str, subject: str, body: str) -> None:
     logger.info("메일 보냄: %s | %s", to, subject)
 
 
+def send_verification_email(to: str, code: str, expire_minutes: int) -> None:
+    send_email(
+        to,
+        f"[팀플 도구] 이메일 인증 코드 {code}",
+        f"인증 코드: {code}\n\n"
+        f"가입 화면에 이 6자리 코드를 입력해 주세요. 코드는 {expire_minutes}분 동안 쓸 수 있어요.\n"
+        "직접 가입하지 않았다면 이 메일은 무시해도 돼요.",
+    )
+
+
 def send_password_reset_email(to: str, reset_link: str, expire_minutes: int) -> None:
     send_email(
         to,

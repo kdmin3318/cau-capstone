@@ -60,26 +60,55 @@
 
 ---
 
-## 1. 회원 (로그인 PR #2)
+## 1. 회원 (로그인 PR #2, 계정 관리 11/09)
 
 ### POST `/api/auth/signup` — 회원가입
 요청 `{ "email": "a@b.com", "password": "8자 이상", "name": "문준호" }`
-응답 201 — 가입하면 바로 로그인 상태
+응답 201 — 가입하면 바로 로그인 상태 + **6자리 인증 코드를 메일로 보냄**
 ```json
 { "access_token": "eyJ...", "token_type": "bearer", "expires_in": 86400,
-  "user": { "id": 1, "email": "a@b.com", "name": "문준호", "role": "STUDENT", "created_at": "..." } }
+  "user": { "id": 1, "email": "a@b.com", "name": "문준호", "role": "STUDENT",
+            "email_verified": false, "contact_hours": null, "bio": null,
+            "llm_consent_at": null, "created_at": "...", "completed_task_count": null } }
 ```
 에러: 409 `EMAIL_TAKEN`, 422. 탈퇴한 계정의 이메일로는 다시 가입할 수 있어요 (10/12 회의).
+- **`email_verified: false`인 동안은 프로젝트 만들기·참여·들어가기가 403 `EMAIL_NOT_VERIFIED`** → 화면은 인증 코드 입력 화면을 띄우면 됨
+- 남의 이메일로 가입만 해 두고 인증하지 않은 계정은, 인증 유효 시간(30분)이 지나면 진짜 주인이 같은 이메일로 다시 가입할 수 있어요
+- 메일 서버 문제로 코드 발송이 실패해도 가입은 됨 → '코드 다시 받기'
+- 내 컴퓨터(`EMAIL_BACKEND=console`)에서는 코드가 **백엔드 터미널 로그**에 찍혀요. 귀찮으면 `.env`에 `REQUIRE_EMAIL_VERIFICATION=false`
+
+### POST `/api/auth/email-verification/confirm` — 이메일 인증 (로그인 필요)
+요청 `{ "code": "123456" }` → 응답 200 (내 정보, `email_verified: true`). 이미 인증됐으면 그대로 200
+에러: 400 `CODE_INVALID` (메시지에 남은 횟수) / 400 `CODE_EXPIRED` (30분 지남 또는 5번 틀림 → 다시 받기), 422 (숫자 6자리 아님)
+
+### POST `/api/auth/email-verification/resend` — 인증 코드 다시 받기 (로그인 필요)
+응답 200 `{ "message" }`. 예전 코드는 무효. 에러: 429 `TOO_SOON` (60초에 한 번, 메시지에 남은 초), 409 `ALREADY_VERIFIED`
 
 ### POST `/api/auth/login` — 로그인
-요청 `{ "email", "password" }` → 응답 200 (가입 응답과 같음). 에러: 401 `INVALID_CREDENTIALS`
+요청 `{ "email", "password" }` → 응답 200 (가입 응답과 같음). 에러: 401 `INVALID_CREDENTIALS`,
+429 `LOGIN_LOCKED` (같은 계정에 **5번 연속 틀리면 10분 동안** 막힘. 메시지에 남은 분. 비밀번호 재설정은 가능)
 
-### POST `/api/auth/logout` — 로그아웃
-응답 204. 프론트는 들고 있던 토큰을 지우면 됩니다.
+### POST `/api/auth/logout` — 로그아웃 (모든 기기)
+응답 204. 지금까지 발급한 토큰이 **모두 무효**가 돼요(다른 기기도 로그아웃). 프론트는 응답과 상관없이 토큰을 지우면 됨.
 
-### GET `/api/users/me` — 내 정보
-응답 200 `{ "id", "email", "name", "role", "llm_consent_at", "created_at" }`
-`llm_consent_at`: 외부 AI 전송에 동의한 시각. `null`이면 동의 안 함
+### GET `/api/users/me` — 내 정보 (프로필 화면)
+응답 200 `{ "id", "email", "name", "role", "email_verified", "contact_hours", "bio", "llm_consent_at", "created_at", "completed_task_count" }`
+- `contact_hours`: 연락 가능 시간 (예: "평일 10:00 - 22:00"), `bio`: 한 줄 소개. 안 적었으면 `null`
+- `completed_task_count`: 프로필의 '완료한 작업'. 내가 담당 중인 작업 중 제출·완료된 것 (지운 작업 제외)
+- `llm_consent_at`: 외부 AI 전송에 동의한 시각. `null`이면 동의 안 함
+
+### PATCH `/api/users/me` — 내 프로필 수정 (바꿀 칸만)
+요청 예 `{ "name": "김서연", "contact_hours": "평일 10:00 - 22:00", "bio": "빠른 공유 좋아해요" }` → 응답 200 (내 정보)
+- 보낸 칸만 바뀜. `contact_hours`·`bio`에 `""`를 보내면 지워짐. 이름은 1~50자, 연락 시간 50자, 소개 200자까지
+- 이메일은 못 바꿈
+
+### PUT `/api/users/me/password` — 비밀번호 바꾸기 (로그인 상태)
+요청 `{ "current_password", "new_password" }` → 응답 200 **새 토큰** (로그인 응답과 같은 모양). 프론트는 새 토큰으로 바꿔 끼우기. 다른 기기는 로그아웃.
+에러: 400 `WRONG_PASSWORD`, 422 (새 비밀번호 규칙은 가입과 같음)
+
+### DELETE `/api/users/me` — 회원 탈퇴
+요청 `{ "password" }` → 응답 204. 모든 프로젝트에서 나가고 로그인 불가. 작업·댓글·제출 기록은 팀에 남음. 혼자 쓰던 프로젝트는 같이 삭제.
+에러: 400 `WRONG_PASSWORD`, 409 `LEADER_MUST_TRANSFER` (다른 팀원이 있는 프로젝트의 조장이면 조장을 먼저 넘기기. 메시지에 프로젝트 이름)
 
 ### PUT `/api/users/me/llm-consent` — 외부 AI 전송 동의 / 철회
 요청 `{ "agree": true }` (철회는 `false`) → 응답 200 (내 정보와 같은 모양)
