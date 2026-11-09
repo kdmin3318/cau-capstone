@@ -439,6 +439,68 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 
 ---
 
+## 4-1. 알림·미제출 대응 (11/09, 중간 발표 8번 슬라이드)
+
+### 흐름 (서버가 1분마다, 마감 판정 바로 뒤)
+| 언제 | 누구에게 | 알림 `type` |
+|---|---|---|
+| 시작일 0시~마감의 **절반**이 지났는데 내용(본문·링크·파일)이 비어 있음 | 담당자 | `CHECKIN` (중간 점검) |
+| 마감 판정이 **미제출** | 담당자 (조장에게 바로 가지 않음) | `MISSED` |
+| `MISSED`에 **24시간** 답이 없고 아직 미제출 | 조장 + 작업에 `NO_RESPONSE` 표시 | `LEADER_ALERT` |
+| 담당자가 도움 요청 / 연장 요청으로 답함 | 조장 | `HELP_REQUESTED` / `EXTENSION_REQUESTED` |
+| 조장이 재배정 | 새 담당자 / 원래 담당자 | `REASSIGNED` / `REASSIGNED_AWAY` |
+
+- 같은 작업·사람·종류의 `CHECKIN`·`MISSED`·`LEADER_ALERT`는 한 번만
+- 메일도 같이 보냄 (서버 메일 설정이 있을 때). 메일이 실패해도 앱 알림은 남음
+- 배포 직후 예전 미제출 작업에 알림이 몰리지 않게, 판정된 지 2일 넘은 미제출은 건너뜀
+
+### 내 알림
+| API | 설명 |
+|---|---|
+| `GET /api/notifications?limit=30&unread_only=false` | 최신순 목록 |
+| `GET /api/notifications/unread-count` | `{unread}` (종 아이콘 숫자) |
+| `POST /api/notifications/{id}/read` | 읽음 → 204 |
+| `POST /api/notifications/read-all` | 모두 읽음 → `{unread: 0}` |
+| `POST /api/notifications/{id}/respond` | 답하기 (아래) |
+
+알림 하나
+```json
+{ "id": 7, "type": "MISSED", "message": "'회의록' 마감이 지났는데 …",
+  "project": { "id": 1, "name": "리트리버 팀" }, "task": { "id": 3, "title": "회의록", "deleted": false },
+  "actor": null, "can_respond": true, "response": null, "requested_due_date": null, "responded_at": null,
+  "read": false, "created_at": "...", "link_path": "/projects/1/tasks/3" }
+```
+- `can_respond: true`면 **진행 중 / 도움 요청 / 연장 요청** 버튼. 작업이 끝났거나 담당이 바뀌면 false
+- `link_path`: 눌렀을 때 갈 프론트 주소 (지운 작업이면 null)
+
+### POST `/api/notifications/{id}/respond`
+요청 `{ "response": "IN_PROGRESS" | "HELP" | "EXTEND", "note": "선택 (300자)", "requested_due_date": "EXTEND일 때 필수" }` → 200 알림
+- 답하면 `NO_RESPONSE` 표시가 꺼짐 (24시간 뒤에 답해도)
+- `HELP`: 작업에 `HELP_REQUESTED` 표시 + 조장 알림 (`note` 포함)
+- `EXTEND`: 원하는 마감일을 조장에게. 마감을 바꾸는 건 조장이 작업 수정에서
+- 에러: 400 `NOT_RESPONDABLE` · `DUE_DATE_REQUIRED` · `DUE_DATE_NOT_LATER` · `DUE_DATE_PAST`, 409 `ALREADY_RESPONDED` · `NO_LONGER_NEEDED`
+
+### POST `/api/projects/{id}/tasks/{task_id}/reassign` — 재배정 (조장)
+요청 `{ "from_user_id", "to_user_id" }` → 200 작업 상세
+- 원래 담당자에게 `REASSIGNED` 표시 (**영구**, 기여 기록), 새 담당자가 제출하면 `COVERED`(대신 완료) 표시
+- 원래 담당자의 `NO_RESPONSE`·`HELP_REQUESTED`는 꺼짐. 미제출 작업도 새 담당자가 바로 (늦게) 제출 가능
+- 에러: 403 `LEADER_ONLY`, 400 `SAME_PERSON` · `NOT_ASSIGNEE` · `ALREADY_ASSIGNEE`, 404 `MEMBER_NOT_FOUND`, 409 `ALREADY_SUBMITTED`
+
+### GET `/api/projects/{id}/attention` — 조장이 볼 것 (조장 화면의 띠)
+조장이 아니면 `[]`
+```json
+[ { "kind": "NO_RESPONSE", "task": { "id": 3, "title": "회의록", "deleted": false },
+    "user": { "user_id": 2, "name": "서연" }, "since": "...", "flag_id": 11,
+    "requested_due_date": null, "note": null } ]
+```
+- `kind`: `NO_RESPONSE`(24시간 응답 없음) · `HELP_REQUESTED`(`note`에 요청 메모) · `EXTENSION_REQUESTED`(`requested_due_date`)
+- 사라지는 때: 담당자가 답함·제출, 재배정, 조장이 '확인했어요', 연장 요청은 마감을 그 날짜 이후로 바꾸면
+
+### POST `/api/projects/{id}/attention/{flag_id}/dismiss` — '확인했어요' (조장)
+`NO_RESPONSE`·`HELP_REQUESTED`를 띠에서 내림 → 204
+
+---
+
 ## 5. 아직 정하지 않은 것 (기본값으로 구현해 둠)
 
 | 항목 | 지금 구현 | 바꾸려면 |

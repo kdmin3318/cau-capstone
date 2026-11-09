@@ -339,6 +339,10 @@ def submit_task(db: Session, ctx: ProjectContext, task_id: int) -> Task:
         task_state.add_late_flag(db, task, source_id=sub.id, created_by=me)
         if task.judged_at is None:
             task.judged_at = now
+    # 재배정받은 사람이 제출하면 '대신 완료' 기록, 내 도움 요청·응답 없음 표시는 정리
+    from app.services.notifications import mark_covered_on_submit
+
+    mark_covered_on_submit(db, task, me)
     # 조건이 맞으면 AI 판정을 걸어 두고, 이 요청 안에서 바로 확인 (늦거나 실패하면 '제출됨' 그대로)
     ev = ai_check.queue_judgment(db, task, sub, now)
     db.commit()
