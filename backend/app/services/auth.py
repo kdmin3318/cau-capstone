@@ -337,6 +337,9 @@ def confirm_password_reset(db: Session, *, token: str, new_password: str) -> Non
     user.password_hash = hash_password(new_password)
     # 예전에 로그인해 둔 기기는 모두 로그아웃됩니다.
     user.token_version += 1
+    # 잠금 안내가 '비밀번호를 재설정해 주세요'라서 재설정하면 바로 로그인되게 (메일함 주인만 할 수 있어 안전)
+    user.failed_login_count = 0
+    user.locked_until = None
     reset.used_at = now
     db.commit()
 

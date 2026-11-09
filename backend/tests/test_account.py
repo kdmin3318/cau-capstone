@@ -266,3 +266,19 @@ def test_withdraw_deletes_only_solo_projects(client, people, project):
     assert client.get(f"/api/projects/{project['id']}", headers=h).status_code == 200
     solo_row = client.get(f"/api/projects/{solo['id']}", headers=h)
     assert solo_row.status_code == 404
+
+
+def test_password_reset_unlocks_login(client, settings, monkeypatch, sent_emails):
+    """잠금 안내대로 비밀번호를 재설정하면 새 비밀번호로 바로 로그인 (PR #20 리뷰)."""
+    from tests.test_password_reset import CONFIRM, REQUEST, token_from
+
+    monkeypatch.setattr(settings, "LOGIN_MAX_FAILURES", 3)
+    _signup(client, email="junho@example.com")
+    for _ in range(3):
+        login(client, password="wrong-pass1")
+    assert login(client, password="password123").json()["code"] == "LOGIN_LOCKED"
+
+    client.post(REQUEST, json={"email": "junho@example.com"})
+    res = client.post(CONFIRM, json={"token": token_from(sent_emails[-1]), "new_password": "newpass1234"})
+    assert res.status_code in (200, 204), res.text
+    assert login(client, password="newpass1234").status_code == 200
