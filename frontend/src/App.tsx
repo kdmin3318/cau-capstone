@@ -12,7 +12,7 @@ import TeamPlan from "./TeamPlan"
 import ProjectHome from "./ProjectHome"
 
 import type { Project } from "./projectStore"
-import { ApiError, changePassword, deleteProject, downloadFile, leaveProject, listActivity, listTeamFiles, regenerateInviteCode, removeMember, transferLeader, updateProjectInfo, type ActivityItem, type TeamFileItem, confirmEmail, confirmPasswordReset, errorMessage, fetchMe, fetchProfile, getProject, hasAccessToken, listProjects, login, logoutEverywhere, requestPasswordReset, resendVerificationCode, setAccessToken, signup, updateProfile, withdraw, type AuthUser, type Profile } from "./api"
+import { ApiError, changePassword, deleteProject, dismissAttention, listAttention, listNotifications, markAllNotificationsRead, markNotificationRead, reassignTask, respondNotification, unreadNotificationCount, type AttentionItem, type NotificationItem, downloadFile, leaveProject, listActivity, listTeamFiles, regenerateInviteCode, removeMember, transferLeader, updateProjectInfo, type ActivityItem, type TeamFileItem, confirmEmail, confirmPasswordReset, errorMessage, fetchMe, fetchProfile, getProject, hasAccessToken, listProjects, login, logoutEverywhere, requestPasswordReset, resendVerificationCode, setAccessToken, signup, updateProfile, withdraw, type AuthUser, type Profile } from "./api"
 import { navigate, useRoute, returnPath } from "./router"
 
 
@@ -679,6 +679,134 @@ function FilesPage({ projectId, onOpenTask, onCount }: { projectId: string; onOp
   )
 }
 
+// ---- Bell: my notifications, with answer buttons for check-in / missed ----
+function NotificationBell() {
+  const [open, setOpen] = useState(false)
+  const [unread, setUnread] = useState(0)
+  const [items, setItems] = useState<NotificationItem[] | null>(null)
+  const [error, setError] = useState("")
+  const [answering, setAnswering] = useState<{ id: number; mode: "HELP" | "EXTEND" } | null>(null)
+  const [note, setNote] = useState("")
+  const [due, setDue] = useState("")
+  const refreshCount = () => { unreadNotificationCount().then(setUnread).catch(() => { /* keep last count */ }) }
+  useEffect(() => { refreshCount(); const timer = window.setInterval(refreshCount, 60_000); return () => window.clearInterval(timer) }, [])
+  const load = () => { setError(""); listNotifications().then(setItems).catch(e => setError(errorMessage(e, "알림을 불러오지 못했어요."))) }
+  const toggle = () => { const next = !open; setOpen(next); if (next) load() }
+  const go = async (n: NotificationItem) => {
+    if (!n.read) { await markNotificationRead(n.id).catch(() => undefined); refreshCount() }
+    if (n.linkPath) { setOpen(false); navigate(n.linkPath) } else load()
+  }
+  const answer = async (n: NotificationItem, response: "IN_PROGRESS" | "HELP" | "EXTEND") => {
+    setError("")
+    try {
+      const updated = await respondNotification(n.id, response, note.trim(), response === "EXTEND" ? due : undefined)
+      setItems(list => list?.map(x => x.id === n.id ? updated : x) ?? null)
+      setAnswering(null); setNote(""); setDue(""); refreshCount()
+    } catch (e) { setError(errorMessage(e, "답하지 못했어요.")) }
+  }
+  const ANSWERED: Record<string, string> = { IN_PROGRESS: "진행 중이라고 답했어요", HELP: "도움을 요청했어요", EXTEND: "연장을 요청했어요" }
+  return (
+    <div className="relative">
+      <button onClick={toggle} aria-label={unread ? `알림 ${unread}개` : "알림"} aria-expanded={open} className="relative grid size-9 place-items-center rounded-full text-muted hover:bg-surface">
+        <Icon name="bell" className="size-5" />
+        {unread > 0 && <span className="absolute -right-0.5 -top-0.5 grid min-w-[18px] place-items-center rounded-full bg-danger px-1 text-[11px] font-bold leading-[18px] text-white">{unread > 9 ? "9+" : unread}</span>}
+      </button>
+      {open && (
+        <div role="dialog" aria-label="알림" className="absolute right-0 top-11 z-50 w-[min(380px,calc(100vw-2rem))] rounded-card border border-line bg-white p-4 text-left shadow-card">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-extrabold">알림</h2>
+            <button onClick={async () => { await markAllNotificationsRead().catch(() => undefined); setUnread(0); load() }} className="text-xs font-bold text-brand">모두 읽음</button>
+          </div>
+          {error && <p role="alert" className="mt-2 text-xs font-bold text-danger">{error}</p>}
+          {!items && !error && <p className="mt-3 text-sm text-muted">불러오는 중…</p>}
+          {items?.length === 0 && <p className="mt-3 text-sm text-muted">새 알림이 없어요.</p>}
+          <ul className="mt-2 max-h-[60vh] divide-y divide-line overflow-y-auto">
+            {items?.map(n => (
+              <li key={n.id} className={`py-3 ${n.read ? "" : "bg-brand-soft/30"}`}>
+                <button onClick={() => go(n)} className="block w-full text-left">
+                  <p className="text-xs text-muted">{n.projectName} · {new Date(n.createdAt).toLocaleString("ko-KR", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</p>
+                  <p className="mt-1 text-sm leading-relaxed text-ink">{n.message}</p>
+                </button>
+                {n.response && <p className="mt-1 text-xs font-bold text-success">{ANSWERED[n.response] ?? "답했어요"}</p>}
+                {n.canRespond && (
+                  <div className="mt-2 grid gap-2">
+                    <div className="flex flex-wrap gap-2">
+                      <button onClick={() => answer(n, "IN_PROGRESS")} className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold hover:bg-surface">진행 중이에요</button>
+                      <button onClick={() => { setAnswering({ id: n.id, mode: "HELP" }); setNote("") }} className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold hover:bg-surface">도움이 필요해요</button>
+                      <button onClick={() => { setAnswering({ id: n.id, mode: "EXTEND" }); setNote("") }} className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold hover:bg-surface">연장 요청</button>
+                    </div>
+                    {answering?.id === n.id && (
+                      <form className="grid gap-2" onSubmit={e => { e.preventDefault(); void answer(n, answering.mode) }}>
+                        {answering.mode === "EXTEND" && <input required type="date" min={new Date().toISOString().slice(0, 10)} value={due} onChange={e => setDue(e.target.value)} aria-label="원하는 마감일" className={`${fieldClass} py-2`} />}
+                        <input maxLength={300} value={note} onChange={e => setNote(e.target.value)} placeholder={answering.mode === "HELP" ? "어떤 도움이 필요한지 (선택)" : "조장에게 남길 말 (선택)"} aria-label="메모" className={`${fieldClass} py-2`} />
+                        <button className="rounded-lg bg-brand px-3 py-2 text-xs font-bold text-white">{answering.mode === "HELP" ? "조장에게 도움 요청" : "조장에게 연장 요청"}</button>
+                      </form>
+                    )}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ---- Leader banner: no response for 24h, help / extension requests. Reassign right here ----
+const ATTENTION_LABEL: Record<string, string> = { NO_RESPONSE: "24시간 응답 없음", HELP_REQUESTED: "도움 요청", EXTENSION_REQUESTED: "연장 요청" }
+function AttentionBanner({ project, onOpenTask }: { project: Project; onOpenTask: (taskId: number) => void }) {
+  const [items, setItems] = useState<AttentionItem[]>([])
+  const [reload, setReload] = useState(0)
+  const [message, setMessage] = useState("")
+  const [target, setTarget] = useState<Record<string, string>>({})
+  useEffect(() => {
+    if (project.my_role !== "LEADER") return
+    const controller = new AbortController()
+    listAttention(project.id, controller.signal).then(setItems).catch(() => setItems([]))
+    return () => controller.abort()
+  }, [project.id, project.my_role, reload])
+  if (project.my_role !== "LEADER" || items.length === 0) return message ? <p role="status" className="mx-auto mt-4 max-w-dashboard px-5 text-sm font-bold text-success md:px-8">{message}</p> : null
+  const run = async (job: () => Promise<void>, done: string) => {
+    setMessage("")
+    try { await job(); setMessage(done); setReload(v => v + 1) } catch (e) { setMessage(errorMessage(e, "처리하지 못했어요.")) }
+  }
+  return (
+    <section aria-label="조장 확인 필요" className="mx-auto mt-4 max-w-dashboard px-5 md:px-8">
+      <div className="rounded-card border border-warning/40 bg-warning-soft p-4">
+        <p className="flex items-center gap-2 text-sm font-extrabold text-warning"><Icon name="warning" className="size-4" /> 확인이 필요한 작업 {items.length}개</p>
+        <ul className="mt-3 grid gap-2">
+          {items.map((a, i) => {
+            const key = `${a.kind}-${a.taskId}-${a.userId}-${i}`
+            const others = project.people.filter(p => p.id !== a.userId)
+            return (
+              <li key={key} className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 text-sm">
+                <span className="rounded-full bg-warning-soft px-2 py-0.5 text-xs font-bold text-warning">{ATTENTION_LABEL[a.kind] ?? a.kind}</span>
+                <button onClick={() => onOpenTask(a.taskId)} className="font-bold hover:underline">{a.taskTitle}</button>
+                <span className="text-muted">· {a.userName}{a.requestedDueDate ? ` · ${a.requestedDueDate}까지 원함` : ""}{a.note ? ` · "${a.note}"` : ""}</span>
+                <span className="ml-auto flex flex-wrap items-center gap-2">
+                  {a.kind !== "EXTENSION_REQUESTED" && others.length > 0 && (
+                    <>
+                      <select value={target[key] ?? ""} onChange={e => setTarget({ ...target, [key]: e.target.value })} aria-label="재배정할 팀원" className="rounded-lg border border-line px-2 py-1 text-xs">
+                        <option value="">재배정할 팀원</option>
+                        {others.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                      </select>
+                      <button disabled={!target[key]} onClick={() => void run(() => reassignTask(project.id, a.taskId, a.userId, target[key]), "재배정했어요. 새 담당자에게 알림이 갔어요.")} className="rounded-lg bg-brand px-3 py-1 text-xs font-bold text-white disabled:opacity-40">재배정</button>
+                    </>
+                  )}
+                  {a.kind === "EXTENSION_REQUESTED" && <button onClick={() => onOpenTask(a.taskId)} className="rounded-lg border border-line px-3 py-1 text-xs font-bold">마감 바꾸러 가기</button>}
+                  {a.flagId !== null && <button onClick={() => void run(() => dismissAttention(project.id, a.flagId as number), "확인 처리했어요.")} className="rounded-lg border border-line px-3 py-1 text-xs font-bold">확인했어요</button>}
+                </span>
+              </li>
+            )
+          })}
+        </ul>
+        {message && <p role="status" className="mt-2 text-xs font-bold text-ink">{message}</p>}
+      </div>
+    </section>
+  )
+}
+
 const ACTIVITY_TEXT: Record<string, (a: ActivityItem) => string> = {
   TASK_CREATED: a => `작업 "${a.taskTitle}"을(를) 추가했어요`,
   STATUS_CHANGED: a => `"${a.taskTitle}" 상태가 ${STATUS_LABEL[String(a.detail.to)] || String(a.detail.to)}(으)로 바뀌었어요`,
@@ -1135,10 +1263,12 @@ function ProjectWorkspace({
           <span className="workspace-project-name">{project.name}</span>
           <div className="document-nav-tools">
             <label className="document-search"><span className="sr-only">팀원 또는 작업 검색</span><Icon name="search" className="size-4"/><input placeholder="팀원 또는 작업 검색" /></label>
+            <NotificationBell />
             <button className="document-invite" onClick={() => { setCopyStatus(""); setInviteOpen(true) }}>팀원 초대</button>
             <button className="document-avatar" aria-label="내 프로필 열기" onClick={() => setScreen("profile")}>{userName.slice(0, 1) || "나"}</button>
           </div>
         </header>
+        <AttentionBanner project={project} onOpenTask={openTask} />
         {screen === "dashboard" && (
           <div className="mx-auto max-w-dashboard px-5 py-7 md:px-8 md:py-9">
             <p className="text-sm font-bold text-brand">PROJECT HOME</p>
