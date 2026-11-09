@@ -198,3 +198,19 @@ def test_recent_activity(client, people, project):
     more = client.get(f"{_p(project)}/activity", params={"limit": 2, "before": page[-1]["at"]}, headers=s.headers).json()
     assert len(page) == 2 and all(m["at"] < page[-1]["at"] for m in more)
     assert client.get(f"{_p(project)}/activity", headers=people["outsider"].headers).status_code == 403
+
+
+def test_withdraw_releases_open_tasks(client, people, project, db):
+    """탈퇴해도 끝나지 않은 작업의 담당이 빠짐 → 마감이 지나도 미제출 판정 안 됨 (PR #21 리뷰)."""
+    from app.services.judgment import run_judgment_cycle
+
+    s = people["seoyeon"]
+    t = _task(client, project, people["minjun"], [s.id], "서연 혼자")
+    assert client.request("DELETE", "/api/users/me", json={"password": "password123"}, headers=s.headers).status_code == 204
+
+    detail = client.get(f"{_p(project)}/tasks/{t['id']}", headers=people["minjun"].headers).json()
+    assert detail["assignees"] == []
+    reason = db.execute(text("SELECT end_reason FROM task_assignees WHERE task_id = :t"), {"t": t["id"]}).scalar()
+    assert reason == "MEMBER_LEFT"
+    run_judgment_cycle(now=datetime.fromisoformat(t["due_at"]) + timedelta(minutes=1))
+    assert client.get(f"{_p(project)}/tasks/{t['id']}", headers=people["minjun"].headers).json()["status"] == "NOT_STARTED"

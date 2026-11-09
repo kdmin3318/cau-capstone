@@ -1255,7 +1255,6 @@ function ProjectWorkspace({
           <TeamPlan
             projectId={project.id}
             projectName={project.name}
-            onLogout={onLogout}
             people={project.people}
             onInvite={() => { setCopyStatus(""); setInviteOpen(true) }}
             members={project.members}
