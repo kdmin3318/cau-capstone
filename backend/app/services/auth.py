@@ -262,8 +262,11 @@ def withdraw(db: Session, user: User, *, password: str) -> None:
     # 안 빼면 탈퇴한 사람이 혼자 맡던 작업이 마감 때 미제출이 되고 팀원은 손댈 수 없음 (PR #21 리뷰)
     from app.services.team_admin import end_open_assignments
 
+    from app.services.notifications import notify_unassigned
+
     for team_id in db.scalars(my_teams.where(TeamMember.team_id.in_(others))).all():
-        end_open_assignments(db, team_id, user.id, reason="MEMBER_LEFT", actor_id=user.id)
+        released = end_open_assignments(db, team_id, user.id, reason="MEMBER_LEFT", actor_id=user.id)
+        notify_unassigned(db, released, who_id=user.id, why="탈퇴해서")
     db.execute(
         update(TeamMember)
         .where(TeamMember.user_id == user.id, TeamMember.left_at.is_(None))

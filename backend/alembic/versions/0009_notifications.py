@@ -17,7 +17,7 @@ down_revision: str | None = '0008'
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-TYPES = "('CHECKIN', 'MISSED', 'LEADER_ALERT', 'HELP_REQUESTED', 'EXTENSION_REQUESTED', 'REASSIGNED', 'REASSIGNED_AWAY')"
+TYPES = "('CHECKIN', 'MISSED', 'LEADER_ALERT', 'HELP_REQUESTED', 'EXTENSION_REQUESTED', 'REASSIGNED', 'REASSIGNED_AWAY', 'UNASSIGNED')"
 
 
 def upgrade() -> None:

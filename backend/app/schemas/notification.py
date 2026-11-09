@@ -16,7 +16,8 @@ class NotificationOut(BaseModel):
     id: int
     type: str = Field(
         description="CHECKIN(중간 점검) · MISSED(미제출) · LEADER_ALERT(24시간 응답 없음, 조장에게) · "
-        "HELP_REQUESTED · EXTENSION_REQUESTED(조장에게) · REASSIGNED(새로 맡음) · REASSIGNED_AWAY(담당 바뀜)"
+        "HELP_REQUESTED · EXTENSION_REQUESTED(조장에게) · REASSIGNED(새로 맡음) · REASSIGNED_AWAY(담당 바뀜) · "
+        "UNASSIGNED(팀원이 나가거나 탈퇴해서 담당자 없음, 조장에게)"
     )
     message: str
     project: ProjectBrief
@@ -53,9 +54,9 @@ class ReassignRequest(RequestModel):
 
 
 class AttentionOut(BaseModel):
-    kind: str = Field(description="NO_RESPONSE(24시간 응답 없음) · HELP_REQUESTED · EXTENSION_REQUESTED")
+    kind: str = Field(description="NO_RESPONSE(24시간 응답 없음) · HELP_REQUESTED · EXTENSION_REQUESTED · NO_ASSIGNEE(담당자 없음)")
     task: TaskBrief
-    user: PersonBrief
+    user: PersonBrief | None = Field(description="그 담당자. NO_ASSIGNEE면 마지막 담당자(없으면 null)")
     since: datetime
     flag_id: int | None = Field(description="NO_RESPONSE·HELP_REQUESTED일 때 '확인했어요'(dismiss)에 쓰는 id")
     requested_due_date: date | None

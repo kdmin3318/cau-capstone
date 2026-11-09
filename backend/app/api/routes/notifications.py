@@ -124,19 +124,22 @@ def reassign(project_id: int, task_id: int, body: ReassignRequest, ctx: Project,
 @router.get(
     "/projects/{project_id}/attention",
     response_model=list[AttentionOut],
-    summary="조장이 볼 것 (띠): 24시간 응답 없음 · 도움 요청 · 연장 요청",
+    summary="조장이 볼 것 (띠): 24시간 응답 없음 · 도움 요청 · 연장 요청 · 담당자 없음",
     description="조장이 아니면 빈 목록. 재배정·제출·'확인했어요'로 사라져요. 연장 요청은 마감을 그 날짜 이후로 바꾸면 사라져요.",
 )
 def attention(project_id: int, ctx: Project, db: DbSession) -> list[AttentionOut]:
     if not ctx.is_leader:
         return []
     items = svc.attention(db, ctx)
-    users = {u.id: u for u in db.scalars(select(User).where(User.id.in_({a.user_id for a in items})))} if items else {}
+    ids = {a.user_id for a in items if a.user_id is not None}
+    users = {u.id: u for u in db.scalars(select(User).where(User.id.in_(ids)))} if ids else {}
     return [
         AttentionOut(
             kind=a.kind,
             task=TaskBrief(id=a.task.id, title=a.task.title, deleted=False),
-            user=PersonBrief(user_id=a.user_id, name=users[a.user_id].name if a.user_id in users else "팀원"),
+            user=PersonBrief(user_id=a.user_id, name=users[a.user_id].name if a.user_id in users else "팀원")
+            if a.user_id is not None
+            else None,
             since=a.since,
             flag_id=a.flag_id,
             requested_due_date=a.requested_due_date,

@@ -215,3 +215,39 @@ def test_mail_failure_does_not_lose_notification(client, project, people, monkey
     monkeypatch.setattr("app.services.notifications.send_email", boom)
     _missed_task(client, project, people)
     assert db.scalar(select(Notification.type)) == "MISSED"
+
+
+# ---------- 담당자 없음 (PR #21 리뷰 참고) ----------
+
+def test_leader_learns_when_member_leaves_or_withdraws(client, project, people):
+    s, h, lead = people["seoyeon"], people["hyunwoo"], people["minjun"]
+    t1 = _task(client, project, people)  # 서연 혼자
+    t2 = _task(client, project, people, assignees=[h.id])  # 현우 혼자
+    both = _task(client, project, people, assignees=[s.id, h.id])  # 둘이 같이
+
+    assert client.post(f"/api/projects/{project['id']}/leave", headers=s.headers).status_code == 204
+    got = _mine(client, lead)
+    assert [n["type"] for n in got] == ["UNASSIGNED"]  # 같이 하던 작업은 현우가 남아서 알림 없음
+    assert "프로젝트에서 나가서" in got[0]["message"] and got[0]["task"]["id"] == t1["id"]
+
+    assert client.request("DELETE", "/api/users/me", json={"password": "password123"}, headers=h.headers).status_code == 204
+    msgs = [n["message"] for n in _mine(client, lead) if n["type"] == "UNASSIGNED"]
+    assert len(msgs) == 3 and any("탈퇴해서" in m for m in msgs)
+
+    att = client.get(f"/api/projects/{project['id']}/attention", headers=lead.headers).json()
+    assert sorted((a["kind"], a["task"]["id"]) for a in att) == sorted(
+        [("NO_ASSIGNEE", t1["id"]), ("NO_ASSIGNEE", t2["id"]), ("NO_ASSIGNEE", both["id"])]
+    )
+    # 조장이 담당자를 다시 정하면 사라짐
+    client.patch(f"{_base(project)}/{t1['id']}", json={"assignee_ids": [lead.id]}, headers=lead.headers)
+    att = client.get(f"/api/projects/{project['id']}/attention", headers=lead.headers).json()
+    assert t1["id"] not in [a["task"]["id"] for a in att]
+
+
+def test_kick_shows_in_banner_without_extra_notification(client, project, people):
+    lead = people["minjun"]
+    t = _task(client, project, people)
+    client.delete(f"/api/projects/{project['id']}/members/{people['seoyeon'].id}", headers=lead.headers)
+    assert _mine(client, lead) == []  # 조장이 직접 했으니 알림은 없음
+    att = client.get(f"/api/projects/{project['id']}/attention", headers=lead.headers).json()
+    assert [(a["kind"], a["task"]["id"], a["user"]["name"]) for a in att] == [("NO_ASSIGNEE", t["id"], "서연")]

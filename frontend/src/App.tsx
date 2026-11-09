@@ -754,7 +754,7 @@ function NotificationBell() {
 }
 
 // ---- Leader banner: no response for 24h, help / extension requests. Reassign right here ----
-const ATTENTION_LABEL: Record<string, string> = { NO_RESPONSE: "24시간 응답 없음", HELP_REQUESTED: "도움 요청", EXTENSION_REQUESTED: "연장 요청" }
+const ATTENTION_LABEL: Record<string, string> = { NO_RESPONSE: "24시간 응답 없음", HELP_REQUESTED: "도움 요청", EXTENSION_REQUESTED: "연장 요청", NO_ASSIGNEE: "담당자 없음" }
 function AttentionBanner({ project, onOpenTask }: { project: Project; onOpenTask: (taskId: number) => void }) {
   const [items, setItems] = useState<AttentionItem[]>([])
   const [reload, setReload] = useState(0)
@@ -783,9 +783,9 @@ function AttentionBanner({ project, onOpenTask }: { project: Project; onOpenTask
               <li key={key} className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 text-sm">
                 <span className="rounded-full bg-warning-soft px-2 py-0.5 text-xs font-bold text-warning">{ATTENTION_LABEL[a.kind] ?? a.kind}</span>
                 <button onClick={() => onOpenTask(a.taskId)} className="font-bold hover:underline">{a.taskTitle}</button>
-                <span className="text-muted">· {a.userName}{a.requestedDueDate ? ` · ${a.requestedDueDate}까지 원함` : ""}{a.note ? ` · "${a.note}"` : ""}</span>
+                <span className="text-muted">{a.kind === "NO_ASSIGNEE" ? (a.userName ? `· ${a.userName}님이 맡던 작업` : "") : `· ${a.userName}`}{a.requestedDueDate ? ` · ${a.requestedDueDate}까지 원함` : ""}{a.note ? ` · "${a.note}"` : ""}</span>
                 <span className="ml-auto flex flex-wrap items-center gap-2">
-                  {a.kind !== "EXTENSION_REQUESTED" && others.length > 0 && (
+                  {(a.kind === "NO_RESPONSE" || a.kind === "HELP_REQUESTED") && others.length > 0 && (
                     <>
                       <select value={target[key] ?? ""} onChange={e => setTarget({ ...target, [key]: e.target.value })} aria-label="재배정할 팀원" className="rounded-lg border border-line px-2 py-1 text-xs">
                         <option value="">재배정할 팀원</option>
@@ -795,6 +795,7 @@ function AttentionBanner({ project, onOpenTask }: { project: Project; onOpenTask
                     </>
                   )}
                   {a.kind === "EXTENSION_REQUESTED" && <button onClick={() => onOpenTask(a.taskId)} className="rounded-lg border border-line px-3 py-1 text-xs font-bold">마감 바꾸러 가기</button>}
+                  {a.kind === "NO_ASSIGNEE" && <button onClick={() => onOpenTask(a.taskId)} className="rounded-lg border border-line px-3 py-1 text-xs font-bold">담당자 정하러 가기</button>}
                   {a.flagId !== null && <button onClick={() => void run(() => dismissAttention(project.id, a.flagId as number), "확인 처리했어요.")} className="rounded-lg border border-line px-3 py-1 text-xs font-bold">확인했어요</button>}
                 </span>
               </li>

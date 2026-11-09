@@ -235,7 +235,7 @@ export type AttentionItem = { kind: string; taskId: number; taskTitle: string; u
 export async function listAttention(projectId: string, signal?: AbortSignal): Promise<AttentionItem[]> {
   if (demoMode) return []
   const value = unwrap(await request(`/projects/${encodeURIComponent(projectId)}/attention`, { signal }))
-  return Array.isArray(value) ? value.map(raw => { const a = raw as Record<string, any>; return { kind: String(a.kind), taskId: Number(a.task?.id), taskTitle: String(a.task?.title ?? ""), userId: String(a.user?.user_id), userName: String(a.user?.name ?? ""), since: String(a.since ?? ""), flagId: typeof a.flag_id === "number" ? a.flag_id : null, requestedDueDate: a.requested_due_date ?? null, note: a.note ?? null } }) : []
+  return Array.isArray(value) ? value.map(raw => { const a = raw as Record<string, any>; return { kind: String(a.kind), taskId: Number(a.task?.id), taskTitle: String(a.task?.title ?? ""), userId: a.user ? String(a.user.user_id) : "", userName: a.user ? String(a.user.name ?? "") : "", since: String(a.since ?? ""), flagId: typeof a.flag_id === "number" ? a.flag_id : null, requestedDueDate: a.requested_due_date ?? null, note: a.note ?? null } }) : []
 }
 export async function dismissAttention(projectId: string, flagId: number) {
   await request(`/projects/${encodeURIComponent(projectId)}/attention/${flagId}/dismiss`, { method: "POST" })

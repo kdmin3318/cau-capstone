@@ -7,6 +7,7 @@
 - 24시간 응답 없음 → 조장에게 LEADER_ALERT + 작업에 NO_RESPONSE 표시 (조장 화면의 띠)
 - 도움·연장 요청 → 조장에게 HELP_REQUESTED / EXTENSION_REQUESTED
 - 재배정 → 새 담당자에게 REASSIGNED, 원래 담당자에게 REASSIGNED_AWAY
+- 팀원이 스스로 나가거나 탈퇴해서 담당자가 빈 작업 → 조장에게 UNASSIGNED
 """
 
 from datetime import date, datetime
@@ -37,6 +38,7 @@ NOTIFICATION_TYPES = (
     "EXTENSION_REQUESTED",
     "REASSIGNED",
     "REASSIGNED_AWAY",
+    "UNASSIGNED",
 )
 # 담당자가 답할 수 있는 알림
 RESPONDABLE_TYPES = ("CHECKIN", "MISSED")

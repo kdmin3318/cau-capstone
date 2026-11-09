@@ -395,13 +395,27 @@ def mark_covered_on_submit(db: Session, task: Task, submitter_id: int) -> None:
     _clear_flags(db, task.id, submitter_id, ("NO_RESPONSE", "HELP_REQUESTED"), reason="SUBMITTED", by=submitter_id)
 
 
+def notify_unassigned(db: Session, tasks: list[Task], *, who_id: int, why: str) -> None:
+    """팀원이 스스로 나가거나 탈퇴해서 담당자가 아무도 없게 된 작업 → 조장에게 (내보내기는 조장이 이미 앎)."""
+    db.flush()  # 방금 끝낸 담당(ENDED)이 아래 조회에 보이게 (세션 autoflush 꺼짐)
+    who = _name(db, who_id)
+    for task in tasks:
+        if _active_assignees(db, task.id):
+            continue  # 다른 담당자가 남아 있음
+        for leader in _leader_ids(db, task.team_id):
+            if leader != who_id:
+                notify(db, user_id=leader, task=task, type="UNASSIGNED", actor_id=who_id,
+                       message=f"{who}님이 {why} '{task.title}' 담당자가 없어요. 작업 수정에서 담당자를 다시 정해 주세요.",
+                       mail_subject=f"'{task.title}' 담당자 없음")
+
+
 # ---------- 조장 확인 목록 (띠) ----------
 
 @dataclass
 class Attention:
-    kind: str  # NO_RESPONSE · HELP_REQUESTED · EXTENSION_REQUESTED
+    kind: str  # NO_RESPONSE · HELP_REQUESTED · EXTENSION_REQUESTED · NO_ASSIGNEE
     task: Task
-    user_id: int
+    user_id: int | None  # NO_ASSIGNEE면 마지막 담당자 (없으면 None)
     since: datetime
     flag_id: int | None = None
     requested_due_date: date | None = None
@@ -429,6 +443,17 @@ def attention(db: Session, ctx: ProjectContext) -> list[Attention]:
                 ).order_by(Notification.responded_at.desc()).limit(1)
             )
         out.append(Attention(f.type, task, f.user_id, f.created_at, flag_id=f.id, note=note))
+    # 담당자 없음: 나가기·탈퇴·내보내기로 담당자가 빈 작업 (마감 판정도 멈춰 있음)
+    has_assignee = exists().where(TaskAssignee.task_id == Task.id, TaskAssignee.status == "ACTIVE")
+    for task in db.scalars(
+        select(Task)
+        .where(Task.team_id == ctx.team.id, Task.deleted_at.is_(None), Task.status.not_in(DONE_STATUSES), ~has_assignee)
+        .order_by(Task.due_at)
+    ).all():
+        last = db.scalar(
+            select(TaskAssignee).where(TaskAssignee.task_id == task.id).order_by(TaskAssignee.ended_at.desc().nulls_last()).limit(1)
+        )
+        out.append(Attention("NO_ASSIGNEE", task, last.user_id if last else None, (last.ended_at if last and last.ended_at else task.created_at)))
     # 연장 요청: 아직 마감이 그 날짜 전이고 작업이 안 끝났으면
     for n, task in db.execute(
         select(Notification, Task)
