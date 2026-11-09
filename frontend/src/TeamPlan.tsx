@@ -50,8 +50,8 @@ export type Task = {
   gantt: string
 }
 
-function TeamPlan({ initialTaskId, onOpenTask, onBack, projectId, projectName, people, onInvite, members, email, isOwner, onLogout }: {
-  onLogout: () => void; initialTaskId?: string; onOpenTask: (id: string | number) => void; onBack: () => void;
+function TeamPlan({ initialTaskId, onOpenTask, onBack, projectId, projectName, people, onInvite, members, email, isOwner }: {
+  initialTaskId?: string; onOpenTask: (id: string | number) => void; onBack: () => void;
   projectId: string; projectName: string; people: Person[]; onInvite: () => void;
   members: string[]; email: string; isOwner: boolean;
 }) {
@@ -107,8 +107,6 @@ function TeamPlan({ initialTaskId, onOpenTask, onBack, projectId, projectName, p
     </div><aside className="team-document-aside" aria-label="팀 일정 요약">
       <section className="document-panel"><h2>오늘 진행 중 · {Number(today.slice(5,7))}/{Number(today.slice(8))}</h2>
       {loading ? <p>작업을 불러오는 중이에요…</p> : error ? <p>일정을 불러오지 못했어요.</p> : <div className="today-task-list">{tasks.filter(task => { const range = taskDates(task,today); return range.start <= today && range.due >= today }).map(task => <button key={task.id} onClick={() => onOpenTask(task.id)}><span>{task.title}</span><StatusBadge status={task.status} flags={task.flags}/></button>)}{!tasks.some(task => {const range=taskDates(task,today);return range.start<=today&&range.due>=today}) && <p>오늘 예정된 작업이 없어요.</p>}</div>}</section>
-      <section className="document-panel document-panel-accent"><h2>이번 주 팀 리포트</h2><p>팀의 협업 흐름과 위험 신호를 확인해 보세요.</p><button disabled className="document-report-button">리포트 준비 중</button></section>
-      <button className="text-sm text-muted" onClick={onLogout}>로그아웃</button>
     </aside>
     {addOpen && <TaskEditor projectId={projectId} people={people} defaultDue={prefillDue} onClose={() => setAddOpen(false)} onSaved={() => { setAddOpen(false); refresh() }} />}
   </div>

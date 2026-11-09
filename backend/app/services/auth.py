@@ -258,6 +258,12 @@ def withdraw(db: Session, user: User, *, password: str) -> None:
         .where(Team.id.in_(my_teams), Team.id.not_in(others), Team.deleted_at.is_(None))
         .values(deleted_at=now)
     )
+    # 남아 있는 팀마다 끝나지 않은 작업의 담당을 뺌 (나가기·내보내기와 같은 규칙).
+    # 안 빼면 탈퇴한 사람이 혼자 맡던 작업이 마감 때 미제출이 되고 팀원은 손댈 수 없음 (PR #21 리뷰)
+    from app.services.team_admin import end_open_assignments
+
+    for team_id in db.scalars(my_teams.where(TeamMember.team_id.in_(others))).all():
+        end_open_assignments(db, team_id, user.id, reason="MEMBER_LEFT", actor_id=user.id)
     db.execute(
         update(TeamMember)
         .where(TeamMember.user_id == user.id, TeamMember.left_at.is_(None))
@@ -337,6 +343,9 @@ def confirm_password_reset(db: Session, *, token: str, new_password: str) -> Non
     user.password_hash = hash_password(new_password)
     # 예전에 로그인해 둔 기기는 모두 로그아웃됩니다.
     user.token_version += 1
+    # 잠금 안내가 '비밀번호를 재설정해 주세요'라서 재설정하면 바로 로그인되게 (메일함 주인만 할 수 있어 안전)
+    user.failed_login_count = 0
+    user.locked_until = None
     reset.used_at = now
     db.commit()
 

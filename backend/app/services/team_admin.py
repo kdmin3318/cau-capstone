@@ -98,7 +98,7 @@ def regenerate_invite_code(db: Session, ctx: ProjectContext) -> str:
 
 # ---------- 멤버 ----------
 
-def _end_open_assignments(db: Session, team_id: int, user_id: int, *, reason: str, actor_id: int) -> int:
+def end_open_assignments(db: Session, team_id: int, user_id: int, *, reason: str, actor_id: int) -> int:
     """끝나지 않은 작업에서 담당을 뺌. 뺀 작업 수를 돌려줌."""
     now = now_utc()
     rows = db.execute(
@@ -143,7 +143,7 @@ def leave_project(db: Session, ctx: ProjectContext) -> None:
         raise AppError(
             409, "LEADER_MUST_TRANSFER", "조장은 다른 팀원에게 조장을 넘긴 뒤 나갈 수 있어요."
         )
-    _end_open_assignments(db, team.id, ctx.member.user_id, reason="MEMBER_LEFT", actor_id=ctx.member.user_id)
+    end_open_assignments(db, team.id, ctx.member.user_id, reason="MEMBER_LEFT", actor_id=ctx.member.user_id)
     ctx.member.left_at = now_utc()
     if others == 0:
         team.deleted_at = now_utc()  # 마지막 사람이 나가면 아무도 못 들어가는 프로젝트라 같이 정리
@@ -157,7 +157,7 @@ def remove_member(db: Session, ctx: ProjectContext, user_id: int) -> int:
     if user_id == ctx.member.user_id:
         raise AppError(400, "CANNOT_REMOVE_SELF", "나 자신은 내보낼 수 없어요. '프로젝트 나가기'를 써 주세요.")
     target = _active_member(db, team.id, user_id)
-    released = _end_open_assignments(db, team.id, user_id, reason="REMOVED", actor_id=ctx.member.user_id)
+    released = end_open_assignments(db, team.id, user_id, reason="REMOVED", actor_id=ctx.member.user_id)
     target.left_at = now_utc()
     db.commit()
     return released
