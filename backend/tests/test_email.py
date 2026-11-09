@@ -83,3 +83,12 @@ def test_smtp_requires_host(monkeypatch):
     monkeypatch.delenv("SMTP_HOST", raising=False)
     with pytest.raises(ValidationError):
         Settings(_env_file=None)
+
+
+def test_smtp_headers_and_spam_footer(smtp_settings):
+    """새 Gmail 계정으로 보내 스팸함에 갈 수 있어서: Date·Message-ID 넣고, '스팸 아님' 안내를 붙임 (11/10)."""
+    email_service.send_email("junho@example.com", "[팀온] 테스트", "본문")
+    msg = FakeSMTP.instances[0].sent[0]
+    assert msg["Date"] and msg["Message-ID"].endswith("@gmail.com>")
+    assert "본문" in msg.get_content() and "스팸 아님" in msg.get_content()
+    assert msg["From"].startswith("=?utf-8?") or "팀온" in str(msg["From"])

@@ -784,7 +784,7 @@ function VerifyEmailPage({ email, onVerified, onLogout }: { email: string; onVer
   }
   const resend = async () => {
     setError(""); setMessage("")
-    try { setMessage(await resendVerificationCode()) } catch (e) { setError(errorMessage(e, "코드를 보내지 못했어요.")) }
+    try { setMessage(`${await resendVerificationCode()} 스팸함도 확인해 주세요.`) } catch (e) { setError(errorMessage(e, "코드를 보내지 못했어요.")) }
   }
   return (
     <AccountCard eyebrow="거의 다 됐어요" title="이메일 인증">
@@ -812,7 +812,7 @@ function ForgotPasswordPage({ onBack }: { onBack: () => void }) {
     event.preventDefault()
     if (busy) return
     setBusy(true); setError(""); setMessage("")
-    try { setMessage(await requestPasswordReset(email.trim().toLowerCase())) }
+    try { setMessage(`${await requestPasswordReset(email.trim().toLowerCase())} 메일이 안 보이면 스팸함도 확인해 주세요.`) }
     catch (e) { setError(errorMessage(e, "메일을 보내지 못했어요. 잠시 후 다시 시도해 주세요.")) }
     setBusy(false)
   }
