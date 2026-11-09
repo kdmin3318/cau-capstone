@@ -17,6 +17,11 @@ const tasks:Record<string,DemoTask[]> = {demo:[
  ],"demo-empty":[]}
 const pages: Record<string,{content:string;version:number;last_saved_at:string|null;last_edited_by?:{name:string}}> = {}
 const links: Record<string,{id:string;url:string;title:string}[]> = {}
+type DemoComment = { id: string; author: {user_id:number;name:string}; body:string|null; deleted:boolean;created_at:string;edited_at:string|null;can_edit:boolean;can_delete:boolean }
+const comments:Record<string,DemoComment[]> = {"demo/2":[
+ {id:"c1",author:{user_id:2,name:"이서연"},body:"모바일 화면에서도 버튼 간격을 확인해 주세요.",deleted:false,created_at:new Date().toISOString(),edited_at:null,can_edit:false,can_delete:true},
+ {id:"c2",author:{user_id:1,name:"김민준"},body:"확인하고 수정 내용을 공유할게요.",deleted:false,created_at:new Date().toISOString(),edited_at:null,can_edit:true,can_delete:true}
+]}
 let consentAt: string | null = null
 const demoProfile: Record<string, unknown> = {id:1,email:demoEmail,name:"김민준",email_verified:true,contact_hours:"평일 10:00 - 22:00",bio:"샘플 데이터예요. 실제 서비스에서는 내가 적은 소개가 보여요.",completed_task_count:3}
 export async function demoRequest(path:string, init:RequestInit={}):Promise<unknown>{
@@ -37,6 +42,19 @@ export async function demoRequest(path:string, init:RequestInit={}):Promise<unkn
   const project=projects.find(p=>p.invite_code===String(body.invite_code).trim().toUpperCase())
   if(!project)throw new Error("초대 코드가 올바르지 않아요. 테스트 코드 DEMO2026 또는 EMPTY123을 입력해 주세요.")
   return structuredClone(project)
+ }
+ const commentMatch=path.match(/^\/projects\/([^/]+)\/tasks\/([^/]+)\/comments(?:\/([^/]+))?$/)
+ if(commentMatch){
+  const [,pid,tid,cid]=commentMatch
+  if(!tasks[pid]?.some(t=>t.id===tid))throw new Error("작업을 찾을 수 없어요.")
+  const key=`${pid}/${tid}`;const list=comments[key]??=[]
+  if(!init.method||init.method==="GET")return structuredClone(list)
+  const item=list.find(c=>c.id===cid)
+  if(init.method==="DELETE"){if(!item||item.deleted)throw new Error("댓글을 찾을 수 없어요.");if(!item.can_delete)throw new Error("삭제 권한이 없어요.");Object.assign(item,{deleted:true,body:null,can_edit:false,can_delete:false});return null}
+  const text=String(body.body||"").trim()
+  if(!text||text.length>2000)throw new Error("댓글은 1~2000자로 입력해 주세요.")
+  if(init.method==="POST"){const c:DemoComment={id:crypto.randomUUID(),author:{user_id:1,name:"김민준"},body:text,deleted:false,created_at:new Date().toISOString(),edited_at:null,can_edit:true,can_delete:true};list.push(c);return structuredClone(c)}
+  if(init.method==="PATCH"){if(!item||item.deleted)throw new Error("댓글을 찾을 수 없어요.");if(!item.can_edit)throw new Error("수정 권한이 없어요.");item.body=text;item.edited_at=new Date().toISOString();return structuredClone(item)}
  }
  const bodyMatch=path.match(/^\/projects\/([^/]+)\/tasks\/([^/]+)\/(page|links|submit)(?:\/([^/]+))?$/)
  if(bodyMatch){
@@ -70,7 +88,7 @@ export async function demoRequest(path:string, init:RequestInit={}):Promise<unkn
   const project=projects.find(p=>p.id===id)
   if(!project||!tasks[id])throw new Error("프로젝트를 찾을 수 없어요.")
   const permissions=(task:DemoTask)=>({can_edit:project.my_role==="LEADER"||task.created_by===demoEmail||task.assignees.some(p=>p.email===demoEmail),can_edit_body:task.assignees.some(p=>p.email===demoEmail),can_submit:task.assignees.some(p=>p.email===demoEmail),can_edit_due:project.my_role==="LEADER",can_delete:project.my_role==="LEADER"||task.created_by===demoEmail})
-  const response=(task:DemoTask)=>({...structuredClone(task),deliverable_type:task.deliverable_type||"TEXT",ai:{available:false,reason:"AI_OFF",message:"이 로컬 데모에는 AI 서버가 연결되지 않았어요.",used_today:0,daily_limit:10},ai_check:null,permissions:permissions(task),page:pages[`${id}/${task.id}`]||{content:"",version:0,last_saved_at:null},links:links[`${id}/${task.id}`]||[]})
+  const response=(task:DemoTask)=>({...structuredClone(task),comment_count:(comments[`${id}/${task.id}`]||[]).filter(c=>!c.deleted).length,deliverable_type:task.deliverable_type||"TEXT",ai:{available:false,reason:"AI_OFF",message:"이 로컬 데모에는 AI 서버가 연결되지 않았어요.",used_today:0,daily_limit:10},ai_check:null,permissions:permissions(task),page:pages[`${id}/${task.id}`]||{content:"",version:0,last_saved_at:null},links:links[`${id}/${task.id}`]||[]})
   if(!taskId&&(!init.method||init.method==="GET"))return tasks[id].map(response)
   const existing=tasks[id].find(t=>t.id===taskId)
   if(existing&&(!init.method||init.method==="GET"))return response(existing)

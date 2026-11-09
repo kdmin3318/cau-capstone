@@ -85,10 +85,13 @@ export async function withdraw(password: string) {
   await request("/users/me", { method: "DELETE", body: JSON.stringify({ password }) })
   setAccessToken(null)
 }
-// Logs out every device on the server. The local token is dropped even if the call fails (offline, already expired)
+// Logs out every device on the server. The local token is dropped first and the request carries the old token,
+// so a quick re-login while the request is still in flight keeps its new token (PR #20 review)
 export async function logoutEverywhere() {
-  try { if (accessToken && !demoMode) await request("/auth/logout", { method: "POST" }) } catch { /* token is cleared below anyway */ }
+  const token = accessToken
   setAccessToken(null)
+  if (!token || demoMode) return
+  try { await fetch(`${base}/auth/logout`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }) } catch { /* offline or expired: the local token is already gone */ }
 }
 export async function confirmEmail(code: string) {
   return parseAuthUser(await request("/auth/email-verification/confirm", { method: "POST", body: JSON.stringify({ code }) }))
