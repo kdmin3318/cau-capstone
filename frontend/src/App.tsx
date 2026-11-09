@@ -180,6 +180,7 @@ function Icon({
 }
 
 function Sidebar({
+  collapsed,
   open,
 
   onClose,
@@ -195,6 +196,7 @@ function Sidebar({
   onSelect,
   onHome,
 }: {
+  collapsed: boolean
   open: boolean
 
   onClose: () => void
@@ -241,10 +243,12 @@ function Sidebar({
         />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-sidebar flex-col border-r border-line bg-white px-4 py-6 overflow-y-auto shrink-0 transition-transform lg:static lg:translate-x-0 ${
-          open ? "translate-x-0" : "-translate-x-full"
+        id="project-sidebar"
+        className={`${collapsed ? "lg:hidden" : "lg:flex"} fixed inset-y-0 left-0 z-40 flex w-sidebar flex-col border-r border-line bg-white px-4 py-6 overflow-y-auto shrink-0 transition-transform lg:static lg:translate-x-0 ${
+          open ? "translate-x-0 visible" : "-translate-x-full invisible lg:visible"
         }`}
       >
+        <button onClick={onClose} aria-label="사이드바 접기" className="mb-3 self-end rounded-lg px-3 py-2 text-muted hover:bg-surface">←</button>
         <div className="flex items-center gap-3 px-2">
           <div className="grid size-10 place-items-center rounded-logo bg-brand text-white shadow-brand">
             <Icon name="pulse" className="size-6" />
@@ -452,11 +456,11 @@ function AuthPage({
   }
 
   return (
-    <div className="min-h-screen bg-canvas p-4 md:p-6">
-      <div className="mx-auto grid min-h-auth max-w-auth overflow-hidden rounded-auth border border-line bg-white shadow-auth lg:grid-cols-auth">
-        <section className="relative hidden overflow-hidden bg-ink p-12 text-white lg:flex lg:flex-col">
-          <div className="absolute -right-24 -top-24 size-auth-orb rounded-full bg-brand/30 blur-auth" />
-          <div className="absolute -bottom-32 -left-20 size-auth-orb rounded-full bg-brand/20 blur-auth" />
+    <div className="auth-shell">
+      <div className="auth-layout">
+        <section className="auth-story">
+          
+          
           <div className="relative flex items-center gap-3">
             <div className="grid size-11 place-items-center rounded-logo bg-brand shadow-brand">
               <Icon name="pulse" className="size-6" />
@@ -468,7 +472,7 @@ function AuthPage({
               </p>
             </div>
           </div>
-          <div className="relative my-auto max-w-auth-copy">
+          <div className="auth-copy">
             <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-xs font-bold text-brand-light">
               <Icon name="sparkle" className="size-3.5" />
               건강한 팀워크의 시작
@@ -481,7 +485,7 @@ function AuthPage({
             <p className="mt-5 text-base leading-relaxed text-white/60">
               작업과 일정을 한곳에서 공유하고 팀 프로젝트를 함께 완성하세요.
             </p>
-            <div className="mt-10 grid grid-cols-3 gap-3">
+            <div className="auth-stats">
               {[
                 ["한곳에", "작업과 일정"],
 
@@ -491,7 +495,7 @@ function AuthPage({
               ].map(([value, label]) => (
                 <div
                   key={label}
-                  className="rounded-2xl border border-white/10 bg-white/5 p-4"
+                  className="auth-stat"
                 >
                   <p className="text-xl font-extrabold">{value}</p>
                   <p className="mt-1 text-xs text-white/45">{label}</p>
@@ -504,7 +508,7 @@ function AuthPage({
           </p>
         </section>
 
-        <section className="flex items-center justify-center px-6 py-10 md:px-14">
+        <section className="auth-form-panel">
           <div className="w-full max-w-form">
             <div className="mb-9 flex items-center gap-3 lg:hidden">
               <div className="grid size-10 place-items-center rounded-logo bg-brand text-white shadow-brand">
@@ -1046,13 +1050,16 @@ function ProjectWorkspace({
   onLogout: () => void
   onNameChange: (name: string) => void
 }) {
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [inviteOpen, setInviteOpen] = useState(false)
 
   const [copyStatus, setCopyStatus] = useState("")
 
 
 
-  const [sidebarOpen, setSidebarOpen] = useState(false)
+  
+  
 
   const [files, setFiles] = useState<TeamFile[]>([])
 
@@ -1086,85 +1093,20 @@ function ProjectWorkspace({
   }
 
   return (
-    <div className="flex min-h-screen bg-canvas text-ink">
-      <Sidebar
-        open={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
-        active={screen}
-        onNavigate={(nextScreen) => {
-
-          setScreen(nextScreen)
-        }}
-        onLogout={onLogout}
-        project={project}
-        projects={projects}
-        onSelect={onSelect}
-        onHome={onHome}
-      />
-
-      <main className="min-w-0 flex-1">
-        <header className="sticky top-0 z-20 flex h-header items-center border-b border-line bg-white/90 px-5 backdrop-blur-xl md:px-8">
-          <button
-            aria-label="메뉴 열기"
-            className="mr-3 grid size-10 place-items-center rounded-xl text-muted hover:bg-surface lg:hidden"
-            onClick={() => setSidebarOpen(true)}
-          >
-            <Icon name="menu" />
-          </button>
-          <div className="min-w-0 pr-2">
-            <p className="truncate text-sm font-bold text-ink">
-              {screen === "dashboard"
-                ? project.name
-                : screen === "plan"
-                  ? "팀 계획표"
-                  : screen === "files"
-                    ? "팀 파일함"
-                    : "내 프로필"}
-            </p>
-            <p className="hidden text-xs text-muted sm:block">
-              {screen === "dashboard"
-                ? "오늘도 함께, 한 걸음씩"
-                : screen === "plan"
-                  ? "작업과 마감을 함께 관리해요"
-                  : screen === "files"
-                    ? "자료를 한곳에서 공유해요"
-                    : "나의 협업 정보를 관리해요"}
-            </p>
-          </div>
-          <div className="ml-auto flex items-center gap-2">
-            <button
-              onClick={() => {
-                setCopyStatus("")
-                setInviteOpen(true)
-              }}
-              className="shrink-0 rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-white hover:bg-brand-hover"
-            >
-              팀원 초대
-            </button>
-            <label className="hidden items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 md:flex">
-              <Icon name="search" className="size-4 text-muted" />
-              <input
-                className="w-search bg-transparent text-sm text-ink outline-none placeholder:text-muted"
-                placeholder="팀원 또는 작업 검색"
-              />
-            </label>
-            <button
-              aria-label="알림"
-              className="relative grid size-10 place-items-center rounded-xl border border-line bg-white text-muted hover:bg-surface"
-            >
-              <Icon name="bell" className="size-5" />
-              <span className="absolute right-2 top-2 size-2 rounded-full border-2 border-white bg-danger" />
-            </button>
-            <button
-              onClick={() => setScreen("profile")}
-              aria-label="내 프로필 열기"
-              className="ml-1 grid size-10 place-items-center rounded-xl bg-avatar-blue text-sm font-extrabold text-avatar-blue-text"
-            >
-              {userName.slice(0, 1) || "나"}
-            </button>
+    <div className={`workspace-with-sidebar flex min-h-screen bg-canvas text-ink ${sidebarCollapsed ? "sidebar-is-collapsed" : ""}`}>
+      <Sidebar collapsed={sidebarCollapsed} open={sidebarOpen} onClose={() => { setSidebarOpen(false); setSidebarCollapsed(true) }} active={screen} onNavigate={setScreen} onLogout={onLogout} project={project} projects={projects} onSelect={onSelect} onHome={onHome}/>
+      <main className="workspace-main min-w-0 flex-1">
+        <header className="document-nav">
+          <button className="sidebar-toggle desktop-sidebar-toggle" aria-label={sidebarCollapsed ? "사이드바 펼치기" : "사이드바 접기"} aria-expanded={!sidebarCollapsed} aria-controls="project-sidebar" onClick={() => setSidebarCollapsed(value => !value)}><Icon name="menu"/></button>
+          <button className="sidebar-toggle mobile-sidebar-toggle" aria-label="메뉴 열기" aria-expanded={sidebarOpen} aria-controls="project-sidebar" onClick={() => setSidebarOpen(true)}><Icon name="menu"/></button>
+          <button className="document-logo" onClick={onHome} aria-label="팀온 전체 프로젝트"><span><Icon name="pulse" /></span>팀온</button>
+          <span className="workspace-project-name">{project.name}</span>
+          <div className="document-nav-tools">
+            <label className="document-search"><span className="sr-only">팀원 또는 작업 검색</span><Icon name="search" className="size-4"/><input placeholder="팀원 또는 작업 검색" /></label>
+            <button className="document-invite" onClick={() => { setCopyStatus(""); setInviteOpen(true) }}>팀원 초대</button>
+            <button className="document-avatar" aria-label="내 프로필 열기" onClick={() => setScreen("profile")}>{userName.slice(0, 1) || "나"}</button>
           </div>
         </header>
-
         {screen === "dashboard" && (
           <div className="mx-auto max-w-dashboard px-5 py-7 md:px-8 md:py-9">
             <p className="text-sm font-bold text-brand">PROJECT HOME</p>
@@ -1273,6 +1215,7 @@ function ProjectWorkspace({
           <TeamPlan
             projectId={project.id}
             projectName={project.name}
+            onLogout={onLogout}
             people={project.people}
             onInvite={() => { setCopyStatus(""); setInviteOpen(true) }}
             members={project.members}

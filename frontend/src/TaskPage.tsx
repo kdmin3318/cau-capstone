@@ -1,3 +1,5 @@
+import TaskTimeline from "./TaskTimeline"
+import TaskComments from "./TaskComments"
 import AiPanel from "./AiPanel"
 import TaskStatusBadge, { statusLabel } from "./TaskStatusBadge"
 import { useEffect, useRef, useState } from "react"
@@ -12,17 +14,19 @@ import type { Person } from "./people"
 const button = "rounded-xl border border-line px-4 py-2 text-sm font-bold disabled:opacity-50"
 const drafts = new Map<string, string>()
 const time = (value: string | null) => value ? new Date(value).toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hour12: false }) : ""
-export default function TaskPage({ projectId, taskId, people, onBack, onChanged }: { projectId: string; taskId: string; people: Person[]; onBack: () => void; onChanged: () => void }) {
+export default function TaskPage({ projectId, taskId, projectName, people, onBack, onChanged }: { projectId: string; taskId: string; projectName: string; people: Person[]; onBack: () => void; onChanged: () => void }) {
  const [data, setData] = useState<TaskDetailData | null>(null)
  const [error, setError] = useState("")
  const [retry, setRetry] = useState(0)
  useEffect(() => { const controller = new AbortController(); setError(""); getTaskDetail(projectId, taskId, controller.signal).then(setData).catch(e => { if (!controller.signal.aborted) setError(e.message) }); return () => controller.abort() }, [projectId, taskId, retry])
  if (!data) return <div className="p-8">{error ? <><p role="alert">{error}</p><button className={button} onClick={() => setRetry(v => v + 1)}>다시 불러오기</button></> : "작업을 불러오는 중…"}<button className={`${button} ml-3`} onClick={onBack}>팀 홈으로</button></div>
- return <Workspace initial={data} projectId={projectId} taskId={taskId} people={people} onBack={onBack} onChanged={onChanged}/>
+ return <Workspace initial={data} projectId={projectId} taskId={taskId} projectName={projectName} people={people} onBack={onBack} onChanged={onChanged}/>
 }
-function Workspace({ initial, projectId, taskId, people, onBack, onChanged }: { initial: TaskDetailData; projectId: string; taskId: string; people: Person[]; onBack: () => void; onChanged: () => void }) {
+function Workspace({ initial, projectId, taskId, projectName, people, onBack, onChanged }: { initial: TaskDetailData; projectId: string; taskId: string; projectName: string; people: Person[]; onBack: () => void; onChanged: () => void }) {
  const path = taskPath(projectId, taskId)
  const [data, setData] = useState(initial)
+ const [checkedConditions, setCheckedConditions] = useState<number[]>([])
+ const [commentCount, setCommentCount] = useState(initial.task.commentCount ?? 0)
  const [saveLabel, setSaveLabel] = useState(initial.page.last_saved_at ? `저장됨 ${time(initial.page.last_saved_at)}` : "아직 저장하지 않았어요")
  const [error, setError] = useState("")
  const [conflict, setConflict] = useState(false)
@@ -93,16 +97,30 @@ function Workspace({ initial, projectId, taskId, people, onBack, onChanged }: { 
  const back = () => { if (content.current === saved.current || window.confirm("저장하지 않은 내용이 있어요. 팀 홈으로 이동할까요?")) onBack() }
  return <>
   <TaskActions task={data.task} projectId={projectId} people={people} onSaved={() => { void refresh().catch(e => setError(e.message)) }} onDeleted={() => { drafts.delete(path); onChanged(); onBack() }}/>
-  <main className="mx-auto max-w-dashboard space-y-6 px-5 pb-12 pt-3 md:px-8">
-   <button className="text-sm font-bold text-muted" onClick={back}>← 팀 홈</button>
-   <header><div className="flex flex-wrap gap-2 text-sm font-bold text-brand"><TaskStatusBadge status={data.task.status} flags={data.flags}/><span>{days === 0 ? "D-day" : days > 0 ? `D-${days}` : `D+${-days}`}</span></div><h1 className="mt-3 break-words text-3xl font-extrabold">{data.task.title}</h1><p className="mt-3 text-sm text-muted">담당자 · {data.task.owner}</p><p className="mt-2 text-sm text-muted">{data.task.start} ~ {data.task.due}</p></header>
-   <section className="rounded-card border border-line bg-white p-6 md:p-8"><div className="mb-5 flex flex-wrap justify-between gap-2"><h2 className="font-extrabold">작업 노트</h2><span role="status" className="text-xs text-muted">{saveLabel}</span></div>{!data.canEditBody && <p className="mb-4 text-sm text-muted">읽기 전용 · 본문 수정 권한이 없어요.</p>}<EditorContent editor={editor}/>{data.canEditBody && <p className="mt-5 text-xs text-muted"># 제목, - 목록, **굵게** 등 마크다운으로 작성할 수 있어요. 입력을 멈추면 자동 저장돼요.</p>}</section>
+  <main className="task-document">
+   <button className="text-sm font-bold text-muted" onClick={back}>{projectName} › 작업 {days === 0 ? "D-day" : days > 0 ? `D-${days}` : `D+${-days}`}</button>
+   <div className="task-document-grid">
+   <div className="task-document-main min-w-0 space-y-6">
+   <header className="task-document-heading"><h1>{data.task.title}</h1><dl className="document-properties">
+     <div><dt>상태</dt><dd><TaskStatusBadge status={data.task.status} flags={data.flags}/></dd></div>
+     <div><dt>담당자</dt><dd className="flex flex-wrap gap-3">{data.task.assignees?.length ? data.task.assignees.map(person => <span key={person.id} className="inline-flex items-center gap-2"><span className="person-initial">{person.name.slice(0,1)}</span>{person.name}</span>) : data.task.owner}</dd></div>
+     <div><dt>기간</dt><dd>{data.task.start.replace(/-/g, ".")} → {data.task.due.replace(/-/g, ".")}</dd></div>
+     <div><dt>마감</dt><dd className={days <= 1 ? "deadline-near" : ""}>{days === 0 ? "오늘 마감 · D-day" : days === 1 ? "내일 마감 · D-1" : days > 0 ? `D-${days}` : `D+${-days}`}</dd></div>
+   </dl></header>
+   <TaskTimeline start={data.task.start} due={data.task.due}/>
+   <section className="task-note"><div className="mb-5 flex flex-wrap justify-between gap-2"><h2 className="font-extrabold">작업 노트</h2><span role="status" className="text-xs text-muted">{saveLabel}</span></div>{!data.canEditBody && <p className="mb-4 text-sm text-muted">읽기 전용 · 본문 수정 권한이 없어요.</p>}<EditorContent editor={editor}/>{data.canEditBody && <p className="mt-5 text-xs text-muted"># 제목, - 목록, **굵게** 등 마크다운으로 작성할 수 있어요. 입력을 멈추면 자동 저장돼요.</p>}</section>
    {error && <div role="alert" className="rounded-xl bg-danger-soft p-4 text-sm text-danger"><p>{error}</p>{blocked.current && (conflict ? <><p className="mt-2">다른 팀원이 저장했어요. 내 글은 유지됩니다. 최신 내용을 확인하고 합친 뒤 다시 저장해 주세요.</p><button className={`${button} mt-3`} onClick={resolveConflict}>최신 내용 확인</button>{latest !== null && <><pre className="my-3 max-h-64 overflow-auto whitespace-pre-wrap bg-white p-3 text-ink">{latest}</pre><button className={button} onClick={() => { blocked.current = false; setConflict(false); setLatest(null); void save() }}>내 편집 내용으로 다시 저장</button></>}</> : <button className={`${button} mt-3`} onClick={() => { blocked.current = false; void save() }}>저장 다시 시도</button>)}</div>}
-   <section className="rounded-card border border-line bg-white p-6"><h2 className="font-extrabold">참고 링크</h2><ul className="mt-4 space-y-3">{data.links.map(link => <li key={link.id} className="flex items-center justify-between gap-3"><a href={/^https?:\/\//i.test(link.url) ? link.url : undefined} target="_blank" rel="noopener noreferrer" className="break-all text-sm text-brand underline">{link.title || link.url}</a>{data.canEditBody && <button disabled={busy} className={button} onClick={() => { void act(async () => { await request(`${path}/links/${encodeURIComponent(String(link.id))}`, { method: "DELETE" }); await refresh() }) }}>삭제</button>}</li>)}</ul>{!data.links.length && <p className="mt-3 text-sm text-muted">등록된 링크가 없어요.</p>}{data.canEditBody && <form className="mt-5 flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); const form = e.currentTarget; const values = new FormData(form); void act(async () => { await request(`${path}/links`, { method: "POST", body: JSON.stringify({ url: values.get("url"), title: values.get("title") }) }); await refresh(); form.reset() }) }}><input name="title" aria-label="링크 제목" placeholder="링크 제목 (선택)" disabled={busy} className="min-w-0 rounded-xl border border-line p-3 text-sm"/><input name="url" type="url" pattern="https?://.*" required aria-label="링크 주소" placeholder="https://" disabled={busy} className="min-w-0 flex-1 rounded-xl border border-line p-3 text-sm"/><button disabled={busy} className={button}>링크 추가</button></form>}</section>
-   <section className="rounded-card border border-line bg-white p-6"><h2 className="font-extrabold">완료 조건</h2><ul className="mt-3 list-inside list-disc space-y-2 text-sm">{data.task.conditions.map((condition, i) => <li key={i}>{condition}</li>)}</ul>{!data.task.conditions.length && <p className="mt-3 text-sm text-muted">등록된 완료 조건이 없어요.</p>}</section>
+   <section className="task-links"><h2 className="font-extrabold">참고 링크</h2><ul className="mt-4 space-y-3">{data.links.map(link => <li key={link.id} className="flex items-center justify-between gap-3"><a href={/^https?:\/\//i.test(link.url) ? link.url : undefined} target="_blank" rel="noopener noreferrer" className="break-all text-sm text-brand underline">{link.title || link.url}</a>{data.canEditBody && <button disabled={busy} className={button} onClick={() => { void act(async () => { await request(`${path}/links/${encodeURIComponent(String(link.id))}`, { method: "DELETE" }); await refresh() }) }}>삭제</button>}</li>)}</ul>{!data.links.length && <p className="mt-3 text-sm text-muted">등록된 링크가 없어요.</p>}{data.canEditBody && <form className="mt-5 flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); const form = e.currentTarget; const values = new FormData(form); void act(async () => { await request(`${path}/links`, { method: "POST", body: JSON.stringify({ url: values.get("url"), title: values.get("title") }) }); await refresh(); form.reset() }) }}><label htmlFor="reference-title" className="sr-only">링크 제목</label><input id="reference-title" name="title" aria-label="링크 제목" placeholder="링크 제목 (선택)" disabled={busy} className="min-w-0 w-full sm:w-auto rounded-xl border border-line p-3 text-sm"/><label htmlFor="reference-url" className="sr-only">링크 주소</label><input id="reference-url" name="url" type="url" pattern="https?://.*" required aria-label="링크 주소" placeholder="https://" disabled={busy} className="min-w-0 w-full sm:w-auto sm:flex-1 rounded-xl border border-line p-3 text-sm"/><button disabled={busy} className={button}>링크 추가</button></form>}</section>
+   <TaskComments path={path} count={commentCount} onCountChange={count => { setCommentCount(count); onChanged() }} />
+   </div>
+   <aside aria-label="작업 완료 확인" className="task-document-aside min-w-0 space-y-4">
+   <section className="document-panel"><div className="flex justify-between"><h2>완료 조건</h2><span className="text-xs text-muted">{checkedConditions.filter(i => i < data.task.conditions.length).length} / {data.task.conditions.length}</span></div><div className="condition-progress"><i style={{width: `${data.task.conditions.length ? checkedConditions.filter(i => i < data.task.conditions.length).length / data.task.conditions.length * 100 : 0}%`}}/></div><ul className="condition-list">{data.task.conditions.map((condition, i) => <li key={i}><label><input type="checkbox" checked={checkedConditions.includes(i)} onChange={e => setCheckedConditions(current => e.target.checked ? [...current,i] : current.filter(value => value !== i))}/>{condition}</label></li>)}</ul>{!data.task.conditions.length && <p className="mt-3 text-sm text-muted">등록된 완료 조건이 없어요.</p>}<p className="mt-3 text-xs text-muted">개인 확인용 · 작업 상태에는 영향을 주지 않아요.</p></section>
    <AiPanel data={data} busy={busy} onRefresh={refresh} onPreview={() => { void act(async () => { const check = unwrap(await request(`${path}/ai-check`, { method: "POST" })) as AiCheck; setData(old => ({ ...old, aiCheck: check })); await refresh() }) }}/>
+   </aside>
+   </div>
    {data.task.status === "보완 필요" && <div className="flex flex-wrap gap-3">{data.canEditBody && <button disabled={busy} className={button} onClick={() => editor?.commands.focus("end")}>계속 쓰기</button>}{data.canSubmit && <button disabled={busy || conflict} className={button} onClick={() => { void act(async () => { const result = await request(`${path}/finish-as-is`, { method: "POST" }); setData(parseTaskDetail(result)); onChanged() }) }}>이대로 마치기</button>}</div>}
    <div className="flex flex-wrap items-center justify-between gap-4"><p className="text-xs text-muted">{data.page.last_saved_at ? `마지막 본문 저장 · ${data.page.last_edited_by?.name || "팀원"} · ${new Date(data.page.last_saved_at).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })}` : "아직 본문 저장 기록이 없어요."}</p>{data.canSubmit && ["시작 전", "작성 중", "미제출", "보완 필요"].includes(data.task.status) && <button disabled={busy || conflict} onClick={() => { void act(async () => { const result = await request(`${path}/submit`, { method: "POST" }); setData(parseTaskDetail(result)); onChanged() }) }} className="rounded-xl bg-brand px-6 py-3 font-bold text-white disabled:opacity-50">{busy ? "확인 중…" : "완료하기"}</button>}</div>
   </main>
  </>
 }
+
