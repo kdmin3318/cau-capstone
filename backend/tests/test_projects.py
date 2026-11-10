@@ -14,7 +14,7 @@ def test_create_project_makes_me_leader(client, people):
     assert body["description"] == "캡스톤"
     assert body["my_role"] == "LEADER"
     assert body["member_count"] == 1
-    assert body["members"] == [{"user_id": people["minjun"].id, "name": "민준", "role": "LEADER"}]
+    assert body["members"] == [{"user_id": people["minjun"].id, "name": "민준", "role": "LEADER", "contact_hours": None, "bio": None}]
     assert body["progress"] == {"done": 0, "total": 0, "percent": 0}
     code = body["invite_code"]
     assert len(code) == 8 and set(code) <= set(INVITE_ALPHABET)

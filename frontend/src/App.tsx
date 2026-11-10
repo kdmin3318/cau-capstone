@@ -12,7 +12,7 @@ import TeamPlan from "./TeamPlan"
 import ProjectHome from "./ProjectHome"
 
 import type { Project } from "./projectStore"
-import { ApiError, changePassword, confirmEmail, confirmPasswordReset, errorMessage, fetchMe, fetchProfile, getProject, hasAccessToken, listProjects, login, logoutEverywhere, requestPasswordReset, resendVerificationCode, setAccessToken, signup, updateProfile, withdraw, type AuthUser, type Profile } from "./api"
+import { ApiError, changePassword, deleteProject, downloadFile, leaveProject, listActivity, listTeamFiles, regenerateInviteCode, removeMember, transferLeader, updateProjectInfo, type ActivityItem, type TeamFileItem, confirmEmail, confirmPasswordReset, errorMessage, fetchMe, fetchProfile, getProject, hasAccessToken, listProjects, login, logoutEverywhere, requestPasswordReset, resendVerificationCode, setAccessToken, signup, updateProfile, withdraw, type AuthUser, type Profile } from "./api"
 import { navigate, useRoute, returnPath } from "./router"
 
 
@@ -227,9 +227,8 @@ function Sidebar({
 
 
     { label: "팀 홈", icon: "calendar", screen: "plan" },
-
-
-
+    { label: "팀원·활동", icon: "users", screen: "dashboard" },
+    { label: "파일함", icon: "folder", screen: "files" },
     { label: "내 프로필", icon: "user", screen: "profile" },
 
   ]
@@ -326,18 +325,7 @@ function Sidebar({
           ))}
         </nav>
 
-        <div className="mt-auto rounded-2xl bg-ink p-4 text-white">
-          <div className="mb-3 grid size-8 place-items-center rounded-lg bg-white/10 text-brand-light">
-            <Icon name="sparkle" className="size-4" />
-          </div>
-          <p className="text-sm font-bold">이번 주 팀 리포트</p>
-          <p className="mt-1 text-xs leading-relaxed text-white/55">
-            팀의 협업 흐름과 위험 신호를 확인해 보세요.
-          </p>
-          <button className="mt-3 flex items-center gap-1 text-xs font-bold text-brand-light">
-            리포트 보기 <Icon name="arrow" className="size-3.5" />
-          </button>
-        </div>
+        <div className="mt-auto" />
 
         <button
           onClick={onLogout}
@@ -620,132 +608,194 @@ function AuthPage({
   )
 }
 
-type TeamFile = {
-  id: number
-
-  name: string
-
-  size: string
-
-  owner: string
-
-  date: string
-
-  type: string
+function formatBytes(n: number) {
+  return n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`
+}
+function formatDate(iso: string) {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("ko-KR", { month: "short", day: "numeric" })
 }
 
-function FilesPage({
-  files,
-
-  onUpload,
-}: {
-  files: TeamFile[]
-
-  onUpload: (files: FileList | null) => void
-}) {
-  const inputRef = useRef<HTMLInputElement>(null)
-
+// All files attached to the team's tasks (server: GET /projects/{id}/files). Files are uploaded on each task page
+function FilesPage({ projectId, onOpenTask, onCount }: { projectId: string; onOpenTask: (taskId: number) => void; onCount: (n: number) => void }) {
+  const [files, setFiles] = useState<TeamFileItem[] | null>(null)
+  const [error, setError] = useState("")
+  const [notice, setNotice] = useState("")
+  const [reload, setReload] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    setError("")
+    listTeamFiles(projectId, controller.signal)
+      .then(list => { if (!controller.signal.aborted) { setFiles(list); onCount(list.length) } })
+      .catch(e => { if (!controller.signal.aborted) setError(errorMessage(e, "파일 목록을 불러오지 못했어요.")) })
+    return () => controller.abort()
+  }, [projectId, reload])
+  const download = async (file: TeamFileItem) => {
+    setNotice("")
+    try { await downloadFile(file.downloadPath, file.name) } catch (e) { setNotice(errorMessage(e, "내려받지 못했어요.")) }
+  }
   return (
     <div className="mx-auto max-w-dashboard px-5 py-7 md:px-8 md:py-9">
-      <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div>
-          <p className="mb-2 text-sm font-bold text-brand">TEAM FILES</p>
-          <h1 className="text-3xl font-extrabold tracking-tight text-ink md:text-4xl">
-            팀 파일함
-          </h1>
-          <p className="mt-2 text-sm font-medium text-muted md:text-base">
-            팀에 필요한 자료를 한곳에서 안전하게 공유하세요.
-          </p>
-        </div>
-        <input
-          ref={inputRef}
-          type="file"
-          multiple
-          className="hidden"
-          onChange={(event) => {
-            onUpload(event.target.files)
-
-            event.target.value = ""
-          }}
-        />
-        <button
-          onClick={() => inputRef.current?.click()}
-          className="flex items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3 text-sm font-bold text-white shadow-brand hover:bg-brand-hover"
-        >
-          <Icon name="upload" className="size-4" /> 파일 업로드
-        </button>
+      <section>
+        <p className="mb-2 text-sm font-bold text-brand">TEAM FILES</p>
+        <h1 className="text-3xl font-extrabold tracking-tight text-ink md:text-4xl">팀 파일함</h1>
+        <p className="mt-2 text-sm font-medium text-muted md:text-base">팀원들이 작업에 올린 파일을 한곳에서 볼 수 있어요. 파일은 각 작업 페이지의 "+ 링크·파일"에서 올려요.</p>
       </section>
 
-      <section
-        onClick={() => inputRef.current?.click()}
-        className="mt-7 cursor-pointer rounded-card border-2 border-dashed border-brand/25 bg-brand-soft/40 p-8 text-center transition hover:border-brand/50 hover:bg-brand-soft/70"
-      >
-        <div className="mx-auto grid size-12 place-items-center rounded-2xl bg-white text-brand shadow-sm">
-          <Icon name="upload" className="size-6" />
-        </div>
-        <h2 className="mt-4 text-base font-extrabold text-ink">
-          파일을 선택해 업로드하세요
-        </h2>
-        <p className="mt-1 text-sm text-muted">
-          문서, 이미지, 압축 파일 등 여러 파일을 한 번에 추가할 수 있어요.
-        </p>
-      </section>
-
-      <section className="mt-5 overflow-hidden rounded-card border border-line bg-white shadow-card">
+      <section className="mt-7 overflow-hidden rounded-card border border-line bg-white shadow-card">
         <div className="flex items-center justify-between border-b border-line px-5 py-4 md:px-6">
           <div>
             <h2 className="text-lg font-extrabold text-ink">최근 파일</h2>
-            <p className="mt-1 text-xs text-muted">
-              총 {files.length}개의 파일
-            </p>
-          </div>
-          <div className="rounded-full bg-success-soft px-3 py-1.5 text-xs font-bold text-success">
-            1.2 GB 여유
+            <p className="mt-1 text-xs text-muted">{files ? `총 ${files.length}개의 파일` : "불러오는 중…"}</p>
           </div>
         </div>
-        <div className="hidden grid-cols-files border-b border-line bg-surface/70 px-6 py-3 text-xs font-bold text-muted md:grid">
-          <span>파일명</span>
-          <span>업로드한 사람</span>
-          <span>날짜</span>
-          <span>크기</span>
-          <span />
-        </div>
-        {files.length === 0 && (
-          <p className="p-8 text-center text-sm text-muted">
-            아직 공유한 파일이 없어요.
-          </p>
+        {notice && <p role="alert" className="border-b border-line px-6 py-3 text-sm font-bold text-danger">{notice}</p>}
+        {error && <div className="p-8 text-center"><p role="alert" className="text-sm text-danger">{error}</p><button onClick={() => setReload(v => v + 1)} className="mt-3 text-sm font-bold text-brand">다시 시도</button></div>}
+        {files && files.length > 0 && (
+          <div className="hidden grid-cols-files border-b border-line bg-surface/70 px-6 py-3 text-xs font-bold text-muted md:grid">
+            <span>파일명</span><span>올린 사람</span><span>날짜</span><span>크기</span><span />
+          </div>
         )}
-        {files.map((file) => (
-          <div
-            key={file.id}
-            className="grid gap-3 border-b border-line px-5 py-4 last:border-0 hover:bg-surface/40 md:grid-cols-files md:items-center md:px-6"
-          >
+        {files && files.length === 0 && <p className="p-8 text-center text-sm text-muted">아직 올린 파일이 없어요. 작업 페이지에서 파일을 올리면 여기에 모여요.</p>}
+        {files?.map(file => (
+          <div key={file.id} className="grid gap-3 border-b border-line px-5 py-4 last:border-0 hover:bg-surface/40 md:grid-cols-files md:items-center md:px-6">
             <div className="flex min-w-0 items-center gap-3">
-              <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand">
-                <Icon name="file" className="size-5" />
-              </div>
+              <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand"><Icon name="file" className="size-5" /></div>
               <div className="min-w-0">
-                <p className="truncate text-sm font-extrabold text-ink">
-                  {file.name}
-                </p>
-                <p className="mt-0.5 text-xs font-bold uppercase text-muted">
-                  {file.type}
-                </p>
+                <p className="truncate text-sm font-extrabold text-ink">{file.name}</p>
+                <button onClick={() => onOpenTask(file.taskId)} className="mt-0.5 block max-w-full truncate text-left text-xs font-bold text-brand hover:underline">작업: {file.taskTitle}</button>
               </div>
             </div>
-            <p className="text-sm font-semibold text-muted">{file.owner}</p>
-            <p className="text-sm text-muted">{file.date}</p>
-            <p className="text-sm text-muted">{file.size}</p>
-            <button
-              aria-label={`${file.name} 다운로드`}
-              className="grid size-9 place-items-center rounded-lg text-muted hover:bg-brand-soft hover:text-brand"
-            >
+            <p className="text-sm font-semibold text-muted">{file.uploader}</p>
+            <p className="text-sm text-muted">{formatDate(file.createdAt)}</p>
+            <p className="text-sm text-muted">{formatBytes(file.sizeBytes)}</p>
+            <button onClick={() => download(file)} aria-label={`${file.name} 내려받기`} className="grid size-9 place-items-center rounded-lg text-muted hover:bg-brand-soft hover:text-brand">
               <Icon name="download" className="size-4" />
             </button>
           </div>
         ))}
       </section>
     </div>
+  )
+}
+
+const ACTIVITY_TEXT: Record<string, (a: ActivityItem) => string> = {
+  TASK_CREATED: a => `작업 "${a.taskTitle}"을(를) 추가했어요`,
+  STATUS_CHANGED: a => `"${a.taskTitle}" 상태가 ${STATUS_LABEL[String(a.detail.to)] || String(a.detail.to)}(으)로 바뀌었어요`,
+  TASK_EDITED: a => `"${a.taskTitle}"의 ${FIELD_LABEL[String(a.detail.field)] || "정보"}을(를) 바꿨어요`,
+  TASK_DELETED: a => `작업 "${a.taskTitle}"을(를) 지웠어요`,
+  COMMENT_ADDED: a => `"${a.taskTitle}"에 댓글: ${String(a.detail.preview ?? "")}`,
+  FILE_UPLOADED: a => `"${a.taskTitle}"에 파일 ${String(a.detail.name ?? "")}을(를) 올렸어요`,
+  LINK_ADDED: a => `"${a.taskTitle}"에 링크를 붙였어요`,
+  MEMBER_JOINED: () => "프로젝트에 들어왔어요",
+  MEMBER_LEFT: () => "프로젝트에서 나갔어요",
+}
+const STATUS_LABEL: Record<string, string> = { NOT_STARTED: "시작 전", DRAFTING: "작성 중", NEEDS_REVISION: "보완 필요", COMPLETED: "완료", SUBMITTED: "제출됨", SUBMITTED_PARTIAL: "제출됨(일부 미충족)", MISSED: "미제출" }
+const FIELD_LABEL: Record<string, string> = { TITLE: "작업명", DESCRIPTION: "설명", ASSIGNEES: "담당자", START_DATE: "시작일", DUE_AT: "마감", DELIVERABLE_TYPE: "결과물 형태", COMPLETION_CRITERIA: "완료 조건" }
+
+function ActivitySection({ projectId, onOpenTask }: { projectId: string; onOpenTask: (taskId: number) => void }) {
+  const [items, setItems] = useState<ActivityItem[] | null>(null)
+  const [error, setError] = useState("")
+  const [more, setMore] = useState(true)
+  useEffect(() => {
+    const controller = new AbortController()
+    listActivity(projectId, undefined, controller.signal)
+      .then(list => { if (!controller.signal.aborted) { setItems(list); setMore(list.length === 20) } })
+      .catch(e => { if (!controller.signal.aborted) setError(errorMessage(e, "최근 활동을 불러오지 못했어요.")) })
+    return () => controller.abort()
+  }, [projectId])
+  const loadMore = async () => {
+    if (!items?.length) return
+    try { const next = await listActivity(projectId, items[items.length - 1].at); setItems([...items, ...next]); setMore(next.length === 20) }
+    catch (e) { setError(errorMessage(e, "더 불러오지 못했어요.")) }
+  }
+  return (
+    <section className="mt-6 rounded-card border border-line bg-white p-6 shadow-card">
+      <h2 className="text-lg font-extrabold">최근 활동</h2>
+      {error && <p role="alert" className="mt-3 text-sm text-danger">{error}</p>}
+      {!items && !error && <p className="mt-3 text-sm text-muted">불러오는 중…</p>}
+      {items && items.length === 0 && <p className="mt-3 text-sm text-muted">아직 활동이 없어요.</p>}
+      <ul className="mt-4 divide-y divide-line">
+        {items?.map((a, i) => (
+          <li key={`${a.type}-${a.at}-${i}`} className="flex items-start justify-between gap-4 py-3 text-sm">
+            <p className="min-w-0">
+              <b className="text-ink">{a.actor ?? "팀온"}</b>{" "}
+              {a.taskId && !a.taskDeleted && a.type !== "TASK_DELETED"
+                ? <button onClick={() => onOpenTask(a.taskId as number)} className="text-left text-muted hover:text-brand hover:underline">{(ACTIVITY_TEXT[a.type] ?? (() => a.type))(a)}</button>
+                : <span className="text-muted">{(ACTIVITY_TEXT[a.type] ?? (() => a.type))(a)}</span>}
+            </p>
+            <time className="shrink-0 text-xs text-muted">{new Date(a.at).toLocaleString("ko-KR", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time>
+          </li>
+        ))}
+      </ul>
+      {items && more && <button onClick={loadMore} className="mt-3 text-sm font-bold text-brand">더 보기</button>}
+    </section>
+  )
+}
+
+// Leader: edit/delete project, hand over leader, remove members. Everyone: leave
+function TeamManageSection({ project, userId, onChanged, onGone }: { project: Project; userId: string; onChanged: (p: Project) => void; onGone: () => void }) {
+  const isLeader = project.my_role === "LEADER"
+  const [name, setName] = useState(project.name)
+  const [description, setDescription] = useState(project.description)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState("")
+  const [error, setError] = useState("")
+  const [confirmName, setConfirmName] = useState("")
+  const [dangerOpen, setDangerOpen] = useState(false)
+  useEffect(() => { setName(project.name); setDescription(project.description) }, [project.name, project.description])
+  const run = async (job: () => Promise<void>) => {
+    if (busy) return
+    setBusy(true); setError(""); setMessage("")
+    try { await job() } catch (e) { setError(errorMessage(e, "처리하지 못했어요.")) }
+    setBusy(false)
+  }
+  const others = project.people.filter(p => p.id !== userId)
+  return (
+    <section className="mt-6 rounded-card border border-line bg-white p-6 shadow-card">
+      <h2 className="text-lg font-extrabold">팀 관리</h2>
+      {isLeader && (
+        <form className="mt-4 grid gap-3 md:grid-cols-[1fr_2fr_auto]" onSubmit={e => { e.preventDefault(); void run(async () => { onChanged(await updateProjectInfo(project.id, { name: name.trim(), description: description.trim() })); setMessage("프로젝트 정보를 저장했어요.") }) }}>
+          <input required maxLength={60} value={name} onChange={e => setName(e.target.value)} aria-label="프로젝트 이름" className={fieldClass} />
+          <input maxLength={300} value={description} onChange={e => setDescription(e.target.value)} placeholder="소개 (선택)" aria-label="프로젝트 소개" className={fieldClass} />
+          <button disabled={busy || (name.trim() === project.name && description.trim() === project.description)} className="rounded-xl bg-brand px-5 py-3 text-sm font-bold text-white disabled:opacity-50">저장</button>
+        </form>
+      )}
+      {isLeader && others.length > 0 && (
+        <ul className="mt-5 divide-y divide-line rounded-xl border border-line">
+          {others.map(person => (
+            <li key={person.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
+              <span className="font-bold">{person.name}</span>
+              <span className="flex gap-2">
+                <button disabled={busy} onClick={() => { if (window.confirm(`${person.name}님에게 조장을 넘길까요? 나는 팀원이 돼요.`)) void run(async () => { onChanged(await transferLeader(project.id, person.id)); setMessage(`${person.name}님이 조장이 됐어요.`) }) }} className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold hover:bg-surface">조장 넘기기</button>
+                <button disabled={busy} onClick={() => { if (window.confirm(`${person.name}님을 내보낼까요? 맡던 끝나지 않은 작업에서 담당이 빠져요.`)) void run(async () => { const n = await removeMember(project.id, person.id); setMessage(n ? `${person.name}님을 내보냈어요. 담당자가 빠진 작업 ${n}개의 담당을 다시 정해 주세요.` : `${person.name}님을 내보냈어요.`); onChanged({ ...project, people: project.people.filter(p => p.id !== person.id), memberCount: project.memberCount - 1 }) }) }} className="rounded-lg border border-danger/30 px-3 py-1.5 text-xs font-bold text-danger hover:bg-danger-soft">내보내기</button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {message && <p role="status" className="mt-3 text-sm font-bold text-success">{message}</p>}
+      {error && <p role="alert" className="mt-3 text-sm font-bold text-danger">{error}</p>}
+      <div className="mt-5 border-t border-line pt-4">
+        {!dangerOpen ? (
+          <button onClick={() => setDangerOpen(true)} className="text-sm font-bold text-danger">{isLeader ? "나가기·삭제…" : "프로젝트 나가기…"}</button>
+        ) : (
+          <div className="grid gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <button disabled={busy} onClick={() => { if (window.confirm("이 프로젝트에서 나갈까요? 맡던 끝나지 않은 작업에서 담당이 빠져요.")) void run(async () => { await leaveProject(project.id); onGone() }) }} className="rounded-xl border border-danger/30 px-4 py-2.5 text-sm font-bold text-danger hover:bg-danger-soft">프로젝트 나가기</button>
+              {isLeader && others.length > 0 && <span className="text-xs text-muted">조장은 먼저 다른 팀원에게 조장을 넘겨야 나갈 수 있어요.</span>}
+            </div>
+            {isLeader && (
+              <form className="flex flex-wrap items-center gap-3" onSubmit={e => { e.preventDefault(); void run(async () => { await deleteProject(project.id, confirmName); onGone() }) }}>
+                <input value={confirmName} onChange={e => setConfirmName(e.target.value)} placeholder={`삭제하려면 "${project.name}" 입력`} aria-label="삭제 확인용 프로젝트 이름" className={`${fieldClass} max-w-xs`} />
+                <button disabled={busy || confirmName.trim() !== project.name} className="rounded-xl bg-danger px-4 py-2.5 text-sm font-bold text-white disabled:opacity-40">프로젝트 삭제</button>
+              </form>
+            )}
+            <button onClick={() => { setDangerOpen(false); setConfirmName("") }} className="w-fit text-xs text-muted">닫기</button>
+          </div>
+        )}
+      </div>
+    </section>
   )
 }
 
@@ -1035,6 +1085,8 @@ function ProjectWorkspace({
   onHome,
   onLogout,
   onNameChange,
+  onProjectChanged,
+  onProjectGone,
   screen, setScreen, taskId,
 }: {
   screen: Screen
@@ -1049,6 +1101,8 @@ function ProjectWorkspace({
   onHome: () => void
   onLogout: () => void
   onNameChange: (name: string) => void
+  onProjectChanged: (project: Project) => void
+  onProjectGone: () => void
 }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
@@ -1061,36 +1115,14 @@ function ProjectWorkspace({
   
   
 
-  const [files, setFiles] = useState<TeamFile[]>([])
-
-  const handleUpload = (selectedFiles: FileList | null) => {
-    if (!selectedFiles?.length) return
-
-    const uploaded = Array.from(selectedFiles).map((file, index) => {
-      const extension = file.name.split(".").pop()?.toUpperCase() || "FILE"
-
-      const size =
-        file.size >= 1024 * 1024
-          ? `${(file.size / 1024 / 1024).toFixed(1)} MB`
-          : `${Math.max(1, Math.round(file.size / 1024))} KB`
-
-      return {
-        id: Date.now() + index,
-
-        name: file.name,
-
-        size,
-
-        owner: email,
-
-        date: "방금 전",
-
-        type: extension,
-      }
-    })
-
-    setFiles((current) => [...uploaded, ...current])
-  }
+  // Number of team files for the dashboard card (the files page refreshes it too)
+  const [fileCount, setFileCount] = useState<number | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    listTeamFiles(project.id, controller.signal).then(list => { if (!controller.signal.aborted) setFileCount(list.length) }).catch(() => { /* card shows "-" */ })
+    return () => controller.abort()
+  }, [project.id])
+  const openTask = (id: number) => navigate(`/projects/${encodeURIComponent(project.id)}/tasks/${encodeURIComponent(String(id))}`)
 
   return (
     <div className={`workspace-with-sidebar flex min-h-screen bg-canvas text-ink ${sidebarCollapsed ? "sidebar-is-collapsed" : ""}`}>
@@ -1131,7 +1163,7 @@ function ProjectWorkspace({
                 icon="folder"
                 iconClass="bg-success-soft text-success"
                 label="공유한 파일"
-                value={String(files.length)}
+                value={fileCount === null ? "-" : String(fileCount)}
                 suffix="개"
                 change="팀 파일함"
                 changeClass="bg-success-soft text-success"
@@ -1148,12 +1180,15 @@ function ProjectWorkspace({
                     <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-sm font-bold text-brand">{person.name.slice(0, 1).toUpperCase()}</span>
                     <div className="min-w-0">
                       <p className="flex min-w-0 items-center gap-1.5 text-sm font-bold"><span className="truncate">{person.name}</span>{person.role === "LEADER" && <span className="shrink-0 rounded-full bg-warning-soft px-2 py-0.5 text-xs font-bold text-warning">조장</span>}</p>
-                      <p className="mt-1 text-xs text-muted">{isMe ? `${roleLabel} · 나` : roleLabel}</p>
+                      <p className="mt-1 text-xs text-muted">{isMe ? `${roleLabel} · 나` : roleLabel}{person.contactHours ? ` · 연락 ${person.contactHours}` : ""}</p>
+                      {person.bio && <p className="mt-1 line-clamp-2 text-xs text-muted">{person.bio}</p>}
                     </div>
                   </div>
                 })}
               </div>
             </section>
+            <ActivitySection projectId={project.id} onOpenTask={openTask} />
+            <TeamManageSection project={project} userId={userId} onChanged={onProjectChanged} onGone={onProjectGone} />
             <section className="mt-6 rounded-card border border-line bg-white p-6 shadow-card md:p-8">
               <h2 className="text-xl font-extrabold">
                 우리 프로젝트, 여기서 시작해요
@@ -1199,6 +1234,11 @@ function ProjectWorkspace({
             project={project}
             status={copyStatus}
             onClose={() => setInviteOpen(false)}
+            onRegenerate={project.my_role === "LEADER" ? async () => {
+              if (!window.confirm("초대 코드를 새로 만들까요? 예전 코드로는 더 이상 들어올 수 없어요.")) return
+              try { const code = await regenerateInviteCode(project.id); onProjectChanged({ ...project, code }); setCopyStatus("새 초대 코드를 만들었어요.") }
+              catch (e) { setCopyStatus(errorMessage(e, "새 코드를 만들지 못했어요.")) }
+            } : undefined}
             onCopy={async () => {
               try {
                 await navigator.clipboard.writeText(project.code)
@@ -1215,7 +1255,6 @@ function ProjectWorkspace({
           <TeamPlan
             projectId={project.id}
             projectName={project.name}
-            onLogout={onLogout}
             people={project.people}
             onInvite={() => { setCopyStatus(""); setInviteOpen(true) }}
             members={project.members}
@@ -1227,7 +1266,7 @@ function ProjectWorkspace({
           />
         </div>}
         {screen === "files" && (
-          <FilesPage files={files} onUpload={handleUpload} />
+          <FilesPage projectId={project.id} onOpenTask={openTask} onCount={setFileCount} />
         )}
         {screen === "profile" && <ProfilePage onNameChange={onNameChange} onWithdrawn={onLogout} />}
       </main>
@@ -1240,11 +1279,13 @@ function InviteDialog({
   status,
   onClose,
   onCopy,
+  onRegenerate,
 }: {
   project: Project
   status: string
   onClose: () => void
   onCopy: () => void
+  onRegenerate?: () => void
 }) {
   const ref = useRef<HTMLDialogElement>(null)
 
@@ -1293,6 +1334,7 @@ function InviteDialog({
       >
         초대 코드 복사
       </button>
+      {onRegenerate && <button onClick={onRegenerate} className="mt-2 w-full rounded-xl border border-line py-3 text-sm font-bold text-ink hover:bg-surface">새 코드 만들기 (예전 코드 무효)</button>}
       <p role="status" className="mt-3 text-sm text-brand">
         {status}
       </p>
@@ -1398,12 +1440,12 @@ function App() {
   const home = () => navigate("/projects")
   if (loading || error) return <main className="min-h-screen bg-canvas p-8 text-ink"><div className="mx-auto max-w-lg rounded-card border border-line bg-white p-8"><p role={error ? "alert" : "status"}>{error || "프로젝트를 불러오는 중이에요…"}</p>{error && <button onClick={() => setRetry(value => value + 1)} className="mt-4 rounded-xl bg-brand px-5 py-3 text-white">다시 시도</button>}<button onClick={logout} className="ml-4 text-sm text-muted">로그아웃</button></div></main>
   if (path === "/projects") return <ProjectHome email={email} projects={projects} onCreated={project => setProjects(current => [...current.filter(p => p.id !== project.id), project])} onOpen={open} onLogout={logout} />
-  const match = path.match(/^\/projects\/([^/]+)(?:\/(tasks|files|profile)(?:\/([^/]+))?)?$/)
+  const match = path.match(/^\/projects\/([^/]+)(?:\/(tasks|files|team|profile)(?:\/([^/]+))?)?$/)
   let id = ""
   try { id = match ? decodeURIComponent(match[1]) : "" } catch { /* Invalid URL. */ }
   const project = projects.find(p => p.id === id)
   if (!match || !project || (match[3] && match[2] !== "tasks")) return <main className="min-h-screen bg-canvas p-8"><h1 className="text-xl font-bold">페이지를 찾을 수 없거나 접근 권한이 없어요.</h1><button onClick={home} className="mt-5 rounded-xl bg-brand px-5 py-3 text-white">내 프로젝트로 돌아가기</button></main>
-  const screen: Screen = match[2] === "profile" ? "profile" : "plan"
+  const screen: Screen = match[2] === "profile" ? "profile" : match[2] === "files" ? "files" : match[2] === "team" ? "dashboard" : "plan"
   const detail = detailStatus?.id === project.id ? detailStatus : null
   // Show "loading" only before members are known, so moving between screens doesn't flash it
   const detailNotice = detail && (detail.state === "error" || !project.people.length) && (
@@ -1413,7 +1455,7 @@ function App() {
         : <span>팀원·초대 코드를 불러오는 중이에요…</span>}
     </div>
   )
-  return <>{detailNotice}<ProjectWorkspace key={project.id} email={email} userName={userName} userId={userId} project={project} projects={projects} onSelect={open} onHome={home} onLogout={logout} onNameChange={setUserName} screen={screen} taskId={match[3]} setScreen={screen => navigate(`/projects/${encodeURIComponent(project.id)}${screen === "dashboard" ? "" : screen === "plan" ? "" : `/${screen}`}`)} /></>
+  return <>{detailNotice}<ProjectWorkspace key={project.id} email={email} userName={userName} userId={userId} project={project} projects={projects} onSelect={open} onHome={home} onLogout={logout} onNameChange={setUserName} onProjectChanged={next => setProjects(current => current.map(p => p.id === next.id ? next : p))} onProjectGone={() => { setProjects(current => current.filter(p => p.id !== project.id)); navigate("/projects") }} screen={screen} taskId={match[3]} setScreen={screen => navigate(`/projects/${encodeURIComponent(project.id)}${screen === "dashboard" ? "/team" : screen === "plan" ? "" : `/${screen}`}`)} /></>
 }
 
 export default App

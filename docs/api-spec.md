@@ -162,6 +162,53 @@
 - `invite_code`는 **조장에게만** 보이고 팀원이면 `null`
 - `members`는 조장 먼저, 그다음 들어온 순
 - `progress.done` = 제출됨 + 완료 + 제출됨(일부 미충족) 작업 수, `total` = 삭제 안 된 전체 작업 수, `percent` = 반올림 정수
+- `members[]`에 `contact_hours`(연락 가능 시간), `bio`(한 줄 소개)도 있음 (각자 프로필에 적은 값, 없으면 null)
+
+### 팀 관리 (11/09)
+조장 전용 API를 팀원이 부르면 403 `LEADER_ONLY`.
+
+| API | 누가 | 설명 |
+|---|---|---|
+| `PATCH /api/projects/{id}` `{name?, description?}` | 조장 | 이름·소개 수정 (바꿀 칸만, 소개 `""`면 지움) → 200 프로젝트 상세 |
+| `DELETE /api/projects/{id}` `{confirm_name}` | 조장 | 삭제. 실수 방지로 이름을 그대로 입력 (틀리면 400 `CONFIRM_NAME_MISMATCH`) → 204 |
+| `POST /api/projects/{id}/invite-code` | 조장 | 초대 코드 새로 만들기 → 200 `{invite_code}`. **예전 코드는 바로 무효** |
+| `POST /api/projects/{id}/leader` `{user_id}` | 조장 | 조장 넘기기. 나는 팀원이 됨 → 200 프로젝트 상세(내 기준이라 `my_role: MEMBER`, `invite_code: null`). 404 `MEMBER_NOT_FOUND`, 400 `ALREADY_LEADER` |
+| `DELETE /api/projects/{id}/members/{user_id}` | 조장 | 팀원 내보내기 → 200 `{released_task_count}`. 400 `CANNOT_REMOVE_SELF`, 404 `MEMBER_NOT_FOUND` |
+| `POST /api/projects/{id}/leave` | 누구나 | 나가기 → 204. 조장은 다른 팀원이 있으면 409 `LEADER_MUST_TRANSFER`. 마지막 한 명이 나가면 프로젝트도 삭제 |
+
+나가기·내보내기 규칙
+- 그 사람이 맡던 **끝나지 않은** 작업에서는 담당이 빠짐 (`released_task_count`). 끝난 작업(완료·제출됨)의 담당 기록은 기여 기록으로 남음
+- 담당자가 아무도 없는 작업은 마감이 지나도 자동 판정을 하지 않고 기다림 → 조장이 작업 수정으로 담당자를 다시 지정
+- 초대 코드로 다시 들어올 수 있음 (팀원으로, 예전 담당은 돌아오지 않음). 막으려면 초대 코드를 새로 만들기
+
+### GET `/api/projects/{id}/files` — 팀 파일 목록
+응답 200 — 모든 작업의 파일, 최근 올린 순 (지운 파일·지운 작업 제외)
+```json
+[ { "id": 12, "task": { "id": 3, "title": "발표 자료", "deleted": false }, "name": "중간발표.pptx",
+    "size_bytes": 1048576, "mime_type": "application/vnd...", "readable": true,
+    "created_by": { "user_id": 2, "name": "서연" }, "created_at": "...",
+    "download_path": "/projects/1/tasks/3/files/12/download" } ]
+```
+내려받기: `GET /api` + `download_path` (로그인 토큰 필요)
+
+### GET `/api/projects/{id}/activity?limit=30&before=...` — 최근 활동
+응답 200 — 최신순
+```json
+[ { "type": "STATUS_CHANGED", "at": "...", "actor": { "user_id": 2, "name": "서연" },
+    "task": { "id": 3, "title": "회의록", "deleted": false },
+    "detail": { "from": "DRAFTING", "to": "SUBMITTED", "reason": "SUBMITTED" } } ]
+```
+| type | detail |
+|---|---|
+| `TASK_CREATED` | - |
+| `STATUS_CHANGED` | `{from, to, reason}` (마감 자동 판정이면 `actor: null`) |
+| `TASK_EDITED` | `{field}` (TITLE, ASSIGNEES, DUE_AT …) |
+| `TASK_DELETED` | - |
+| `COMMENT_ADDED` | `{preview}` (60자) |
+| `FILE_UPLOADED` / `LINK_ADDED` | `{name}` / `{url}` |
+| `MEMBER_JOINED` / `MEMBER_LEFT` | - (`actor`가 그 사람, `task: null`) |
+
+더 보기: 마지막 항목의 `at`을 `before`로 보내기. `limit` 1~100
 
 ---
 
@@ -402,7 +449,7 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 | AI 제공사·모델 | 미정. 개발용 가짜 AI(`fake`)로 화면 연결 가능 | `.env`의 `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` |
 | AI 하루 확인 횟수 | 작업당 10번 (미리 확인 + 판정 합산, 같은 내용 재확인은 안 셈) | `LLM_DAILY_LIMIT_PER_TASK` |
 | AI 동의 범위 | 담당자 전원이 동의해야 확인 (설계서 9장 5번 기본값) | 회의 |
-| 수정 이력 보기 (최근 활동) | 없음 (P0-a "되면") | 다음 단계 |
+| 수정 이력 보기 (최근 활동) | 팀 단위 `GET /projects/{id}/activity` (11/09) | 작업 단위 필터는 필요하면 추가 |
 | 댓글 지우기 권한 | 쓴 사람 + 조장 | 회의 |
 | 댓글 알림 | 없음 (설계서 9장 7번 미정) | 알림 기능과 함께 |
 | 알림 | 없음 (P0-b) | 다음 단계 |
