@@ -30,11 +30,14 @@ class LlmClient(Protocol):
 
     def complete_json(self, system: str, user: str, *, criteria: list[str], content: str) -> LlmReply: ...
 
+    # 판정이 아닌 일반 JSON 답 (AI 팀원 질문 등). schema는 Gemini 응답 스키마 모양, 다른 곳은 무시
+    def chat_json(self, system: str, user: str, *, schema: dict) -> LlmReply: ...
+
 
 def parse_json(text: str) -> dict:
     """```json ... ``` 으로 감싸서 오는 경우도 받아 줍니다."""
     text = text.strip()
-    m = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
+    m = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
     if m:
         text = m.group(1).strip()
     try:
@@ -72,6 +75,9 @@ class AnthropicClient:
             raise LlmError(f"Anthropic 호출 실패: {type(e).__name__}") from e
         return LlmReply(parse_json(text), self.model)
 
+    def chat_json(self, system: str, user: str, *, schema: dict) -> LlmReply:
+        return self.complete_json(system, user, criteria=[], content="")  # 프롬프트에 JSON 모양을 적어 둠
+
 
 class OpenAICompatibleClient:
     def __init__(self, s: Settings):
@@ -98,6 +104,9 @@ class OpenAICompatibleClient:
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as e:
             raise LlmError(f"OpenAI 호환 API 호출 실패: {type(e).__name__}") from e
         return LlmReply(parse_json(text), self.model)
+
+    def chat_json(self, system: str, user: str, *, schema: dict) -> LlmReply:
+        return self.complete_json(system, user, criteria=[], content="")  # json_object 모드
 
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -145,10 +154,16 @@ class GeminiClient:
         self._thinking_level = s.LLM_THINKING_LEVEL
 
     def complete_json(self, system: str, user: str, *, criteria: list[str], content: str) -> LlmReply:
+        return self._generate(system, user, GEMINI_RESPONSE_SCHEMA)
+
+    def chat_json(self, system: str, user: str, *, schema: dict) -> LlmReply:
+        return self._generate(system, user, schema)
+
+    def _generate(self, system: str, user: str, schema: dict) -> LlmReply:
         config: dict = {
             "temperature": 0,
             "responseMimeType": "application/json",
-            "responseSchema": GEMINI_RESPONSE_SCHEMA,
+            "responseSchema": schema,
         }
         if self._thinking_level:
             config["thinkingConfig"] = {"thinkingLevel": self._thinking_level}
@@ -235,6 +250,33 @@ class FakeClient:
                     {"index": i, "verdict": "NOT_MET", "quote": "", "feedback": f"'{criterion}'에 해당하는 내용을 찾지 못했어요."}
                 )
         return LlmReply({"items": items}, self.model)
+
+
+    def chat_json(self, system: str, user: str, *, schema: dict) -> LlmReply:
+        """AI 팀원 질문용 가짜 답: 질문 낱말이 가장 많이 겹치는 출처 줄을 인용. '마감'이 있으면 마감 순 작업 목록."""
+        question = user.split("<question>")[-1].split("</question>")[0]
+        words = {_stem(w) for w in _WORD.findall(question)} - {"뭐", "있어", "알려줘", "어디까지"}
+        if "마감" in question:
+            ids = [int(m) for m in re.findall(r"^\[T(\d+)\]", user, re.MULTILINE)][:5]
+            return LlmReply({"answer": f"마감이 가까운 작업 {len(ids)}개예요.", "quote": "", "quote_source": "",
+                             "sources": ["CALENDAR"], "task_ids": ids}, self.model)
+        best, best_id, best_score = "", "", 0
+        current = ""
+        records = user.split("<team>")[-1].split("</team>")[0]
+        for ln in records.splitlines():
+            m = re.match(r"^\[([TC]\d+)\]", ln)
+            if m:
+                current = m.group(1)
+            # 출처 줄 앞머리("[C15] '작업' 댓글 · 팀원2 · 10/16 14:32: ")를 떼고 내용만 (시각에도 ':'가 있어서 ': '로 자름)
+            text = ln.split(": ", 1)[1].strip() if re.match(r"^\[[TC]\d+\]", ln) and ": " in ln else ln.strip()
+            score = sum(1 for w in words if w in text)
+            if current and text and score > best_score:
+                best, best_id, best_score = text, current, score
+        if not best_id:
+            return LlmReply({"answer": "팀 기록에서 관련 내용을 찾지 못했어요.", "quote": "", "quote_source": "",
+                             "sources": [], "task_ids": []}, self.model)
+        return LlmReply({"answer": "팀 기록에서 찾은 내용이에요.", "quote": best[:200], "quote_source": best_id,
+                         "sources": [best_id], "task_ids": []}, self.model)
 
 
 def get_client() -> LlmClient | None:
