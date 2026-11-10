@@ -39,6 +39,9 @@ def normalize_invite_code(code: str) -> str:
 
 def create_project(db: Session, *, user: User, name: str, description: str | None) -> ProjectContext:
     """프로젝트와 조장 멤버를 한 번에 만듭니다. 초대 코드가 겹치면 새로 뽑습니다."""
+    from app.services.auth import require_verified
+
+    require_verified(user)
     for _ in range(5):
         team = Team(name=name, description=description, invite_code=new_invite_code(), created_by=user.id)
         db.add(team)
@@ -57,6 +60,9 @@ def create_project(db: Session, *, user: User, name: str, description: str | Non
 
 
 def get_project_context(db: Session, *, project_id: int, user: User) -> ProjectContext:
+    from app.services.auth import require_verified
+
+    require_verified(user)
     team = db.get(Team, project_id)
     if team is None or team.deleted_at is not None:
         raise AppError(404, "PROJECT_NOT_FOUND", "프로젝트를 찾을 수 없어요.")
@@ -128,6 +134,9 @@ def progress(db: Session, team_id: int) -> tuple[int, int]:
 
 
 def join_project(db: Session, *, user: User, invite_code: str) -> tuple[ProjectContext, bool]:
+    from app.services.auth import require_verified
+
+    require_verified(user)
     code = normalize_invite_code(invite_code)
     team = db.scalar(select(Team).where(Team.invite_code == code, Team.deleted_at.is_(None)))
     if team is None or (team.invite_expires_at is not None and team.invite_expires_at <= now_utc()):

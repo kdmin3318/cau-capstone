@@ -23,11 +23,13 @@ const comments:Record<string,DemoComment[]> = {"demo/2":[
  {id:"c2",author:{user_id:1,name:"김민준"},body:"확인하고 수정 내용을 공유할게요.",deleted:false,created_at:new Date().toISOString(),edited_at:null,can_edit:true,can_delete:true}
 ]}
 let consentAt: string | null = null
+const demoProfile: Record<string, unknown> = {id:1,email:demoEmail,name:"김민준",email_verified:true,contact_hours:"평일 10:00 - 22:00",bio:"샘플 데이터예요. 실제 서비스에서는 내가 적은 소개가 보여요.",completed_task_count:3}
 export async function demoRequest(path:string, init:RequestInit={}):Promise<unknown>{
  if(init.signal?.aborted)throw new DOMException("Aborted","AbortError")
  const body=init.body?JSON.parse(String(init.body)):{}
  if(path==="/users/me/llm-consent"&&init.method==="PUT"){consentAt=body.agree?new Date().toISOString():null;return {llm_consent_at:consentAt}}
- if(path==="/users/me")return {llm_consent_at:consentAt}
+ if(path==="/users/me"&&init.method==="PATCH"){Object.assign(demoProfile,body);return {...demoProfile,llm_consent_at:consentAt}}
+ if(path==="/users/me")return {...demoProfile,llm_consent_at:consentAt}
  if(path==="/projects" && (!init.method||init.method==="GET"))return structuredClone(projects)
  if(path==="/projects" && init.method==="POST"){
   const project={id:crypto.randomUUID(),name:body.name,description:body.description,invite_code:crypto.randomUUID().slice(0,8).toUpperCase(),my_role:"LEADER",members:[people[0]],member_count:1}

@@ -37,11 +37,23 @@ export async function request(path: string, init: RequestInit = {}): Promise<unk
   }
   return body
 }
-export type AuthUser = { id: string; email: string; name: string }
+// emailVerified: false until the 6-digit code from the signup mail is entered (projects answer 403 EMAIL_NOT_VERIFIED until then)
+export type AuthUser = { id: string; email: string; name: string; emailVerified: boolean }
+export type Profile = AuthUser & { contactHours: string; bio: string; completedTaskCount: number }
 function parseAuthUser(value: unknown): AuthUser {
   const u = unwrap(value) as Record<string, unknown>
   if (!u || (typeof u.id !== "string" && typeof u.id !== "number") || typeof u.email !== "string") throw new Error("회원 정보 응답 형식이 맞지 않아요.")
-  return { id: String(u.id), email: u.email, name: typeof u.name === "string" ? u.name : u.email }
+  // Older servers have no email_verified field: treat as verified so nobody gets locked out
+  return { id: String(u.id), email: u.email, name: typeof u.name === "string" ? u.name : u.email, emailVerified: u.email_verified !== false }
+}
+function parseProfile(value: unknown): Profile {
+  const u = unwrap(value) as Record<string, unknown>
+  return {
+    ...parseAuthUser(u),
+    contactHours: typeof u.contact_hours === "string" ? u.contact_hours : "",
+    bio: typeof u.bio === "string" ? u.bio : "",
+    completedTaskCount: typeof u.completed_task_count === "number" ? u.completed_task_count : 0,
+  }
 }
 async function authenticate(path: string, payload: Record<string, string>) {
   const body = unwrap(await request(path, { method: "POST", body: JSON.stringify(payload) })) as Record<string, unknown>
@@ -57,6 +69,49 @@ export function signup(name: string, email: string, password: string) {
 }
 export async function fetchMe(signal?: AbortSignal) {
   return parseAuthUser(await request("/users/me", { signal }))
+}
+export async function fetchProfile(signal?: AbortSignal) {
+  return parseProfile(await request("/users/me", { signal }))
+}
+export async function updateProfile(changes: { name?: string; contact_hours?: string; bio?: string }) {
+  return parseProfile(await request("/users/me", { method: "PATCH", body: JSON.stringify(changes) }))
+}
+// The server answers a new token (other devices are logged out); swap it in so this tab stays logged in
+export async function changePassword(currentPassword: string, newPassword: string) {
+  const body = unwrap(await request("/users/me/password", { method: "PUT", body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }) })) as Record<string, unknown>
+  if (body && typeof body.access_token === "string") setAccessToken(body.access_token)
+}
+export async function withdraw(password: string) {
+  await request("/users/me", { method: "DELETE", body: JSON.stringify({ password }) })
+  setAccessToken(null)
+}
+// Logs out every device on the server. The local token is dropped first and the request carries the old token,
+// so a quick re-login while the request is still in flight keeps its new token (PR #20 review)
+export async function logoutEverywhere() {
+  const token = accessToken
+  setAccessToken(null)
+  if (!token || demoMode) return
+  try { await fetch(`${base}/auth/logout`, { method: "POST", headers: { Authorization: `Bearer ${token}` } }) } catch { /* offline or expired: the local token is already gone */ }
+}
+export async function confirmEmail(code: string) {
+  return parseAuthUser(await request("/auth/email-verification/confirm", { method: "POST", body: JSON.stringify({ code }) }))
+}
+export async function resendVerificationCode() {
+  const body = unwrap(await request("/auth/email-verification/resend", { method: "POST" })) as Record<string, unknown>
+  return typeof body?.message === "string" ? body.message : "인증 코드를 보냈어요."
+}
+export async function requestPasswordReset(email: string) {
+  const body = unwrap(await request("/auth/password-reset/request", { method: "POST", body: JSON.stringify({ email }) })) as Record<string, unknown>
+  return typeof body?.message === "string" ? body.message : "가입된 이메일이면 재설정 링크를 보냈어요."
+}
+export async function confirmPasswordReset(token: string, newPassword: string) {
+  await request("/auth/password-reset/confirm", { method: "POST", body: JSON.stringify({ token, new_password: newPassword }) })
+}
+// 422 answers carry per-field messages; show the first one instead of the generic text
+export function errorMessage(error: unknown, fallback: string) {
+  const fields = error instanceof ApiError && Array.isArray(error.body.errors) ? error.body.errors as { message?: unknown }[] : []
+  const first = fields.find(e => typeof e.message === "string")?.message
+  return typeof first === "string" ? first : error instanceof Error ? error.message : fallback
 }
 export function unwrap(value: unknown): unknown {
   return value && typeof value === "object" && "data" in value ? (value as { data: unknown }).data : value
