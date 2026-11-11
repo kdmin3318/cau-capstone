@@ -231,14 +231,15 @@ export async function markAllNotificationsRead() { if (!demoMode) await request(
 export async function respondNotification(id: number, response: "IN_PROGRESS" | "HELP" | "EXTEND", note?: string, requestedDueDate?: string) {
   return parseNotification(await request(`/notifications/${id}/respond`, { method: "POST", body: JSON.stringify({ response, note: note || null, requested_due_date: requestedDueDate || null }) }))
 }
-export type AttentionItem = { kind: string; taskId: number; taskTitle: string; userId: string; userName: string; since: string; flagId: number | null; requestedDueDate: string | null; note: string | null }
+export type AttentionItem = { key: string; kind: string; taskId: number; taskTitle: string; userId: string; userName: string; since: string; flagId: number | null; requestedDueDate: string | null; note: string | null }
 export async function listAttention(projectId: string, signal?: AbortSignal): Promise<AttentionItem[]> {
   if (demoMode) return []
   const value = unwrap(await request(`/projects/${encodeURIComponent(projectId)}/attention`, { signal }))
-  return Array.isArray(value) ? value.map(raw => { const a = raw as Record<string, any>; return { kind: String(a.kind), taskId: Number(a.task?.id), taskTitle: String(a.task?.title ?? ""), userId: a.user ? String(a.user.user_id) : "", userName: a.user ? String(a.user.name ?? "") : "", since: String(a.since ?? ""), flagId: typeof a.flag_id === "number" ? a.flag_id : null, requestedDueDate: a.requested_due_date ?? null, note: a.note ?? null } }) : []
+  return Array.isArray(value) ? value.map(raw => { const a = raw as Record<string, any>; return { key: String(a.key ?? (typeof a.flag_id === "number" ? `FLAG:${a.flag_id}` : "")), kind: String(a.kind), taskId: Number(a.task?.id), taskTitle: String(a.task?.title ?? ""), userId: a.user ? String(a.user.user_id) : "", userName: a.user ? String(a.user.name ?? "") : "", since: String(a.since ?? ""), flagId: typeof a.flag_id === "number" ? a.flag_id : null, requestedDueDate: a.requested_due_date ?? null, note: a.note ?? null } }) : []
 }
-export async function dismissAttention(projectId: string, flagId: number) {
-  await request(`/projects/${encodeURIComponent(projectId)}/attention/${flagId}/dismiss`, { method: "POST" })
+// Works for every banner item (no response, help, extension, no assignee) — PR #22 review
+export async function dismissAttention(projectId: string, key: string) {
+  await request(`/projects/${encodeURIComponent(projectId)}/attention/dismiss`, { method: "POST", body: JSON.stringify({ key }) })
 }
 export async function reassignTask(projectId: string, taskId: number, fromUserId: string, toUserId: string) {
   await request(`/projects/${encodeURIComponent(projectId)}/tasks/${taskId}/reassign`, { method: "POST", body: JSON.stringify({ from_user_id: Number(fromUserId), to_user_id: Number(toUserId) }) })

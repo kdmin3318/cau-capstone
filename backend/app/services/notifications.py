@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import event, exists, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -23,9 +23,22 @@ from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.time import KST, kst_date, now_utc
 from app.db.session import SessionLocal
-from app.models import Task, TaskAssignee, TaskFlag, Team, TeamMember, User
+from app.models import (
+    AttentionDismissal,
+    Task,
+    TaskAssignee,
+    TaskFlag,
+    Team,
+    TeamMember,
+    User,
+)
 from app.models.codes import DONE_STATUSES, LEADER, MISSED
-from app.models.notification import ONCE_TYPES, RESPONDABLE_TYPES, Notification
+from app.models.notification import (
+    ONCE_TYPES,
+    ONCE_TYPES_SQL,
+    RESPONDABLE_TYPES,
+    Notification,
+)
 from app.services import task_state
 from app.services.email import send_email
 from app.services.projects import ProjectContext
@@ -43,14 +56,32 @@ def _task_link(task: Task) -> str:
     return f"{base}/projects/{task.team_id}/tasks/{task.id}"
 
 
-def _mail(db: Session, user_id: int, subject: str, body: str) -> None:
+# 메일은 중요한 것만 (나머지는 앱 알림·띠만). 메일 양·스팸 분류·Gmail 하루 500통 제한 때문 (PR #22 리뷰)
+MAIL_TYPES = frozenset({"MISSED", "LEADER_ALERT", "REASSIGNED"})
+_OUTBOX = "mail_outbox"
+
+
+def _queue_mail(db: Session, user_id: int, subject: str, body: str) -> None:
+    """바로 보내지 않고 세션에 모아 둠 → commit이 성공한 뒤에만 보냄.
+    (먼저 보내고 rollback되면 다음 주기에 알림을 또 만들고 같은 메일을 또 보내게 됨, PR #22 리뷰)"""
     user = db.get(User, user_id)
     if user is None or user.deleted_at is not None:
         return
-    try:
-        send_email(user.email, f"[팀온] {subject}", body)
-    except Exception:  # 메일이 안 가도 앱 알림은 남음
-        logger.exception("알림 메일 실패: user=%s", user_id)
+    db.info.setdefault(_OUTBOX, []).append((user.email, f"[팀온] {subject}", body))
+
+
+@event.listens_for(Session, "after_commit")
+def _send_queued_mail(session: Session) -> None:
+    for to, subject, body in session.info.pop(_OUTBOX, []):
+        try:
+            send_email(to, subject, body)
+        except Exception:  # 메일이 안 가도 앱 알림은 남음 (이미 저장됨)
+            logger.exception("알림 메일 실패: %s", subject)
+
+
+@event.listens_for(Session, "after_rollback")
+def _drop_queued_mail(session: Session) -> None:
+    session.info.pop(_OUTBOX, None)
 
 
 def notify(
@@ -63,7 +94,8 @@ def notify(
     actor_id: int | None = None,
     mail_subject: str | None = None,
 ) -> Notification | None:
-    """알림 하나. ONCE_TYPES는 이미 있으면 None (중복 없음). 메일 제목을 주면 메일도 보냄 (커밋 뒤가 아니어도 괜찮게 덤으로)."""
+    """알림 하나. ONCE_TYPES는 이미 있으면 None (중복 없음).
+    MAIL_TYPES이고 메일 제목이 있으면 메일도 예약 (commit 성공 뒤에 나감)."""
     values = {
         "user_id": user_id, "team_id": task.team_id, "task_id": task.id,
         "type": type, "message": message, "actor_id": actor_id,
@@ -74,7 +106,9 @@ def notify(
             .values(**values)
             .on_conflict_do_nothing(
                 index_elements=["task_id", "user_id", "type"],
-                index_where=Notification.type.in_(ONCE_TYPES),
+                # 부분 인덱스 조건을 SQL 글자 그대로 (바인드 값이면 psycopg가 5번째부터 prepared statement로 바꿀 때
+                # Postgres가 인덱스를 못 찾아 "no unique constraint matching ON CONFLICT"로 실패함, 11/11 로컬 확인)
+                index_where=text(ONCE_TYPES_SQL),
             )
             .returning(Notification.id)
         )
@@ -86,8 +120,8 @@ def notify(
         n = Notification(**values)
         db.add(n)
         db.flush()
-    if mail_subject:
-        _mail(db, user_id, mail_subject, f"{message}\n\n바로 가기: {_task_link(task)}")
+    if mail_subject and type in MAIL_TYPES:
+        _queue_mail(db, user_id, mail_subject, f"{message}\n\n바로 가기: {_task_link(task)}")
     return n
 
 
@@ -164,7 +198,10 @@ def _send_checkins(db: Session, now: datetime) -> int:
     for task in db.scalars(
         _live_tasks().where(Task.judged_at.is_(None), Task.due_at > now, Task.status.not_in(DONE_STATUSES))
     ).all():
-        if now < checkin_point(task) or task_state.has_content(db, task):
+        point = checkin_point(task)
+        # 점검 시각이 지난 뒤에 만든 작업은 건너뜀: 만들자마자 "절반이 지났어요"가 가지 않게.
+        # 배포 직후 예전 작업에 몰리는 것도 같이 막음 (PR #22 리뷰)
+        if now < point or task.created_at >= point or task_state.has_content(db, task):
             continue
         for uid in _active_assignees(db, task.id):
             due = kst_date(task.due_at)
@@ -420,10 +457,12 @@ class Attention:
     flag_id: int | None = None
     requested_due_date: date | None = None
     note: str | None = None
+    key: str = ""  # '확인했어요'에 쓰는 값 (FLAG:11 · EXT:45 · NA:7:1731300000)
 
 
 def attention(db: Session, ctx: ProjectContext) -> list[Attention]:
     out: list[Attention] = []
+    dismissed = set(db.scalars(select(AttentionDismissal.key).where(AttentionDismissal.team_id == ctx.team.id)))
     for f, task in db.execute(
         select(TaskFlag, Task)
         .join(Task, Task.id == TaskFlag.task_id)
@@ -442,7 +481,7 @@ def attention(db: Session, ctx: ProjectContext) -> list[Attention]:
                     Notification.task_id == task.id, Notification.user_id == f.user_id, Notification.response == "HELP"
                 ).order_by(Notification.responded_at.desc()).limit(1)
             )
-        out.append(Attention(f.type, task, f.user_id, f.created_at, flag_id=f.id, note=note))
+        out.append(Attention(f.type, task, f.user_id, f.created_at, flag_id=f.id, note=note, key=f"FLAG:{f.id}"))
     # 담당자 없음: 나가기·탈퇴·내보내기로 담당자가 빈 작업 (마감 판정도 멈춰 있음)
     has_assignee = exists().where(TaskAssignee.task_id == Task.id, TaskAssignee.status == "ACTIVE")
     for task in db.scalars(
@@ -453,7 +492,10 @@ def attention(db: Session, ctx: ProjectContext) -> list[Attention]:
         last = db.scalar(
             select(TaskAssignee).where(TaskAssignee.task_id == task.id).order_by(TaskAssignee.ended_at.desc().nulls_last()).limit(1)
         )
-        out.append(Attention("NO_ASSIGNEE", task, last.user_id if last else None, (last.ended_at if last and last.ended_at else task.created_at)))
+        since = last.ended_at if last and last.ended_at else task.created_at
+        key = f"NA:{task.id}:{int(since.timestamp())}"
+        if key not in dismissed:
+            out.append(Attention("NO_ASSIGNEE", task, last.user_id if last else None, since, key=key))
     # 연장 요청: 아직 마감이 그 날짜 전이고 작업이 안 끝났으면
     for n, task in db.execute(
         select(Notification, Task)
@@ -466,9 +508,27 @@ def attention(db: Session, ctx: ProjectContext) -> list[Attention]:
         )
         .order_by(Notification.responded_at)
     ).all():
-        if n.requested_due_date and kst_date(task.due_at) < n.requested_due_date and n.user_id in _active_assignees(db, task.id):
-            out.append(Attention("EXTENSION_REQUESTED", task, n.user_id, n.responded_at, requested_due_date=n.requested_due_date, note=n.response_note))
+        if (
+            n.requested_due_date
+            and kst_date(task.due_at) < n.requested_due_date
+            and n.user_id in _active_assignees(db, task.id)
+            and f"EXT:{n.id}" not in dismissed
+        ):
+            out.append(Attention("EXTENSION_REQUESTED", task, n.user_id, n.responded_at,
+                                 requested_due_date=n.requested_due_date, note=n.response_note, key=f"EXT:{n.id}"))
     return out
+
+
+def dismiss_key(db: Session, ctx: ProjectContext, key: str) -> None:
+    """띠의 어느 항목이든 '확인했어요'. 응답 없음·도움 요청은 표시를 끄고, 연장 요청·담당자 없음은 내렸다고 기록."""
+    if not ctx.is_leader:
+        raise AppError(403, "LEADER_ONLY", "조장만 할 수 있어요.")
+    if key.startswith("FLAG:") and key[5:].isdigit():
+        return dismiss(db, ctx, int(key[5:]))
+    if key not in {a.key for a in attention(db, ctx)}:
+        raise AppError(404, "ATTENTION_NOT_FOUND", "이미 정리됐거나 없는 항목이에요.")
+    db.add(AttentionDismissal(team_id=ctx.team.id, key=key, dismissed_by=ctx.member.user_id))
+    db.commit()
 
 
 def dismiss(db: Session, ctx: ProjectContext, flag_id: int) -> None:

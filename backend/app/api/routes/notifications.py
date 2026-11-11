@@ -10,6 +10,7 @@ from app.api.routes.projects import Project
 from app.models import Task, Team, User
 from app.schemas.notification import (
     AttentionOut,
+    DismissRequest,
     NotificationOut,
     ProjectBrief,
     ReassignRequest,
@@ -141,12 +142,23 @@ def attention(project_id: int, ctx: Project, db: DbSession) -> list[AttentionOut
             if a.user_id is not None
             else None,
             since=a.since,
+            key=a.key,
             flag_id=a.flag_id,
             requested_due_date=a.requested_due_date,
             note=a.note,
         )
         for a in items
     ]
+
+
+@router.post(
+    "/projects/{project_id}/attention/dismiss",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="'확인했어요' (조장): 띠의 어느 항목이든 내림 (응답 없음·도움 요청·연장 요청·담당자 없음)",
+    responses={403: {"description": "LEADER_ONLY"}, 404: {"description": "ATTENTION_NOT_FOUND / FLAG_NOT_FOUND"}},
+)
+def dismiss_key(project_id: int, body: DismissRequest, ctx: Project, db: DbSession) -> None:
+    svc.dismiss_key(db, ctx, body.key)
 
 
 @router.post(

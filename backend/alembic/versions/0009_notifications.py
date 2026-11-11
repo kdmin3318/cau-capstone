@@ -1,4 +1,4 @@
-"""알림 (중간 점검·미제출·조장 알림·도움/연장 요청·재배정)
+"""알림 (중간 점검·미제출·조장 알림·도움/연장 요청·재배정) + 조장 띠 '확인했어요' 기록
 
 Revision ID: 0009
 Revises: 0008
@@ -48,7 +48,19 @@ def upgrade() -> None:
     )
 
 
+    op.create_table(
+        'attention_dismissals',
+        sa.Column('id', sa.BigInteger(), sa.Identity(always=True), primary_key=True),
+        sa.Column('team_id', sa.BigInteger(), sa.ForeignKey('teams.id', ondelete='RESTRICT'), nullable=False),
+        sa.Column('key', sa.String(length=80), nullable=False),
+        sa.Column('dismissed_by', sa.BigInteger(), sa.ForeignKey('users.id', ondelete='RESTRICT'), nullable=False),
+        sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.UniqueConstraint('team_id', 'key', name='uq_attention_dismissals_team_key'),
+    )
+
+
 def downgrade() -> None:
+    op.drop_table('attention_dismissals')
     op.drop_index('uq_notifications_once', table_name='notifications')
     op.drop_index('ix_notifications_user_time', table_name='notifications')
     op.drop_table('notifications')

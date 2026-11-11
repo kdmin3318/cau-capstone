@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta
 
+import pytest
 from sqlalchemy import select, text
 
 from app.core.time import today_kst
@@ -251,3 +252,114 @@ def test_kick_shows_in_banner_without_extra_notification(client, project, people
     assert _mine(client, lead) == []  # 조장이 직접 했으니 알림은 없음
     att = client.get(f"/api/projects/{project['id']}/attention", headers=lead.headers).json()
     assert [(a["kind"], a["task"]["id"], a["user"]["name"]) for a in att] == [("NO_ASSIGNEE", t["id"], "서연")]
+
+
+# ---------- PR #22 리뷰 반영 ----------
+
+@pytest.fixture
+def mails(monkeypatch):
+    sent: list[tuple[str, str]] = []
+    monkeypatch.setattr("app.services.notifications.send_email", lambda to, subject, body: sent.append((to, subject)))
+    return sent
+
+
+def test_no_checkin_for_task_created_after_halfway(client, project, people, db):
+    """점검 시각이 지난 뒤에 만든 작업에는 '절반이 지났어요'를 보내지 않음 (리뷰 1)."""
+    from app.models import Task
+
+    t = _task(client, project, people)
+    point = checkin_point(db.get(Task, t["id"]))
+    db.execute(text("UPDATE tasks SET created_at = :c WHERE id = :i"), {"c": point + timedelta(minutes=1), "i": t["id"]})
+    db.commit()
+    assert run_alert_cycle(point + timedelta(minutes=2)).checkins == 0
+
+
+def test_mail_only_after_commit_and_no_repeat(client, project, people, monkeypatch, mails, db):
+    """단계 중간에 실패하면 알림과 메일 둘 다 안 나가고, 다음 주기에 한 번만 (리뷰 2)."""
+    from app.services import notifications as svc
+
+    t = _task(client, project, people, days=0)
+    run_judgment_cycle(now=_due(t) + timedelta(minutes=1))  # 여기서 MISSED 알림·메일 1통
+    assert [s for _, s in mails] == [f"[팀온] '{t['title']}' 미제출 안내"]
+    mails.clear()
+    db.execute(text("DELETE FROM notifications"))
+    db.commit()
+
+    original = svc._send_missed
+
+    def broken(db_, now):
+        original(db_, now)  # 알림을 만들고 메일을 예약한 뒤
+        raise RuntimeError("중간에 실패")  # rollback
+
+    monkeypatch.setattr(svc, "_send_missed", broken)
+    run_alert_cycle(_due(t) + timedelta(minutes=2))
+    assert mails == [] and db.execute(text("SELECT count(*) FROM notifications")).scalar() == 0
+
+    monkeypatch.setattr(svc, "_send_missed", original)
+    run_alert_cycle(_due(t) + timedelta(minutes=3))
+    run_alert_cycle(_due(t) + timedelta(minutes=4))
+    assert len(mails) == 1  # 한 번만
+
+
+def test_mail_only_for_important_types(client, project, people, mails, db):
+    """메일은 미제출·조장 알림·재배정만, 중간 점검·도움 요청은 앱 알림만 (리뷰 참고)."""
+    from app.models import Task
+
+    t = _task(client, project, people)
+    run_alert_cycle(checkin_point(db.get(Task, t["id"])) + timedelta(minutes=1))
+    assert mails == [] and _mine(client, people["seoyeon"])[0]["type"] == "CHECKIN"
+
+    m = _missed_task(client, project, people)
+    n = next(x for x in _mine(client, people["seoyeon"]) if x["type"] == "MISSED")
+    client.post(f"/api/notifications/{n['id']}/respond", json={"response": "HELP"}, headers=people["seoyeon"].headers)
+    assert [s for _, s in mails] == [f"[팀온] '{m['title']}' 미제출 안내"]
+    client.post(f"{_base(project)}/{m['id']}/reassign", json={"from_user_id": people["seoyeon"].id, "to_user_id": people["hyunwoo"].id}, headers=people["minjun"].headers)
+    assert mails[-1] == ("hyunwoo@example.com", f"[팀온] '{m['title']}' 담당이 됐어요")
+
+
+def test_dismiss_extension_and_no_assignee_by_key(client, project, people):
+    """연장 요청·담당자 없음도 '확인했어요'로 내릴 수 있음 (리뷰 3)."""
+    s, lead = people["seoyeon"], people["minjun"]
+    t = _missed_task(client, project, people)
+    n = _mine(client, s)[0]
+    want = (today_kst() + timedelta(days=2)).isoformat()
+    client.post(f"/api/notifications/{n['id']}/respond", json={"response": "EXTEND", "requested_due_date": want}, headers=s.headers)
+    other = _task(client, project, people, assignees=[people["hyunwoo"].id])
+    client.delete(f"/api/projects/{project['id']}/members/{people['hyunwoo'].id}", headers=lead.headers)
+
+    url = f"/api/projects/{project['id']}/attention"
+    att = client.get(url, headers=lead.headers).json()
+    assert {a["kind"] for a in att} == {"EXTENSION_REQUESTED", "NO_ASSIGNEE"} and all(a["key"] for a in att)
+    for a in att:
+        assert client.post(f"{url}/dismiss", json={"key": a["key"]}, headers=s.headers).status_code == 403
+        assert client.post(f"{url}/dismiss", json={"key": a["key"]}, headers=lead.headers).status_code == 204
+    assert client.get(url, headers=lead.headers).json() == []
+    assert client.post(f"{url}/dismiss", json={"key": "EXT:999999"}, headers=lead.headers).status_code == 404
+    assert t["id"] != other["id"]
+
+
+def test_dismiss_flag_by_key(client, project, people):
+    s, lead = people["seoyeon"], people["minjun"]
+    _missed_task(client, project, people)
+    n = _mine(client, s)[0]
+    client.post(f"/api/notifications/{n['id']}/respond", json={"response": "HELP"}, headers=s.headers)
+    url = f"/api/projects/{project['id']}/attention"
+    key = client.get(url, headers=lead.headers).json()[0]["key"]
+    assert key.startswith("FLAG:")
+    assert client.post(f"{url}/dismiss", json={"key": key}, headers=lead.headers).status_code == 204
+    assert client.get(url, headers=lead.headers).json() == []
+
+
+def test_once_insert_survives_prepared_statements(client, project, people, db):
+    """같은 연결에서 6번 넘게 넣어도 '한 번만' 처리가 계속 됨.
+    psycopg는 5번째부터 prepared statement를 써서, 조건이 바인드 값이면 부분 인덱스를 못 찾아 실패했음 (11/11)."""
+    from app.models import Task
+    from app.services.notifications import notify
+
+    tasks = [_task(client, project, people) for _ in range(8)]
+    for t in tasks:
+        task = db.get(Task, t["id"])
+        assert notify(db, user_id=people["seoyeon"].id, task=task, type="MISSED", message="x") is not None
+        assert notify(db, user_id=people["seoyeon"].id, task=task, type="MISSED", message="x") is None
+    db.commit()
+    assert db.execute(text("SELECT count(*) FROM notifications")).scalar() == 8
