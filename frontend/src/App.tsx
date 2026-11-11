@@ -180,6 +180,7 @@ function Icon({
 }
 
 function Sidebar({
+  onCollapse,
   collapsed,
   open,
 
@@ -196,6 +197,7 @@ function Sidebar({
   onSelect,
   onHome,
 }: {
+  onCollapse: () => void
   collapsed: boolean
   open: boolean
 
@@ -247,7 +249,8 @@ function Sidebar({
           open ? "translate-x-0 visible" : "-translate-x-full invisible lg:visible"
         }`}
       >
-        <button onClick={onClose} aria-label="사이드바 접기" className="mb-3 self-end rounded-lg px-3 py-2 text-muted hover:bg-surface">←</button>
+        <button onClick={onClose} aria-label="메뉴 닫기" className="lg:hidden self-end p-2">✕</button>
+        <button onClick={onCollapse} aria-label="사이드바 접기" title="사이드바 접기" className="hidden lg:block self-end rounded-lg p-2 hover:bg-surface"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M8 3v14m6-10-3 3 3 3"/></svg></button>
         <div className="flex items-center gap-3 px-2">
           <div className="grid size-10 place-items-center rounded-logo bg-brand text-white shadow-brand">
             <Icon name="pulse" className="size-6" />
@@ -1105,6 +1108,8 @@ function ProjectWorkspace({
   onProjectGone: () => void
 }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [panelWidth,setPanelWidth]=useState(220)
+  const resizePanel=(width:number)=>setPanelWidth(Math.min(400,Math.max(180,width)))
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [inviteOpen, setInviteOpen] = useState(false)
 
@@ -1125,8 +1130,12 @@ function ProjectWorkspace({
   const openTask = (id: number) => navigate(`/projects/${encodeURIComponent(project.id)}/tasks/${encodeURIComponent(String(id))}`)
 
   return (
-    <div className={`workspace-with-sidebar flex min-h-screen bg-canvas text-ink ${sidebarCollapsed ? "sidebar-is-collapsed" : ""}`}>
-      <Sidebar collapsed={sidebarCollapsed} open={sidebarOpen} onClose={() => { setSidebarOpen(false); setSidebarCollapsed(true) }} active={screen} onNavigate={setScreen} onLogout={onLogout} project={project} projects={projects} onSelect={onSelect} onHome={onHome}/>
+    <div style={{"--workspace-sidebar-width":panelWidth+"px"} as React.CSSProperties} className={`workspace-with-sidebar flex min-h-screen bg-canvas text-ink ${sidebarCollapsed ? "sidebar-is-collapsed" : ""}`}>
+      <Sidebar collapsed={sidebarCollapsed} open={sidebarOpen} onClose={() => setSidebarOpen(false)} onCollapse={()=>setSidebarCollapsed(true)} active={screen} onNavigate={setScreen} onLogout={onLogout} project={project} projects={projects} onSelect={onSelect} onHome={onHome}/>
+      {!sidebarCollapsed&&<div role="separator" aria-label="사이드바 너비" aria-orientation="vertical" aria-controls="project-sidebar" aria-valuemin={180} aria-valuemax={400} aria-valuenow={panelWidth} tabIndex={0} className="sidebar-resizer"
+        onPointerDown={e=>{e.preventDefault();e.currentTarget.focus();e.currentTarget.setPointerCapture(e.pointerId)}}
+        onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId)){const left=e.currentTarget.parentElement!.getBoundingClientRect().left;resizePanel(e.clientX-left)}}}
+        onKeyDown={e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();resizePanel(panelWidth+(e.key==="ArrowRight"?10:-10))}}}/>}
       <main className="workspace-main min-w-0 flex-1">
         <header className="document-nav">
           <button className="sidebar-toggle desktop-sidebar-toggle" aria-label={sidebarCollapsed ? "사이드바 펼치기" : "사이드바 접기"} aria-expanded={!sidebarCollapsed} aria-controls="project-sidebar" onClick={() => setSidebarCollapsed(value => !value)}><Icon name="menu"/></button>
@@ -1438,8 +1447,9 @@ function App() {
   if (!verified) return <VerifyEmailPage email={email} onVerified={() => setVerified(true)} onLogout={logout} />
   const open = (project: Project) => navigate(`/projects/${encodeURIComponent(project.id)}`)
   const home = () => navigate("/projects")
+  if(path==="/profile")return <main><button onClick={home} className="m-5 text-sm font-bold text-brand">← 전체 프로젝트</button><ProfilePage onNameChange={setUserName} onWithdrawn={clearSession}/></main>
   if (loading || error) return <main className="min-h-screen bg-canvas p-8 text-ink"><div className="mx-auto max-w-lg rounded-card border border-line bg-white p-8"><p role={error ? "alert" : "status"}>{error || "프로젝트를 불러오는 중이에요…"}</p>{error && <button onClick={() => setRetry(value => value + 1)} className="mt-4 rounded-xl bg-brand px-5 py-3 text-white">다시 시도</button>}<button onClick={logout} className="ml-4 text-sm text-muted">로그아웃</button></div></main>
-  if (path === "/projects") return <ProjectHome email={email} projects={projects} onCreated={project => setProjects(current => [...current.filter(p => p.id !== project.id), project])} onOpen={open} onLogout={logout} />
+  if (path === "/projects") return <ProjectHome onProfile={()=>navigate("/profile")} email={email} projects={projects} onCreated={project => setProjects(current => [...current.filter(p => p.id !== project.id), project])} onOpen={open} onLogout={logout} />
   const match = path.match(/^\/projects\/([^/]+)(?:\/(tasks|files|team|profile)(?:\/([^/]+))?)?$/)
   let id = ""
   try { id = match ? decodeURIComponent(match[1]) : "" } catch { /* Invalid URL. */ }

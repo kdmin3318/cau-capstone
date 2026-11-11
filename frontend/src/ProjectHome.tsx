@@ -14,6 +14,7 @@ type Props = {
 
   onOpen: (project: Project) => void
 
+  onProfile: () => void
   onLogout: () => void
 }
 
@@ -31,7 +32,7 @@ export default function ProjectHome({
   projects,
   onCreated,
   onOpen,
-  onLogout,
+  onProfile, onLogout,
 }: Props) {
   const [mode, setMode] = useState<"create" | "join" | null>(null)
 
@@ -85,6 +86,7 @@ export default function ProjectHome({
           <span className="hidden max-w-64 truncate text-sm text-muted sm:block">
             {email}
           </span>
+          <button onClick={onProfile} className="shrink-0 text-sm font-bold text-brand">내 프로필</button>
           <button
             onClick={onLogout}
             className="shrink-0 text-sm font-bold text-muted hover:text-brand"

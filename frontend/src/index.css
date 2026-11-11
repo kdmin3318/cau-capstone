@@ -287,3 +287,13 @@ body{font-size:14px;color:var(--color-ink)}button:disabled{cursor:not-allowed}bu
 .task-date-fill{position:absolute;background:#476bd5;border-radius:6px;min-width:3px}
 .task-date-endpoint{transform:translateX(-50%);top:0}.task-date-today{z-index:1;color:#183887}
 .task-date-labels>div{display:flex;align-items:baseline;gap:6px}.task-date-labels time{font-variant-numeric:tabular-nums}
+
+.sidebar-resizer{display:none}@media(min-width:1024px){.workspace-with-sidebar #project-sidebar{width:var(--workspace-sidebar-width,220px)}.sidebar-resizer{display:block;position:sticky;top:0;z-index:2;width:8px;margin:0 -4px;height:100vh;flex:none;cursor:col-resize;touch-action:none}.sidebar-resizer:hover,.sidebar-resizer:focus-visible{background:#244bcc44}}
+
+.choice-pill,.choice-type { display:flex; align-items:center; justify-content:center; gap:6px; padding:8px 12px; border:1px solid #d3d7e2; border-radius:8px; font-size:14px; cursor:pointer }
+.choice-pill { border-radius:999px }
+.choice-avatar { display:grid; place-items:center; width:24px; height:24px; border-radius:50%; background:#eef0f4; font-size:12px }
+.choice-pill:has(:checked),.choice-type:has(:checked) { color:#193fae; background:#edf2ff; border-color:#2452d4; font-weight:700 }
+.choice-pill:focus-within,.choice-type:focus-within { outline:2px solid #2452d4; outline-offset:2px }
+.attachment-drop { margin:12px 0; padding:20px; border:1px dashed #aebbd4; border-radius:8px; text-align:center }
+.attachment-drop.is-over { border-color:#2452d4; background:#edf2ff }

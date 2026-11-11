@@ -24,14 +24,25 @@ const comments:Record<string,DemoComment[]> = {"demo/2":[
 ]}
 let consentAt: string | null = null
 const demoProfile: Record<string, unknown> = {id:1,email:demoEmail,name:"김민준",email_verified:true,contact_hours:"평일 10:00 - 22:00",bio:"샘플 데이터예요. 실제 서비스에서는 내가 적은 소개가 보여요.",completed_task_count:3}
+const uploads=new Map<string,{id:number;name:string;size_bytes:number;task:{id:string;title:string};created_by:{name:string};created_at:string;download_path:string;file:File}>()
+export function demoBlob(path:string){const item=uploads.get(path);if(!item)throw new Error("파일을 찾을 수 없어요.");return item.file}
 export async function demoRequest(path:string, init:RequestInit={}):Promise<unknown>{
  if(init.signal?.aborted)throw new DOMException("Aborted","AbortError")
+ if(init.body instanceof FormData && init.method==="POST"){
+  const route=path.match(/^\/projects\/([^/]+)\/tasks\/([^/]+)\/files$/)
+  const task=route&&tasks[route[1]]?.find(t=>t.id===route[2])
+  const file=init.body.get("file")
+  if(!task||!(file instanceof File)||!task.assignees.some(p=>p.email===demoEmail))throw new Error("파일을 올릴 수 없어요.")
+  const id=uploads.size+1,download_path=path+"/"+id+"/download"
+  const item={id,name:file.name,size_bytes:file.size,task:{id:task.id,title:task.title},created_by:{name:people[0].name},created_at:new Date().toISOString(),download_path,file}
+  uploads.set(download_path,item);return item
+ }
  const body=init.body?JSON.parse(String(init.body)):{}
  if(path==="/users/me/llm-consent"&&init.method==="PUT"){consentAt=body.agree?new Date().toISOString():null;return {llm_consent_at:consentAt}}
  if(path==="/users/me"&&init.method==="PATCH"){Object.assign(demoProfile,body);return {...demoProfile,llm_consent_at:consentAt}}
  if(path==="/users/me")return {...demoProfile,llm_consent_at:consentAt}
  // Team files and activity are not simulated in the demo: show empty lists instead of an error
- if(/^\/projects\/[^/]+\/files$/.test(path))return []
+ if(/^\/projects\/[^/]+\/files$/.test(path))return [...uploads.values()].filter(f=>f.download_path.startsWith(path.slice(0,-5)+"tasks/")&&tasks[path.split("/")[2]]?.some(t=>t.id===f.task.id))
  if(/^\/projects\/[^/]+\/activity(\?.*)?$/.test(path))return []
  if(path==="/projects" && (!init.method||init.method==="GET"))return structuredClone(projects)
  if(path==="/projects" && init.method==="POST"){
@@ -88,7 +99,7 @@ export async function demoRequest(path:string, init:RequestInit={}):Promise<unkn
   const project=projects.find(p=>p.id===id)
   if(!project||!tasks[id])throw new Error("프로젝트를 찾을 수 없어요.")
   const permissions=(task:DemoTask)=>({can_edit:project.my_role==="LEADER"||task.created_by===demoEmail||task.assignees.some(p=>p.email===demoEmail),can_edit_body:task.assignees.some(p=>p.email===demoEmail),can_submit:task.assignees.some(p=>p.email===demoEmail),can_edit_due:project.my_role==="LEADER",can_delete:project.my_role==="LEADER"||task.created_by===demoEmail})
-  const response=(task:DemoTask)=>({...structuredClone(task),comment_count:(comments[`${id}/${task.id}`]||[]).filter(c=>!c.deleted).length,deliverable_type:task.deliverable_type||"TEXT",ai:{available:false,reason:"AI_OFF",message:"이 로컬 데모에는 AI 서버가 연결되지 않았어요.",used_today:0,daily_limit:10},ai_check:null,permissions:permissions(task),page:pages[`${id}/${task.id}`]||{content:"",version:0,last_saved_at:null},links:links[`${id}/${task.id}`]||[]})
+  const response=(task:DemoTask)=>({...structuredClone(task),files:[...uploads.values()].filter(f=>f.download_path.startsWith("/projects/"+id+"/tasks/"+task.id+"/files/")),comment_count:(comments[`${id}/${task.id}`]||[]).filter(c=>!c.deleted).length,deliverable_type:task.deliverable_type||"TEXT",ai:{available:false,reason:"AI_OFF",message:"이 로컬 데모에는 AI 서버가 연결되지 않았어요.",used_today:0,daily_limit:10},ai_check:null,permissions:permissions(task),page:pages[`${id}/${task.id}`]||{content:"",version:0,last_saved_at:null},links:links[`${id}/${task.id}`]||[]})
   if(!taskId&&(!init.method||init.method==="GET"))return tasks[id].map(response)
   const existing=tasks[id].find(t=>t.id===taskId)
   if(existing&&(!init.method||init.method==="GET"))return response(existing)
