@@ -15,8 +15,16 @@ export default function TaskEditor({projectId,people,task,defaultDue="",onClose,
  const [rows,setRows]=useState(()=>(task ? task.conditions : ["","",""]).map((value,id)=>({value,id})))
  const nextRow=useRef(rows.length)
  const canEditDue=!task || task.permissions?.can_edit_due_date===true
- useEffect(()=>{dialog.current?.showModal()},[])
- const close=()=>{if(!busy.current)onClose()}
+ const formRef=useRef<HTMLFormElement>(null)
+ const initialFields=useRef("")
+ function fieldSnapshot(){
+  return formRef.current ? JSON.stringify(Array.from(new FormData(formRef.current).entries()).filter(([name,value])=>name!=="conditions" || String(value).trim())) : ""
+ }
+ useEffect(()=>{initialFields.current=fieldSnapshot();dialog.current?.showModal()},[])
+ const close=()=>{
+  if(busy.current)return
+  if(fieldSnapshot()===initialFields.current || window.confirm("작성 중인 내용이 사라져요. 닫을까요?"))onClose()
+ }
  async function submit(event:FormEvent<HTMLFormElement>){
   event.preventDefault();if(busy.current)return
   if(task && !task.permissions?.can_edit){setError("이 작업을 수정할 권한이 없어요.");return}
@@ -39,7 +47,7 @@ export default function TaskEditor({projectId,people,task,defaultDue="",onClose,
  const values:Record<string,string>={글:"TEXT",파일:"FILE",링크:"LINK",사진:"PHOTO"}
  return <dialog ref={dialog} aria-labelledby="task-editor-title" onCancel={event=>{event.preventDefault();close()}} className="m-auto max-h-[90vh] w-[calc(100%_-_2rem)] max-w-xl overflow-y-auto rounded-card border border-line bg-white p-6 text-ink shadow-auth backdrop:bg-ink/30">
   <div className="flex items-center justify-between"><h2 id="task-editor-title" className="text-xl font-extrabold">{task?"작업 수정":"작업 추가"}</h2><button disabled={pending} onClick={close} aria-label="닫기" className="rounded-lg p-2 hover:bg-surface">✕</button></div>
-  <form onSubmit={submit} aria-busy={pending}><fieldset disabled={pending} className="mt-5 space-y-5">
+  <form ref={formRef} onSubmit={submit} aria-busy={pending}><fieldset disabled={pending} className="mt-5 space-y-5">
    <label className="block text-sm font-bold">작업명<input autoFocus name="title" required maxLength={100} defaultValue={task?.title} placeholder="작업 이름을 입력하세요" className={field}/></label>
    <fieldset><legend className="text-sm font-bold">담당자 <span className="font-normal text-muted">(한 명 이상)</span></legend><div className="mt-2 flex flex-wrap gap-2">{people.map(person=><label key={person.id} className="choice-pill"><input type="checkbox" name="assignee" value={person.id} checked={selected.includes(person.id)} onChange={event=>setSelected(current=>event.target.checked?[...current,person.id]:current.filter(id=>id!==person.id))} className="sr-only"/><span aria-hidden="true" className="choice-avatar">{person.name.slice(0,1)}</span>{person.name}</label>)}{!people.length&&<p className="text-sm text-muted">선택 가능한 프로젝트 멤버가 없어요.</p>}</div></fieldset>
    <div className="grid gap-4 sm:grid-cols-2"><label className="block text-sm font-bold">시작일 <span className="font-normal text-muted">(선택)</span><input type="date" name="start" defaultValue={task?.start} className={field}/><span className="mt-1 block text-xs font-normal text-muted">비우면 오늘로 설정돼요.</span></label><label className="block text-sm font-bold">마감<input type="date" name="due" required disabled={!canEditDue} defaultValue={task?.due||defaultDue} className={field}/>{!canEditDue&&<span className="mt-1 block text-xs font-normal text-muted">마감일은 조장만 수정할 수 있어요.</span>}</label></div>

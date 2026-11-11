@@ -30,7 +30,7 @@ export type TaskPageData = { content: string; version: number; last_saved_at: st
 export type TaskLink = { id: number | string; url: string; title: string }
 export type AiCheck = { status: string; criteria_changed: boolean; items: { index: number; criterion: string; verdict: string; quote: string | null; quote_verified: boolean; feedback: string | null }[] }
 export type AiAvailability = { available: boolean; message: string | null; reason: string | null; used_today: number; daily_limit: number }
-export type TaskDetailData = { ai?: AiAvailability; aiCheck: AiCheck | null; task: Task; page: TaskPageData; files: {id:number;name:string}[]; links: TaskLink[]; canEditBody: boolean; canSubmit: boolean; flags: string[] }
+export type TaskDetailData = { ai?: AiAvailability; aiCheck: AiCheck | null; task: Task; page: TaskPageData; files: {id:number;name:string;size_bytes?:number;created_by?:{name:string};readable?:boolean;read_note?:string|null}[]; links: TaskLink[]; canEditBody: boolean; canSubmit: boolean; flags: string[] }
 export const taskPath = (projectId: string, taskId: string | number) => `/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(String(taskId))}`
 export async function getTaskDetail(projectId: string, taskId: string, signal?: AbortSignal): Promise<TaskDetailData> {
   return parseTaskDetail(await request(taskPath(projectId, taskId), { signal }))

@@ -1108,7 +1108,15 @@ function ProjectWorkspace({
   onProjectGone: () => void
 }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [panelWidth,setPanelWidth]=useState(220)
+  const [panelWidth,setPanelWidth]=useState(()=>{
+    try {
+      const width=Number(localStorage.getItem("teamon.sidebar.width"))
+      return Number.isFinite(width) && width>=180 && width<=400 ? width : 220
+    } catch { return 220 }
+  })
+  useEffect(()=>{
+    try { localStorage.setItem("teamon.sidebar.width",String(panelWidth)) } catch { /* Storage can be disabled. */ }
+  },[panelWidth])
   const resizePanel=(width:number)=>setPanelWidth(Math.min(400,Math.max(180,width)))
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [inviteOpen, setInviteOpen] = useState(false)

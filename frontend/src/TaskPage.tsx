@@ -130,7 +130,18 @@ function Workspace({ initial, projectId, taskId, projectName, people, onBack, on
    <section className="task-note"><div className="mb-5 flex flex-wrap justify-between gap-2"><h2 className="font-extrabold">작업 노트</h2><span role="status" className="text-xs text-muted">{saveLabel}</span></div>{!data.canEditBody && <p className="mb-4 text-sm text-muted">읽기 전용 · 본문 수정 권한이 없어요.</p>}<EditorContent editor={editor}/>{data.canEditBody && <p className="mt-5 text-xs text-muted"># 제목, - 목록, **굵게** 등 마크다운으로 작성할 수 있어요. 입력을 멈추면 자동 저장돼요.</p>}</section>
    {error && <div role="alert" className="rounded-xl bg-danger-soft p-4 text-sm text-danger"><p>{error}</p>{blocked.current && (conflict ? <><p className="mt-2">다른 팀원이 저장했어요. 내 글은 유지됩니다. 최신 내용을 확인하고 합친 뒤 다시 저장해 주세요.</p><button className={`${button} mt-3`} onClick={resolveConflict}>최신 내용 확인</button>{latest !== null && <><pre className="my-3 max-h-64 overflow-auto whitespace-pre-wrap bg-white p-3 text-ink">{latest}</pre><button className={button} onClick={() => { blocked.current = false; setConflict(false); setLatest(null); void save() }}>내 편집 내용으로 다시 저장</button></>}</> : <button className={`${button} mt-3`} onClick={() => { blocked.current = false; void save() }}>저장 다시 시도</button>)}</div>}
    <section className="task-links"><h2 className="font-extrabold">첨부 파일</h2>
-    {data.files.map(file=><div key={file.id}><button className="text-brand underline" onClick={()=>void act(()=>downloadFile(path+"/files/"+file.id+"/download",file.name))}>{file.name} 내려받기</button></div>)}
+    {data.files.map(file=><div key={file.id} className="my-2 border-b border-line pb-2 text-sm">
+     <div className="flex flex-wrap items-center gap-3"><button className="break-all text-brand underline" disabled={busy} onClick={()=>void act(()=>downloadFile(path+"/files/"+file.id+"/download",file.name))}>{file.name} 내려받기</button>
+      {data.canEditBody && <button className="text-danger" disabled={busy} aria-label={file.name+" 지우기"} onClick={()=>{
+       if(window.confirm("‘"+file.name+"’ 파일을 지울까요?")) void act(async()=>{
+        await request(path+"/files/"+file.id,{method:"DELETE"})
+        setUploadNote("파일을 지웠어요.")
+        await refresh()
+       })
+      }}>지우기</button>}</div>
+     <small className="text-muted">{[file.size_bytes == null ? null : file.size_bytes.toLocaleString()+" B",file.created_by?.name].filter(Boolean).join(" · ")}</small>
+     {file.readable===false && <p className="text-xs text-muted">AI가 읽을 수 없는 파일{file.read_note && " · "+file.read_note}</p>}
+    </div>)}
     {data.canEditBody && <div className={"attachment-drop"+(dragging?" is-over":"")}
      onDragOver={e=>{if(e.dataTransfer.types.includes("Files")){e.preventDefault();setDragging(!busy)}}}
      onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDragging(false)}}

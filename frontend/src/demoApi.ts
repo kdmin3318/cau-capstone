@@ -24,6 +24,7 @@ const comments:Record<string,DemoComment[]> = {"demo/2":[
 ]}
 let consentAt: string | null = null
 const demoProfile: Record<string, unknown> = {id:1,email:demoEmail,name:"김민준",email_verified:true,contact_hours:"평일 10:00 - 22:00",bio:"샘플 데이터예요. 실제 서비스에서는 내가 적은 소개가 보여요.",completed_task_count:3}
+let nextFileId=1
 const uploads=new Map<string,{id:number;name:string;size_bytes:number;task:{id:string;title:string};created_by:{name:string};created_at:string;download_path:string;file:File}>()
 export function demoBlob(path:string){const item=uploads.get(path);if(!item)throw new Error("파일을 찾을 수 없어요.");return item.file}
 export async function demoRequest(path:string, init:RequestInit={}):Promise<unknown>{
@@ -33,9 +34,16 @@ export async function demoRequest(path:string, init:RequestInit={}):Promise<unkn
   const task=route&&tasks[route[1]]?.find(t=>t.id===route[2])
   const file=init.body.get("file")
   if(!task||!(file instanceof File)||!task.assignees.some(p=>p.email===demoEmail))throw new Error("파일을 올릴 수 없어요.")
-  const id=uploads.size+1,download_path=path+"/"+id+"/download"
-  const item={id,name:file.name,size_bytes:file.size,task:{id:task.id,title:task.title},created_by:{name:people[0].name},created_at:new Date().toISOString(),download_path,file}
+  const id=nextFileId++,download_path=path+"/"+id+"/download"
+  const item={id,readable:false,read_note:"데모에서는 파일 내용을 분석하지 않아요.",name:file.name,size_bytes:file.size,task:{id:task.id,title:task.title},created_by:{name:people[0].name},created_at:new Date().toISOString(),download_path,file}
   uploads.set(download_path,item);return item
+ }
+ const deletion=path.match(/^\/projects\/([^/]+)\/tasks\/([^/]+)\/files\/\d+$/)
+ if(deletion && init.method==="DELETE"){
+  const task=tasks[deletion[1]]?.find(t=>t.id===deletion[2])
+  if(!task?.assignees.some(p=>p.email===demoEmail))throw new Error("파일을 지울 권한이 없어요.")
+  if(!uploads.delete(path+"/download"))throw new Error("파일을 찾을 수 없어요.")
+  return null
  }
  const body=init.body?JSON.parse(String(init.body)):{}
  if(path==="/users/me/llm-consent"&&init.method==="PUT"){consentAt=body.agree?new Date().toISOString():null;return {llm_consent_at:consentAt}}
