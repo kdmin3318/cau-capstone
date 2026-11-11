@@ -1,18 +1,29 @@
+from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 
 from app.api.deps import CurrentUser, DbSession, get_project
 from app.schemas.project import (
+    ActivityOut,
+    InviteCodeOut,
     JoinRequest,
     JoinResponse,
+    LeaderTransferRequest,
     MemberOut,
+    MemberRemoved,
+    PersonBrief,
+    Progress,
     ProjectCreate,
+    ProjectDeleteRequest,
     ProjectDetail,
     ProjectSummary,
-    Progress,
+    ProjectUpdate,
+    TaskBrief,
+    TeamFileOut,
 )
 from app.services import projects as project_service
+from app.services import team_admin, team_feed
 from app.services.projects import ProjectContext
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -43,7 +54,10 @@ def _detail(db, ctx: ProjectContext) -> ProjectDetail:
         **_summary(ctx, len(members)).model_dump(),
         # 초대는 조장만 (10/7 흐름도). 팀원에게는 코드를 보여주지 않음
         invite_code=ctx.team.invite_code if ctx.is_leader else None,
-        members=[MemberOut(user_id=u.id, name=u.name, role=m.role) for m, u in members],
+        members=[
+            MemberOut(user_id=u.id, name=u.name, role=m.role, contact_hours=u.contact_hours, bio=u.bio)
+            for m, u in members
+        ],
         progress=Progress(done=done, total=total, percent=round(done * 100 / total) if total else 0),
     )
 
@@ -73,3 +87,149 @@ def join_project(body: JoinRequest, db: DbSession, user: CurrentUser) -> JoinRes
 @router.get("/{project_id}", response_model=ProjectDetail, summary="팀 홈: 프로젝트 정보·멤버·진행률", responses=_member_errors)
 def read_project(ctx: Project, db: DbSession) -> ProjectDetail:
     return _detail(db, ctx)
+
+
+# ---------- 팀 관리 (조장) ----------
+
+_leader_errors = {**_member_errors, 403: {"description": "LEADER_ONLY: 조장만 / NOT_PROJECT_MEMBER"}}
+
+
+@router.patch(
+    "/{project_id}",
+    response_model=ProjectDetail,
+    summary="프로젝트 이름·소개 수정 (조장, 바꿀 칸만)",
+    responses=_leader_errors,
+)
+def update_project(body: ProjectUpdate, ctx: Project, db: DbSession) -> ProjectDetail:
+    changes = body.model_dump(exclude_unset=True)
+    if changes.get("name") is None:
+        changes.pop("name", None)
+    if "description" in changes:
+        changes["description"] = changes["description"] or None
+    team_admin.update_project(db, ctx, **changes)
+    return _detail(db, ctx)
+
+
+@router.delete(
+    "/{project_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="프로젝트 삭제 (조장, 이름 확인)",
+    description="실수 방지로 `confirm_name`에 프로젝트 이름을 그대로 보내야 해요. 팀원 모두 더 이상 들어올 수 없어요.",
+    responses={**_leader_errors, 400: {"description": "CONFIRM_NAME_MISMATCH"}},
+)
+def delete_project(body: ProjectDeleteRequest, ctx: Project, db: DbSession) -> None:
+    team_admin.delete_project(db, ctx, confirm_name=body.confirm_name)
+
+
+@router.post(
+    "/{project_id}/invite-code",
+    response_model=InviteCodeOut,
+    summary="초대 코드 새로 만들기 (조장, 예전 코드는 바로 무효)",
+    responses=_leader_errors,
+)
+def regenerate_invite_code(ctx: Project, db: DbSession) -> InviteCodeOut:
+    return InviteCodeOut(invite_code=team_admin.regenerate_invite_code(db, ctx))
+
+
+@router.post(
+    "/{project_id}/leader",
+    response_model=ProjectDetail,
+    summary="조장 넘기기 (조장)",
+    description="나는 팀원이 되고 고른 사람이 조장이 돼요.",
+    responses={**_leader_errors, 404: {"description": "MEMBER_NOT_FOUND / PROJECT_NOT_FOUND"}, 400: {"description": "ALREADY_LEADER"}},
+)
+def transfer_leader(body: LeaderTransferRequest, ctx: Project, db: DbSession) -> ProjectDetail:
+    team_admin.transfer_leader(db, ctx, body.user_id)
+    db.refresh(ctx.member)
+    return _detail(db, ctx)
+
+
+@router.delete(
+    "/{project_id}/members/{user_id}",
+    response_model=MemberRemoved,
+    summary="팀원 내보내기 (조장)",
+    description="그 팀원이 맡던 **끝나지 않은** 작업에서 담당이 빠져요(끝난 작업의 기록은 남음). "
+    "다시 못 들어오게 하려면 초대 코드도 새로 만드세요.",
+    responses={**_leader_errors, 404: {"description": "MEMBER_NOT_FOUND"}, 400: {"description": "CANNOT_REMOVE_SELF"}},
+)
+def remove_member(user_id: int, ctx: Project, db: DbSession) -> MemberRemoved:
+    return MemberRemoved(released_task_count=team_admin.remove_member(db, ctx, user_id))
+
+
+@router.post(
+    "/{project_id}/leave",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="프로젝트 나가기",
+    description="맡던 끝나지 않은 작업에서 담당이 빠져요. 조장은 다른 팀원이 있으면 조장을 먼저 넘겨야 해요. "
+    "마지막 한 명이 나가면 프로젝트도 삭제돼요. 초대 코드로 다시 들어올 수 있어요.",
+    responses={**_member_errors, 409: {"description": "LEADER_MUST_TRANSFER"}},
+)
+def leave_project(ctx: Project, db: DbSession) -> None:
+    team_admin.leave_project(db, ctx)
+
+
+# ---------- 팀 단위로 모아 보기 ----------
+
+def _people(db, ids: set[int]) -> dict[int, PersonBrief]:
+    from app.models import User
+
+    if not ids:
+        return {}
+    from sqlalchemy import select
+
+    return {u.id: PersonBrief(user_id=u.id, name=u.name) for u in db.scalars(select(User).where(User.id.in_(ids)))}
+
+
+def _task_brief(t) -> TaskBrief | None:
+    return TaskBrief(id=t.id, title=t.title, deleted=t.deleted_at is not None) if t is not None else None
+
+
+@router.get(
+    "/{project_id}/files",
+    response_model=list[TeamFileOut],
+    summary="팀 파일 목록 (모든 작업의 파일, 최근 올린 순)",
+    responses=_member_errors,
+)
+def list_team_files(ctx: Project, db: DbSession) -> list[TeamFileOut]:
+    return [
+        TeamFileOut(
+            id=a.id,
+            task=_task_brief(t),
+            name=a.original_name or "",
+            size_bytes=a.size_bytes or 0,
+            mime_type=a.mime_type or "application/octet-stream",
+            readable=a.extract_status == "READABLE",
+            created_by=PersonBrief(user_id=u.id, name=u.name),
+            created_at=a.created_at,
+            download_path=f"/projects/{ctx.team.id}/tasks/{t.id}/files/{a.id}/download",
+        )
+        for a, t, u in team_feed.team_files(db, ctx)
+    ]
+
+
+@router.get(
+    "/{project_id}/activity",
+    response_model=list[ActivityOut],
+    summary="최근 활동 (최신순)",
+    description="작업 추가·상태 변경·수정·삭제, 댓글, 파일·링크, 멤버 들어옴·나감을 시간순으로. "
+    "더 보기는 마지막 항목의 `at`을 `before`로 보내기.",
+    responses=_member_errors,
+)
+def recent_activity(
+    ctx: Project,
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    before: Annotated[datetime | None, Query(description="이 시각보다 이전 활동만 (더 보기)")] = None,
+) -> list[ActivityOut]:
+    items = team_feed.recent_activity(db, ctx, limit=limit, before=before)
+    people = _people(db, {a.actor_id for a in items if a.actor_id is not None})
+    return [
+        ActivityOut(
+            type=a.type,
+            at=a.at,
+            actor=people.get(a.actor_id) if a.actor_id is not None else None,
+            task=_task_brief(a.task),
+            detail=a.detail,
+        )
+        for a in items
+    ]

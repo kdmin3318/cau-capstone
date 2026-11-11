@@ -74,6 +74,27 @@ def settings():
     return get_settings()
 
 
+VERIFY_CODES: dict[str, str] = {}  # 이메일 → 마지막으로 보낸 인증 코드
+
+
+@pytest.fixture(autouse=True)
+def _capture_verification_codes(monkeypatch):
+    """인증 메일을 가로채서 코드를 기억 (진짜 사용자처럼 메일로 받은 코드를 입력하게)."""
+    VERIFY_CODES.clear()
+
+    def fake_send(to: str, code: str, expire_minutes: int) -> None:
+        VERIFY_CODES[to] = code
+
+    monkeypatch.setattr("app.services.auth.send_verification_email", fake_send)
+    return VERIFY_CODES
+
+
+def verify(client: TestClient, email: str, token: str):
+    return client.post(
+        "/api/auth/email-verification/confirm", json={"code": VERIFY_CODES[email]}, headers=auth_header(token)
+    )
+
+
 @pytest.fixture
 def sent_emails(monkeypatch) -> list[dict]:
     """메일 발송을 가로채서 보낸 메일 목록을 돌려줍니다."""
@@ -105,6 +126,7 @@ class Person:
         res = signup(client, email=email, name=name)
         assert res.status_code == 201, res.text
         body = res.json()
+        assert verify(client, email, body["access_token"]).status_code == 200
         self.id = body["user"]["id"]
         self.name = name
         self.headers = auth_header(body["access_token"])

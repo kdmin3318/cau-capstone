@@ -60,26 +60,55 @@
 
 ---
 
-## 1. 회원 (로그인 PR #2)
+## 1. 회원 (로그인 PR #2, 계정 관리 11/09)
 
 ### POST `/api/auth/signup` — 회원가입
 요청 `{ "email": "a@b.com", "password": "8자 이상", "name": "문준호" }`
-응답 201 — 가입하면 바로 로그인 상태
+응답 201 — 가입하면 바로 로그인 상태 + **6자리 인증 코드를 메일로 보냄**
 ```json
 { "access_token": "eyJ...", "token_type": "bearer", "expires_in": 86400,
-  "user": { "id": 1, "email": "a@b.com", "name": "문준호", "role": "STUDENT", "created_at": "..." } }
+  "user": { "id": 1, "email": "a@b.com", "name": "문준호", "role": "STUDENT",
+            "email_verified": false, "contact_hours": null, "bio": null,
+            "llm_consent_at": null, "created_at": "...", "completed_task_count": null } }
 ```
 에러: 409 `EMAIL_TAKEN`, 422. 탈퇴한 계정의 이메일로는 다시 가입할 수 있어요 (10/12 회의).
+- **`email_verified: false`인 동안은 프로젝트 만들기·참여·들어가기가 403 `EMAIL_NOT_VERIFIED`** → 화면은 인증 코드 입력 화면을 띄우면 됨
+- 남의 이메일로 가입만 해 두고 인증하지 않은 계정은, 인증 유효 시간(30분)이 지나면 진짜 주인이 같은 이메일로 다시 가입할 수 있어요
+- 메일 서버 문제로 코드 발송이 실패해도 가입은 됨 → '코드 다시 받기'
+- 내 컴퓨터(`EMAIL_BACKEND=console`)에서는 코드가 **백엔드 터미널 로그**에 찍혀요. 귀찮으면 `.env`에 `REQUIRE_EMAIL_VERIFICATION=false`
+
+### POST `/api/auth/email-verification/confirm` — 이메일 인증 (로그인 필요)
+요청 `{ "code": "123456" }` → 응답 200 (내 정보, `email_verified: true`). 이미 인증됐으면 그대로 200
+에러: 400 `CODE_INVALID` (메시지에 남은 횟수) / 400 `CODE_EXPIRED` (30분 지남 또는 5번 틀림 → 다시 받기), 422 (숫자 6자리 아님)
+
+### POST `/api/auth/email-verification/resend` — 인증 코드 다시 받기 (로그인 필요)
+응답 200 `{ "message" }`. 예전 코드는 무효. 에러: 429 `TOO_SOON` (60초에 한 번, 메시지에 남은 초), 409 `ALREADY_VERIFIED`
 
 ### POST `/api/auth/login` — 로그인
-요청 `{ "email", "password" }` → 응답 200 (가입 응답과 같음). 에러: 401 `INVALID_CREDENTIALS`
+요청 `{ "email", "password" }` → 응답 200 (가입 응답과 같음). 에러: 401 `INVALID_CREDENTIALS`,
+429 `LOGIN_LOCKED` (같은 계정에 **5번 연속 틀리면 10분 동안** 막힘. 메시지에 남은 분. 비밀번호 재설정은 가능)
 
-### POST `/api/auth/logout` — 로그아웃
-응답 204. 프론트는 들고 있던 토큰을 지우면 됩니다.
+### POST `/api/auth/logout` — 로그아웃 (모든 기기)
+응답 204. 지금까지 발급한 토큰이 **모두 무효**가 돼요(다른 기기도 로그아웃). 프론트는 응답과 상관없이 토큰을 지우면 됨.
 
-### GET `/api/users/me` — 내 정보
-응답 200 `{ "id", "email", "name", "role", "llm_consent_at", "created_at" }`
-`llm_consent_at`: 외부 AI 전송에 동의한 시각. `null`이면 동의 안 함
+### GET `/api/users/me` — 내 정보 (프로필 화면)
+응답 200 `{ "id", "email", "name", "role", "email_verified", "contact_hours", "bio", "llm_consent_at", "created_at", "completed_task_count" }`
+- `contact_hours`: 연락 가능 시간 (예: "평일 10:00 - 22:00"), `bio`: 한 줄 소개. 안 적었으면 `null`
+- `completed_task_count`: 프로필의 '완료한 작업'. 내가 담당 중인 작업 중 제출·완료된 것 (지운 작업 제외)
+- `llm_consent_at`: 외부 AI 전송에 동의한 시각. `null`이면 동의 안 함
+
+### PATCH `/api/users/me` — 내 프로필 수정 (바꿀 칸만)
+요청 예 `{ "name": "김서연", "contact_hours": "평일 10:00 - 22:00", "bio": "빠른 공유 좋아해요" }` → 응답 200 (내 정보)
+- 보낸 칸만 바뀜. `contact_hours`·`bio`에 `""`를 보내면 지워짐. 이름은 1~50자, 연락 시간 50자, 소개 200자까지
+- 이메일은 못 바꿈
+
+### PUT `/api/users/me/password` — 비밀번호 바꾸기 (로그인 상태)
+요청 `{ "current_password", "new_password" }` → 응답 200 **새 토큰** (로그인 응답과 같은 모양). 프론트는 새 토큰으로 바꿔 끼우기. 다른 기기는 로그아웃.
+에러: 400 `WRONG_PASSWORD`, 422 (새 비밀번호 규칙은 가입과 같음)
+
+### DELETE `/api/users/me` — 회원 탈퇴
+요청 `{ "password" }` → 응답 204. 모든 프로젝트에서 나가고 로그인 불가. 작업·댓글·제출 기록은 팀에 남음. 혼자 쓰던 프로젝트는 같이 삭제.
+에러: 400 `WRONG_PASSWORD`, 409 `LEADER_MUST_TRANSFER` (다른 팀원이 있는 프로젝트의 조장이면 조장을 먼저 넘기기. 메시지에 프로젝트 이름)
 
 ### PUT `/api/users/me/llm-consent` — 외부 AI 전송 동의 / 철회
 요청 `{ "agree": true }` (철회는 `false`) → 응답 200 (내 정보와 같은 모양)
@@ -133,6 +162,53 @@
 - `invite_code`는 **조장에게만** 보이고 팀원이면 `null`
 - `members`는 조장 먼저, 그다음 들어온 순
 - `progress.done` = 제출됨 + 완료 + 제출됨(일부 미충족) 작업 수, `total` = 삭제 안 된 전체 작업 수, `percent` = 반올림 정수
+- `members[]`에 `contact_hours`(연락 가능 시간), `bio`(한 줄 소개)도 있음 (각자 프로필에 적은 값, 없으면 null)
+
+### 팀 관리 (11/09)
+조장 전용 API를 팀원이 부르면 403 `LEADER_ONLY`.
+
+| API | 누가 | 설명 |
+|---|---|---|
+| `PATCH /api/projects/{id}` `{name?, description?}` | 조장 | 이름·소개 수정 (바꿀 칸만, 소개 `""`면 지움) → 200 프로젝트 상세 |
+| `DELETE /api/projects/{id}` `{confirm_name}` | 조장 | 삭제. 실수 방지로 이름을 그대로 입력 (틀리면 400 `CONFIRM_NAME_MISMATCH`) → 204 |
+| `POST /api/projects/{id}/invite-code` | 조장 | 초대 코드 새로 만들기 → 200 `{invite_code}`. **예전 코드는 바로 무효** |
+| `POST /api/projects/{id}/leader` `{user_id}` | 조장 | 조장 넘기기. 나는 팀원이 됨 → 200 프로젝트 상세(내 기준이라 `my_role: MEMBER`, `invite_code: null`). 404 `MEMBER_NOT_FOUND`, 400 `ALREADY_LEADER` |
+| `DELETE /api/projects/{id}/members/{user_id}` | 조장 | 팀원 내보내기 → 200 `{released_task_count}`. 400 `CANNOT_REMOVE_SELF`, 404 `MEMBER_NOT_FOUND` |
+| `POST /api/projects/{id}/leave` | 누구나 | 나가기 → 204. 조장은 다른 팀원이 있으면 409 `LEADER_MUST_TRANSFER`. 마지막 한 명이 나가면 프로젝트도 삭제 |
+
+나가기·내보내기 규칙
+- 그 사람이 맡던 **끝나지 않은** 작업에서는 담당이 빠짐 (`released_task_count`). 끝난 작업(완료·제출됨)의 담당 기록은 기여 기록으로 남음
+- 담당자가 아무도 없는 작업은 마감이 지나도 자동 판정을 하지 않고 기다림 → 조장이 작업 수정으로 담당자를 다시 지정
+- 초대 코드로 다시 들어올 수 있음 (팀원으로, 예전 담당은 돌아오지 않음). 막으려면 초대 코드를 새로 만들기
+
+### GET `/api/projects/{id}/files` — 팀 파일 목록
+응답 200 — 모든 작업의 파일, 최근 올린 순 (지운 파일·지운 작업 제외)
+```json
+[ { "id": 12, "task": { "id": 3, "title": "발표 자료", "deleted": false }, "name": "중간발표.pptx",
+    "size_bytes": 1048576, "mime_type": "application/vnd...", "readable": true,
+    "created_by": { "user_id": 2, "name": "서연" }, "created_at": "...",
+    "download_path": "/projects/1/tasks/3/files/12/download" } ]
+```
+내려받기: `GET /api` + `download_path` (로그인 토큰 필요)
+
+### GET `/api/projects/{id}/activity?limit=30&before=...` — 최근 활동
+응답 200 — 최신순
+```json
+[ { "type": "STATUS_CHANGED", "at": "...", "actor": { "user_id": 2, "name": "서연" },
+    "task": { "id": 3, "title": "회의록", "deleted": false },
+    "detail": { "from": "DRAFTING", "to": "SUBMITTED", "reason": "SUBMITTED" } } ]
+```
+| type | detail |
+|---|---|
+| `TASK_CREATED` | - |
+| `STATUS_CHANGED` | `{from, to, reason}` (마감 자동 판정이면 `actor: null`) |
+| `TASK_EDITED` | `{field}` (TITLE, ASSIGNEES, DUE_AT …) |
+| `TASK_DELETED` | - |
+| `COMMENT_ADDED` | `{preview}` (60자) |
+| `FILE_UPLOADED` / `LINK_ADDED` | `{name}` / `{url}` |
+| `MEMBER_JOINED` / `MEMBER_LEFT` | - (`actor`가 그 사람, `task: null`) |
+
+더 보기: 마지막 항목의 `at`을 `before`로 보내기. `limit` 1~100
 
 ---
 
@@ -373,7 +449,7 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 | AI 제공사·모델 | 미정. 개발용 가짜 AI(`fake`)로 화면 연결 가능 | `.env`의 `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` |
 | AI 하루 확인 횟수 | 작업당 10번 (미리 확인 + 판정 합산, 같은 내용 재확인은 안 셈) | `LLM_DAILY_LIMIT_PER_TASK` |
 | AI 동의 범위 | 담당자 전원이 동의해야 확인 (설계서 9장 5번 기본값) | 회의 |
-| 수정 이력 보기 (최근 활동) | 없음 (P0-a "되면") | 다음 단계 |
+| 수정 이력 보기 (최근 활동) | 팀 단위 `GET /projects/{id}/activity` (11/09) | 작업 단위 필터는 필요하면 추가 |
 | 댓글 지우기 권한 | 쓴 사람 + 조장 | 회의 |
 | 댓글 알림 | 없음 (설계서 9장 7번 미정) | 알림 기능과 함께 |
 | 알림 | 없음 (P0-b) | 다음 단계 |

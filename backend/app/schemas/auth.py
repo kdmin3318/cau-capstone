@@ -63,5 +63,9 @@ class PasswordResetConfirm(RequestModel):
         return _check_password(v)
 
 
+class EmailVerifyConfirm(RequestModel):
+    code: str = Field(pattern=r"^\s*\d{6}\s*$", description="메일로 받은 6자리 숫자")
+
+
 class MessageResponse(BaseModel):
     message: str

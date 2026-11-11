@@ -14,10 +14,11 @@ from app.models.task import (
     TaskPage,
     TaskStatusLog,
 )
-from app.models.user import User
+from app.models.user import EmailVerificationCode, User
 
 __all__ = [
     "User",
+    "EmailVerificationCode",
     "PasswordResetToken",
     "Team",
     "TeamMember",
