@@ -248,7 +248,7 @@
 ```
 
 - `ai` — "AI로 미리 확인" 버튼용. `available=false`면 버튼을 끄고 `message`를 그대로 보여 주세요
-  (`reason`: `AI_OFF` 꺼짐 · `NOT_TEXT` 결과물 형태가 글·파일이 아님 · `NO_CRITERIA` 완료 조건 없음 · `NO_CONSENT` 담당자 중 동의 안 한 사람 · `NO_TEXT` 본문도 없고 읽을 수 있는 파일도 없음 · `DAILY_LIMIT` 오늘 횟수 다 씀)
+  (`reason`: `AI_OFF` 꺼짐 · `NO_CRITERIA` 완료 조건 없음 · `NO_CONSENT` 담당자 중 동의 안 한 사람 · `NO_TEXT` 본문도 없고 읽을 수 있는 파일도 없음 · `DAILY_LIMIT` 오늘 횟수 다 씀)
 - `ai_check` — 작업 페이지 "완료까지" 체크 목록. 가장 최근 AI 확인 결과이고 **담당자에게만** 보여요 (다른 사람에겐 `null`)
   - `verdict`: `MET` 충족 ✓ · `NOT_MET` 미충족 · `UNDETERMINED` 판단 불가
   - `status`가 `PENDING`이면 "확인 중", `FAILED`면 "AI 확인 실패 — 잠시 후 다시 확인해요"
@@ -281,7 +281,7 @@
 | assignee_ids | ✅ | 1명 이상, 이 프로젝트 멤버만 (중복은 하나로) |
 | due_date | ✅ | 오늘 또는 그 뒤. 그날 23:59:59로 저장 |
 | start_date | | 비우면 오늘. 마감일보다 늦으면 안 됨 |
-| deliverable_type | | `TEXT`(기본)·`FILE`·`LINK`·`PHOTO` |
+| deliverable_type | | `TEXT`(기본)·`FILE`·`LINK`·`PHOTO`. **11/11부터 화면에서 안 받고 AI 확인에도 안 씀** (예전 데이터 호환용으로만 남김) |
 | completion_criteria | | 한 줄씩 배열, 빈 줄 무시, 최대 20줄·줄당 200자 |
 | description | | 2000자 이하 |
 
@@ -372,7 +372,7 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 - 내용(공백 뺀 글자 1자 이상 또는 링크 1개 이상)이 없으면 400 `NO_CONTENT`
 - 이미 제출됨·완료면 409 `ALREADY_SUBMITTED` (`보완 필요`에서는 고친 뒤 다시 누를 수 있음)
 - 마감이 지났으면 `flags`에 `LATE`(지각)
-- **AI 판정**: 결과물 형태가 글·파일 + 완료 조건 있음 + 담당자 모두 동의 + (본문 또는 읽을 수 있는 파일)이 있으면, 이 요청 안에서 바로 AI가 확인해요 (최대 약 10초)
+- **AI 판정**: 완료 조건 있음 + 담당자 모두 동의 + (본문 또는 읽을 수 있는 파일)이 있으면, 이 요청 안에서 바로 AI가 확인해요 (최대 약 10초)
   - 모두 충족 → `완료`, 일부 미충족 → `보완 필요`(마감 후면 `제출됨(일부 미충족)`), 판단 불가 → `제출됨`
   - AI가 늦거나 실패하면 일단 `제출됨`으로 응답하고, 서버가 1분마다 다시 확인해서 상태를 바꿔요 (`ai_check.status`가 `PENDING`/`FAILED`)
 응답 200 `TaskDetail` (`ai_check`에 판정 결과)

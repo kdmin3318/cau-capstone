@@ -187,7 +187,7 @@ class AiCheckOut(BaseModel):
 class AiAvailability(BaseModel):
     available: bool = Field(description="지금 'AI로 미리 확인'을 누를 수 있는지 (권한과 별개)")
     reason: str | None = Field(
-        description="못 하는 이유 코드: AI_OFF, NOT_TEXT, NO_CRITERIA, NO_CONSENT, NO_TEXT, DAILY_LIMIT"
+        description="못 하는 이유 코드: AI_OFF, NO_CRITERIA, NO_CONSENT, NO_TEXT, DAILY_LIMIT"
     )
     message: str | None = Field(description="화면에 그대로 보여 줄 이유 문구")
     used_today: int = Field(description="오늘 이 작업에서 AI를 부른 횟수")
