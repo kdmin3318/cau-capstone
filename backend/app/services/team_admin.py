@@ -98,8 +98,8 @@ def regenerate_invite_code(db: Session, ctx: ProjectContext) -> str:
 
 # ---------- 멤버 ----------
 
-def end_open_assignments(db: Session, team_id: int, user_id: int, *, reason: str, actor_id: int) -> int:
-    """끝나지 않은 작업에서 담당을 뺌. 뺀 작업 수를 돌려줌."""
+def end_open_assignments(db: Session, team_id: int, user_id: int, *, reason: str, actor_id: int) -> list[Task]:
+    """끝나지 않은 작업에서 담당을 뺌. 담당을 뺀 작업들을 돌려줌."""
     now = now_utc()
     rows = db.execute(
         select(TaskAssignee, Task)
@@ -133,7 +133,7 @@ def end_open_assignments(db: Session, team_id: int, user_id: int, *, reason: str
                 edited_by=actor_id,
             )
         )
-    return len(rows)
+    return [task for _, task in rows]
 
 
 def leave_project(db: Session, ctx: ProjectContext) -> None:
@@ -143,8 +143,11 @@ def leave_project(db: Session, ctx: ProjectContext) -> None:
         raise AppError(
             409, "LEADER_MUST_TRANSFER", "조장은 다른 팀원에게 조장을 넘긴 뒤 나갈 수 있어요."
         )
-    end_open_assignments(db, team.id, ctx.member.user_id, reason="MEMBER_LEFT", actor_id=ctx.member.user_id)
+    released = end_open_assignments(db, team.id, ctx.member.user_id, reason="MEMBER_LEFT", actor_id=ctx.member.user_id)
     ctx.member.left_at = now_utc()
+    from app.services.notifications import notify_unassigned
+
+    notify_unassigned(db, released, who_id=ctx.member.user_id, why="프로젝트에서 나가서")
     if others == 0:
         team.deleted_at = now_utc()  # 마지막 사람이 나가면 아무도 못 들어가는 프로젝트라 같이 정리
     db.commit()
@@ -160,7 +163,7 @@ def remove_member(db: Session, ctx: ProjectContext, user_id: int) -> int:
     released = end_open_assignments(db, team.id, user_id, reason="REMOVED", actor_id=ctx.member.user_id)
     target.left_at = now_utc()
     db.commit()
-    return released
+    return len(released)
 
 
 def transfer_leader(db: Session, ctx: ProjectContext, user_id: int) -> None:
