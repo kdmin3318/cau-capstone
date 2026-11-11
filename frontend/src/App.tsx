@@ -685,9 +685,8 @@ function NotificationBell() {
   const [unread, setUnread] = useState(0)
   const [items, setItems] = useState<NotificationItem[] | null>(null)
   const [error, setError] = useState("")
-  const [answering, setAnswering] = useState<{ id: number; mode: "HELP" | "EXTEND" } | null>(null)
-  const [note, setNote] = useState("")
-  const [due, setDue] = useState("")
+  // The note/date belong to one notification only, so another notification's button can never send them (PR #22 review)
+  const [answering, setAnswering] = useState<{ id: number; mode: "HELP" | "EXTEND"; note: string; due: string } | null>(null)
   const refreshCount = () => { unreadNotificationCount().then(setUnread).catch(() => { /* keep last count */ }) }
   useEffect(() => { refreshCount(); const timer = window.setInterval(refreshCount, 60_000); return () => window.clearInterval(timer) }, [])
   const load = () => { setError(""); listNotifications().then(setItems).catch(e => setError(errorMessage(e, "알림을 불러오지 못했어요."))) }
@@ -698,10 +697,12 @@ function NotificationBell() {
   }
   const answer = async (n: NotificationItem, response: "IN_PROGRESS" | "HELP" | "EXTEND") => {
     setError("")
+    const draft = response !== "IN_PROGRESS" && answering?.id === n.id ? answering : null
     try {
-      const updated = await respondNotification(n.id, response, note.trim(), response === "EXTEND" ? due : undefined)
+      const updated = await respondNotification(n.id, response, draft?.note.trim(), response === "EXTEND" ? draft?.due : undefined)
       setItems(list => list?.map(x => x.id === n.id ? updated : x) ?? null)
-      setAnswering(null); setNote(""); setDue(""); refreshCount()
+      if (answering?.id === n.id) setAnswering(null)
+      refreshCount()
     } catch (e) { setError(errorMessage(e, "답하지 못했어요.")) }
   }
   const ANSWERED: Record<string, string> = { IN_PROGRESS: "진행 중이라고 답했어요", HELP: "도움을 요청했어요", EXTEND: "연장을 요청했어요" }
@@ -732,13 +733,13 @@ function NotificationBell() {
                   <div className="mt-2 grid gap-2">
                     <div className="flex flex-wrap gap-2">
                       <button onClick={() => answer(n, "IN_PROGRESS")} className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold hover:bg-surface">진행 중이에요</button>
-                      <button onClick={() => { setAnswering({ id: n.id, mode: "HELP" }); setNote("") }} className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold hover:bg-surface">도움이 필요해요</button>
-                      <button onClick={() => { setAnswering({ id: n.id, mode: "EXTEND" }); setNote("") }} className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold hover:bg-surface">연장 요청</button>
+                      <button onClick={() => setAnswering({ id: n.id, mode: "HELP", note: "", due: "" })} className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold hover:bg-surface">도움이 필요해요</button>
+                      <button onClick={() => setAnswering({ id: n.id, mode: "EXTEND", note: "", due: "" })} className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold hover:bg-surface">연장 요청</button>
                     </div>
                     {answering?.id === n.id && (
                       <form className="grid gap-2" onSubmit={e => { e.preventDefault(); void answer(n, answering.mode) }}>
-                        {answering.mode === "EXTEND" && <input required type="date" min={new Date().toISOString().slice(0, 10)} value={due} onChange={e => setDue(e.target.value)} aria-label="원하는 마감일" className={`${fieldClass} py-2`} />}
-                        <input maxLength={300} value={note} onChange={e => setNote(e.target.value)} placeholder={answering.mode === "HELP" ? "어떤 도움이 필요한지 (선택)" : "조장에게 남길 말 (선택)"} aria-label="메모" className={`${fieldClass} py-2`} />
+                        {answering.mode === "EXTEND" && <input required type="date" min={new Date().toISOString().slice(0, 10)} value={answering.due} onChange={e => setAnswering({ ...answering, due: e.target.value })} aria-label="원하는 마감일" className={`${fieldClass} py-2`} />}
+                        <input maxLength={300} value={answering.note} onChange={e => setAnswering({ ...answering, note: e.target.value })} placeholder={answering.mode === "HELP" ? "어떤 도움이 필요한지 (선택)" : "조장에게 남길 말 (선택)"} aria-label="메모" className={`${fieldClass} py-2`} />
                         <button className="rounded-lg bg-brand px-3 py-2 text-xs font-bold text-white">{answering.mode === "HELP" ? "조장에게 도움 요청" : "조장에게 연장 요청"}</button>
                       </form>
                     )}
@@ -763,8 +764,13 @@ function AttentionBanner({ project, onOpenTask }: { project: Project; onOpenTask
   useEffect(() => {
     if (project.my_role !== "LEADER") return
     const controller = new AbortController()
-    listAttention(project.id, controller.signal).then(setItems).catch(() => setItems([]))
-    return () => controller.abort()
+    const load = () => { listAttention(project.id, controller.signal).then(setItems).catch(() => { /* keep the last list */ }) }
+    load()
+    // A new help request should show up without a refresh: same 1-minute rhythm as the bell, plus when the tab comes back (PR #22 review)
+    const timer = window.setInterval(load, 60_000)
+    const onFocus = () => { if (document.visibilityState === "visible") load() }
+    document.addEventListener("visibilitychange", onFocus)
+    return () => { controller.abort(); window.clearInterval(timer); document.removeEventListener("visibilitychange", onFocus) }
   }, [project.id, project.my_role, reload])
   if (project.my_role !== "LEADER" || items.length === 0) return message ? <p role="status" className="mx-auto mt-4 max-w-dashboard px-5 text-sm font-bold text-success md:px-8">{message}</p> : null
   const run = async (job: () => Promise<void>, done: string) => {
@@ -777,7 +783,7 @@ function AttentionBanner({ project, onOpenTask }: { project: Project; onOpenTask
         <p className="flex items-center gap-2 text-sm font-extrabold text-warning"><Icon name="warning" className="size-4" /> 확인이 필요한 작업 {items.length}개</p>
         <ul className="mt-3 grid gap-2">
           {items.map((a, i) => {
-            const key = `${a.kind}-${a.taskId}-${a.userId}-${i}`
+            const key = a.key || `${a.kind}-${a.taskId}-${a.userId}-${i}`
             const others = project.people.filter(p => p.id !== a.userId)
             return (
               <li key={key} className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 text-sm">
@@ -796,7 +802,7 @@ function AttentionBanner({ project, onOpenTask }: { project: Project; onOpenTask
                   )}
                   {a.kind === "EXTENSION_REQUESTED" && <button onClick={() => onOpenTask(a.taskId)} className="rounded-lg border border-line px-3 py-1 text-xs font-bold">마감 바꾸러 가기</button>}
                   {a.kind === "NO_ASSIGNEE" && <button onClick={() => onOpenTask(a.taskId)} className="rounded-lg border border-line px-3 py-1 text-xs font-bold">담당자 정하러 가기</button>}
-                  {a.flagId !== null && <button onClick={() => void run(() => dismissAttention(project.id, a.flagId as number), "확인 처리했어요.")} className="rounded-lg border border-line px-3 py-1 text-xs font-bold">확인했어요</button>}
+                  {a.key && <button onClick={() => void run(() => dismissAttention(project.id, a.key), "확인 처리했어요.")} className="rounded-lg border border-line px-3 py-1 text-xs font-bold">확인했어요</button>}
                 </span>
               </li>
             )

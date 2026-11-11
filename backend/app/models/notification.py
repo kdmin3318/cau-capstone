@@ -22,6 +22,7 @@ from sqlalchemy import (
     Index,
     String,
     Text,
+    UniqueConstraint,
     func,
     text,
 )
@@ -45,6 +46,7 @@ RESPONDABLE_TYPES = ("CHECKIN", "MISSED")
 RESPONSES = ("IN_PROGRESS", "HELP", "EXTEND")
 # 스케줄러가 만드는 알림: 같은 작업·사람·종류는 한 번만 (여러 번 돌아도 중복 없음)
 ONCE_TYPES = ("CHECKIN", "MISSED", "LEADER_ALERT")
+ONCE_TYPES_SQL = f"type IN {sql_in(ONCE_TYPES)}"  # 부분 인덱스 조건 (ON CONFLICT에서도 이 글자 그대로 씀)
 
 
 class Notification(Base):
@@ -59,7 +61,7 @@ class Notification(Base):
             "user_id",
             "type",
             unique=True,
-            postgresql_where=text(f"type IN {sql_in(ONCE_TYPES)}"),
+            postgresql_where=text(ONCE_TYPES_SQL),
         ),
     )
 
@@ -77,4 +79,21 @@ class Notification(Base):
     requested_due_date: Mapped[date | None] = mapped_column(Date)
     responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AttentionDismissal(Base):
+    """조장이 띠에서 '확인했어요'로 내린 항목 중 표시(flag)가 없는 것: 연장 요청, 담당자 없음 (PR #22 리뷰).
+
+    key 예: EXT:45 (연장 요청에 답한 알림 45), NA:7:1731300000 (작업 7이 그 시각에 담당자를 잃음 →
+    나중에 또 비면 다른 key라 다시 뜸)
+    """
+
+    __tablename__ = "attention_dismissals"
+    __table_args__ = (UniqueConstraint("team_id", "key", name="uq_attention_dismissals_team_key"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    team_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("teams.id", ondelete="RESTRICT"), nullable=False)
+    key: Mapped[str] = mapped_column(String(80), nullable=False)
+    dismissed_by: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

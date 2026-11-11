@@ -58,6 +58,11 @@ class AttentionOut(BaseModel):
     task: TaskBrief
     user: PersonBrief | None = Field(description="그 담당자. NO_ASSIGNEE면 마지막 담당자(없으면 null)")
     since: datetime
-    flag_id: int | None = Field(description="NO_RESPONSE·HELP_REQUESTED일 때 '확인했어요'(dismiss)에 쓰는 id")
+    key: str = Field(description="'확인했어요'에 보내는 값 (POST .../attention/dismiss). 모든 항목에 있음")
+    flag_id: int | None = Field(description="NO_RESPONSE·HELP_REQUESTED의 표시 id (예전 dismiss 주소용)")
     requested_due_date: date | None
     note: str | None
+
+
+class DismissRequest(RequestModel):
+    key: str = Field(min_length=1, max_length=80, description="attention 항목의 key")
