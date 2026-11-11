@@ -764,13 +764,20 @@ function AttentionBanner({ project, onOpenTask }: { project: Project; onOpenTask
   useEffect(() => {
     if (project.my_role !== "LEADER") return
     const controller = new AbortController()
-    const load = () => { listAttention(project.id, controller.signal).then(setItems).catch(() => { /* keep the last list */ }) }
-    load()
-    // A new help request should show up without a refresh: same 1-minute rhythm as the bell, plus when the tab comes back (PR #22 review)
+    // Leaders only (members never call this). If the server says no (403/404: removed from the team, role changed,
+    // project deleted while the page is open), stop asking instead of failing every minute (PR #22 review)
+    const stop = () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", onFocus) }
+    const load = () => {
+      listAttention(project.id, controller.signal).then(setItems).catch(e => {
+        if (e instanceof ApiError && e.status >= 400 && e.status < 500) { setItems([]); stop() }
+      })
+    }
+    // A new help request should show up without a refresh: same 1-minute rhythm as the bell, plus when the tab comes back
     const timer = window.setInterval(load, 60_000)
     const onFocus = () => { if (document.visibilityState === "visible") load() }
     document.addEventListener("visibilitychange", onFocus)
-    return () => { controller.abort(); window.clearInterval(timer); document.removeEventListener("visibilitychange", onFocus) }
+    load()
+    return () => { controller.abort(); stop() }
   }, [project.id, project.my_role, reload])
   if (project.my_role !== "LEADER" || items.length === 0) return message ? <p role="status" className="mx-auto mt-4 max-w-dashboard px-5 text-sm font-bold text-success md:px-8">{message}</p> : null
   const run = async (job: () => Promise<void>, done: string) => {
