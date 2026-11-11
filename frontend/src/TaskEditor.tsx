@@ -33,27 +33,23 @@ export default function TaskEditor({projectId,people,task,defaultDue="",onClose,
   if(!title){setError("작업명을 입력해 주세요.");return}
   if(!selected.length){setError("담당자를 한 명 이상 선택해 주세요.");return}
   if(selected.some(id=>!people.some(person=>person.id===id))){setError("현재 프로젝트에 없는 담당자가 있어요. 담당자를 다시 선택해 주세요.");return}
-  const payload={title,assignee_ids:selected.map(Number),start_date:String(data.get("start")||dateKey(new Date())),...(canEditDue?{due_date:String(data.get("due"))}:{}),deliverable_type:String(data.get("resultType")),completion_criteria:data.getAll("conditions").map(line=>String(line).trim()).filter(Boolean)}
+  const payload={title,assignee_ids:selected.map(Number),start_date:String(data.get("start")||dateKey(new Date())),...(canEditDue?{due_date:String(data.get("due"))}:{}),completion_criteria:data.getAll("conditions").map(line=>String(line).trim()).filter(Boolean)}
   busy.current=true;setPending(true);setError("")
   try{
    if(payload.completion_criteria.length>20||payload.completion_criteria.some(line=>line.length>200))throw new Error("완료 조건은 최대 20줄, 한 줄당 200자까지 입력해 주세요.")
-   const before=task?{title:task.title,assignee_ids:task.assignees?.map(p=>Number(p.id))||[],start_date:task.start,due_date:task.due,deliverable_type:values[task.resultType],completion_criteria:task.conditions}:null
+   const before=task?{title:task.title,assignee_ids:task.assignees?.map(p=>Number(p.id))||[],start_date:task.start,due_date:task.due,completion_criteria:task.conditions}:null
    const changed=Object.fromEntries(Object.entries(payload).filter(([key,value])=>!before||JSON.stringify(value)!==JSON.stringify(before[key as keyof typeof before])))
    if(Object.keys(changed).length)await saveTask(projectId,changed,task?.id);onSaved()
   }
   catch(error){setError(error instanceof Error?error.message:"작업을 저장하지 못했어요.")}
   finally{busy.current=false;setPending(false)}
  }
- const values:Record<string,string>={글:"TEXT",파일:"FILE",링크:"LINK",사진:"PHOTO"}
  return <dialog ref={dialog} aria-labelledby="task-editor-title" onCancel={event=>{event.preventDefault();close()}} className="m-auto max-h-[90vh] w-[calc(100%_-_2rem)] max-w-xl overflow-y-auto rounded-card border border-line bg-white p-6 text-ink shadow-auth backdrop:bg-ink/30">
   <div className="flex items-center justify-between"><h2 id="task-editor-title" className="text-xl font-extrabold">{task?"작업 수정":"작업 추가"}</h2><button disabled={pending} onClick={close} aria-label="닫기" className="rounded-lg p-2 hover:bg-surface">✕</button></div>
   <form ref={formRef} onSubmit={submit} aria-busy={pending}><fieldset disabled={pending} className="mt-5 space-y-5">
    <label className="block text-sm font-bold">작업명<input autoFocus name="title" required maxLength={100} defaultValue={task?.title} placeholder="작업 이름을 입력하세요" className={field}/></label>
    <fieldset><legend className="text-sm font-bold">담당자 <span className="font-normal text-muted">(한 명 이상)</span></legend><div className="mt-2 flex flex-wrap gap-2">{people.map(person=><label key={person.id} className="choice-pill"><input type="checkbox" name="assignee" value={person.id} checked={selected.includes(person.id)} onChange={event=>setSelected(current=>event.target.checked?[...current,person.id]:current.filter(id=>id!==person.id))} className="sr-only"/><span aria-hidden="true" className="choice-avatar">{person.name.slice(0,1)}</span>{person.name}</label>)}{!people.length&&<p className="text-sm text-muted">선택 가능한 프로젝트 멤버가 없어요.</p>}</div></fieldset>
    <div className="grid gap-4 sm:grid-cols-2"><label className="block text-sm font-bold">시작일 <span className="font-normal text-muted">(선택)</span><input type="date" name="start" defaultValue={task?.start} className={field}/><span className="mt-1 block text-xs font-normal text-muted">비우면 오늘로 설정돼요.</span></label><label className="block text-sm font-bold">마감<input type="date" name="due" required disabled={!canEditDue} defaultValue={task?.due||defaultDue} className={field}/>{!canEditDue&&<span className="mt-1 block text-xs font-normal text-muted">마감일은 조장만 수정할 수 있어요.</span>}</label></div>
-   <fieldset><legend className="text-sm font-bold">결과물 형태</legend>
-    <div className="mt-2 grid grid-cols-4 gap-2">{Object.entries(values).map(([label,value])=><label key={value} className="choice-type"><input className="sr-only" type="radio" name="resultType" value={value} defaultChecked={value===values[task?.resultType||"글"]}/>{label}</label>)}</div>
-   </fieldset>
    <fieldset><legend className="text-sm font-bold">완료 조건 <span className="font-normal text-muted">(선택)</span></legend>
     <p className="mt-1 text-xs text-muted">결과물에서 확인할 수 있는 조건을 한 줄에 하나씩 적어 주세요.</p>
     {rows.map((row,i)=><div key={row.id} className="mt-2 flex items-center gap-2"><span className="w-5 text-center text-sm text-muted">{i+1}</span><input name="conditions" aria-label={`완료 조건 ${i+1}`} maxLength={200} defaultValue={row.value} placeholder={["예: 비슷한 브랜드 5개","예: 브랜드마다 가격대와 주 고객층","예: 출처 링크"][i]||"완료 조건 입력"} className="min-w-0 flex-1 rounded-lg border border-line p-2 text-sm"/><button type="button" aria-label={`완료 조건 ${i+1} 삭제`} className="rounded-lg border border-line px-3 py-2" onClick={()=>setRows(old=>old.filter(r=>r.id!==row.id))}>−</button></div>)}
