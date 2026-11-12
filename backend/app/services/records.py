@@ -176,8 +176,15 @@ _PC_MSG = re.compile(r"^\[(.+?)\] \[(오전|오후) (\d{1,2}):(\d{2})\] ?(.*)$")
 _MOBILE_MSG = re.compile(
     r"^(\d{4})(?:\. |년 )(\d{1,2})(?:\. |월 )(\d{1,2})(?:\.|일) (오전|오후) (\d{1,2}):(\d{2}), (.+?) : (.*)$"
 )
-_SYSTEM = re.compile(r"님이 (들어왔습니다|나갔습니다|.*초대했습니다)|^저장한 날짜 ?:|채팅방 관리자가")
+# 카톡 알림 줄은 **줄 전체가** 알림 형식일 때만 뺌 (인준 #31 리뷰: "채팅방 관리자가 발표 자료를 맡기로 했어요" 같은
+# 대화가 빠지면 안 됨). 모바일은 앞에 '2026. 11. 12. 오후 3:12: '가 붙음
+_SYSTEM = re.compile(
+    r"(?:\d{4}\. \d{1,2}\. \d{1,2}\. (?:오전|오후) \d{1,2}:\d{2}:? )?"
+    r"(?:\S.{0,40}님이 들어왔습니다|\S.{0,40}님이 나갔습니다|\S.{0,40}님이 \S.{0,200}님을 초대했습니다"
+    r"|\S.{0,40}님을 내보냈습니다|채팅방 관리자가 메시지를 가렸습니다|저장한 날짜 ?:.*)\.?"
+)
 _WEEKDAY = "월화수목금토일"
+TRIM_MARK = "(이 메시지의 앞부분은 길어서 뺐어요) … "
 
 
 def _hm(ampm: str, h: str, m: str) -> str:
@@ -225,7 +232,7 @@ def parse_kakao(raw: bytes) -> dict:
             day = d
             msgs.append({"day": day, "time": _hm(m.group(4), m.group(5), m.group(6)), "name": m.group(7), "text": m.group(8)})
             continue
-        if _SYSTEM.search(s) or re.match(r"^\d{4}\. \d{1,2}\. \d{1,2}\. (오전|오후) \d{1,2}:\d{2}[^,]*$", s):
+        if _SYSTEM.fullmatch(s) or re.match(r"^\d{4}\. \d{1,2}\. \d{1,2}\. (오전|오후) \d{1,2}:\d{2}[^,]*$", s):
             continue  # 들어옴·나감 같은 알림, 날짜만 있는 줄
         if msgs:
             msgs[-1]["text"] += "\n" + s  # 여러 줄 메시지
@@ -252,10 +259,15 @@ def parse_kakao(raw: bytes) -> dict:
     while len(body) > budget and start < len(msgs) - 1:
         start += max(1, (len(msgs) - start) // 10)
         body = render(msgs[start:])
+    trimmed = False
     if len(body) > budget:
-        body = body[-budget:]
+        # 메시지 하나가 혼자 너무 김 → 작성자·시각은 두고 그 메시지 앞부분만 뺌 (인준 #31 리뷰)
+        last = dict(msgs[-1])
+        last["text"] = TRIM_MARK + last["text"][len(body) - budget + len(TRIM_MARK):]
+        body = render([last])
+        trimmed = True
     if start:
         body = f"(앞부분 메시지 {start}개는 길어서 뺐어요)\n\n" + body
     first_day = next((x["day"] for x in msgs[start:] if x["day"]), None)
     return {"title": title, "occurred_on": first_day, "body": body,
-            "message_count": len(msgs) - start, "omitted_count": start}
+            "message_count": len(msgs) - start, "omitted_count": start, "message_trimmed": trimmed}

@@ -174,6 +174,29 @@ def test_kakao_odd_lines_do_not_break(client, project, people):
     assert k["body"] == "- 15:12 현우: 안녕하세요" and k["occurred_on"] is None
 
 
+def test_kakao_system_lines_only_when_whole_line(client, project, people):
+    """인준 #31 리뷰: '채팅방 관리자가'가 들어간 대화는 남기고, 줄 전체가 알림일 때만 뺌."""
+    text = ("--------------- 2026년 11월 12일 목요일 ---------------\n"
+            "[서연] [오후 3:12] 결정 사항\n채팅방 관리자가 발표 자료를 맡기로 했어요.\n"
+            "현우님이 들어왔습니다.\n민수님이 지수님을 초대했습니다.\n채팅방 관리자가 메시지를 가렸습니다.\n"
+            "2026. 11. 12. 오후 3:20: 지수님이 나갔습니다.\n"
+            "[현우] [오후 3:21] 지수님이 나갔습니다 라고 뜨던데 왜지?")
+    k = _kakao(client, project, people["seoyeon"], text).json()
+    assert k["body"] == ("### 11/12 (목)\n- 15:12 서연: 결정 사항\n  채팅방 관리자가 발표 자료를 맡기로 했어요.\n"
+                         "- 15:21 현우: 지수님이 나갔습니다 라고 뜨던데 왜지?")
+
+
+def test_kakao_one_huge_message_keeps_author(client, project, people):
+    """인준 #31 리뷰: 메시지 하나가 혼자 너무 길면 작성자·시각과 잘림 안내를 남김."""
+    text = "--------------- 2026년 11월 12일 목요일 ---------------\n[서연] [오후 3:12] " + "가" * 21000 + "끝"
+    k = _kakao(client, project, people["seoyeon"], text).json()
+    assert k["body"].startswith("### 11/12 (목)\n- 15:12 서연: (이 메시지의 앞부분은 길어서 뺐어요) … 가")
+    assert k["body"].endswith("가끝") and len(k["body"]) <= 20000
+    assert k["message_trimmed"] is True and k["omitted_count"] == 0 and k["message_count"] == 1
+    # 저장도 됨
+    assert _new(client, project, people["seoyeon"], kind="CHAT", body=k["body"]).status_code == 201
+
+
 def test_kakao_errors(client, project, people):
     s = people["seoyeon"]
     res = _kakao(client, project, s, "그냥 메모\n아무 형식 아님")

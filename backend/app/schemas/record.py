@@ -118,3 +118,4 @@ class KakaoImportOut(BaseModel):
     body: str = Field(description="'- 15:12 이름: 메시지' 줄로 정리한 본문. 새 기록 창에 채워 넣기")
     message_count: int
     omitted_count: int = Field(description="너무 길어서 앞에서 뺀 메시지 수 (최근 대화를 남김)")
+    message_trimmed: bool = Field(description="메시지 하나가 혼자 너무 길어서 그 메시지 앞부분을 뺐음 (본문에 안내 문구가 들어 있음)")
