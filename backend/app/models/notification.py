@@ -8,6 +8,7 @@
 - 도움·연장 요청 → 조장에게 HELP_REQUESTED / EXTENSION_REQUESTED
 - 재배정 → 새 담당자에게 REASSIGNED, 원래 담당자에게 REASSIGNED_AWAY
 - 팀원이 스스로 나가거나 탈퇴해서 담당자가 빈 작업 → 조장에게 UNASSIGNED
+- 조건을 비워 두고 저장한 작업을 AI 팀원이 채움 → 만든 사람·담당자에게 CRITERIA_FILLED (11/12)
 """
 
 from datetime import date, datetime
@@ -40,6 +41,7 @@ NOTIFICATION_TYPES = (
     "REASSIGNED",
     "REASSIGNED_AWAY",
     "UNASSIGNED",
+    "CRITERIA_FILLED",
 )
 # 담당자가 답할 수 있는 알림
 RESPONDABLE_TYPES = ("CHECKIN", "MISSED")

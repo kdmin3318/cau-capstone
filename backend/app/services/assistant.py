@@ -213,12 +213,13 @@ def _day_start(now: datetime) -> datetime:
     return k.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
-def used_today(db: Session, ctx: ProjectContext, user_id: int, now: datetime | None = None) -> int:
+def used_today(db: Session, ctx: ProjectContext, user_id: int, now: datetime | None = None, kind: str = "ASK") -> int:
     now = now or now_utc()
     return db.scalar(
         select(func.count()).select_from(AssistantMessage).where(
             AssistantMessage.team_id == ctx.team.id,
             AssistantMessage.user_id == user_id,
+            AssistantMessage.kind == kind,
             AssistantMessage.status == "DONE",
             AssistantMessage.created_at >= _day_start(now),
         )
@@ -228,7 +229,7 @@ def used_today(db: Session, ctx: ProjectContext, user_id: int, now: datetime | N
 def history(db: Session, ctx: ProjectContext, user_id: int, limit: int) -> list[AssistantMessage]:
     rows = db.scalars(
         select(AssistantMessage)
-        .where(AssistantMessage.team_id == ctx.team.id, AssistantMessage.user_id == user_id)
+        .where(AssistantMessage.team_id == ctx.team.id, AssistantMessage.user_id == user_id, AssistantMessage.kind == "ASK")
         .order_by(AssistantMessage.created_at.desc(), AssistantMessage.id.desc())
         .limit(limit)
     ).all()

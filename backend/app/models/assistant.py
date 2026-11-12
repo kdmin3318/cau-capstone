@@ -23,12 +23,15 @@ class AssistantMessage(Base):
     __tablename__ = "assistant_messages"
     __table_args__ = (
         CheckConstraint("status IN ('DONE', 'FAILED')", name="ck_assistant_messages_status"),
+        CheckConstraint("kind IN ('ASK', 'CRITERIA')", name="ck_assistant_messages_kind"),
         Index("ix_assistant_messages_user_team_time", "user_id", "team_id", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
     team_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("teams.id", ondelete="RESTRICT"), nullable=False)
     user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    # ASK: 채팅 질문, CRITERIA: 완료 조건 추천·점검 (11/12). 하루 횟수는 종류마다 따로 셈
+    kind: Mapped[str] = mapped_column(String(10), nullable=False, server_default="ASK")
     question: Mapped[str] = mapped_column(Text, nullable=False)
     # 화면에 보여 줄 답 전체 (answer, quote, sources, tasks). 실패면 null
     answer: Mapped[dict | None] = mapped_column(JSONB)

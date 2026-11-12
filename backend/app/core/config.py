@@ -110,6 +110,8 @@ class Settings(BaseSettings):
     LLM_MAX_ATTEMPTS: int = 3
     # AI 팀원 질문: 한 사람이 한 프로젝트에 하루(한국 시간) 물어볼 수 있는 횟수
     ASSISTANT_DAILY_LIMIT: int = 30
+    # 완료 조건 추천·점검 ('AI 팀원에게 받기'): 한 사람이 한 프로젝트에 하루 몇 번
+    CRITERIA_DAILY_LIMIT: int = 50
 
     # 첨부 파일 저장 폴더 (내 컴퓨터용). 비우면 backend/uploads. 배포 때는 외부 저장소로 바꿀 예정
     UPLOAD_DIR: str = ""

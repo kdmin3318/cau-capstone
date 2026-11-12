@@ -253,6 +253,11 @@ class FakeClient:
 
 
     def chat_json(self, system: str, user: str, *, schema: dict) -> LlmReply:
+        if "suggestions" in schema.get("properties", {}):
+            return LlmReply(_fake_criteria(user), self.model)
+        return self._fake_answer(user)
+
+    def _fake_answer(self, user: str) -> LlmReply:
         """AI 팀원 질문용 가짜 답: 질문 낱말이 가장 많이 겹치는 출처 줄을 인용. '마감'이 있으면 마감 순 작업 목록."""
         question = user.split("<question>")[-1].split("</question>")[0]
         words = {_stem(w) for w in _WORD.findall(question)} - {"뭐", "있어", "알려줘", "어디까지"}
@@ -277,6 +282,29 @@ class FakeClient:
                              "sources": [], "task_ids": []}, self.model)
         return LlmReply({"answer": "팀 기록에서 찾은 내용이에요.", "quote": best[:200], "quote_source": best_id,
                          "sources": [best_id], "task_ids": []}, self.model)
+
+
+_VAGUE = ("꼼꼼", "열심히", "잘 ", "충분", "깔끔", "제대로", "성실")
+_ACTIONS = {"회의": ["회의록", "결정 사항", "다음 할 일 3개 이상"],
+            "설문": ["설문 링크", "응답 30명 이상 (응답 수 화면 캡처)", "결과 요약 3줄 이상"],
+            "발표": ["슬라이드 10장 이내", "슬라이드마다 발표자 노트", "발표 시간 15분 이내 리허설 기록"],
+            "조사": ["조사 대상 3개 이상", "대상마다 출처 링크", "요약 3줄 이상"]}
+
+
+def _fake_criteria(user: str) -> dict:
+    """완료 조건 추천·점검 가짜 답 (키 없이 화면 붙일 때): 낱말로 고르는 정해진 예시."""
+    m = re.search(r"작업명: (.+)", user)
+    title = m.group(1) if m else ""
+    pick = next((v for k, v in _ACTIONS.items() if k in title), ["결과물 본문 1문단 이상", "핵심 내용 3개 이상", "참고 자료 출처"])
+    current = re.findall(r"^\[(\d+)\] (.+)$", user, re.MULTILINE)
+    if "mode: review" not in user:
+        return {"suggestions": pick, "reviews": [], "note": "가짜 AI 예시예요. 숫자는 고칠 수 있어요."}
+    reviews = []
+    for i, text in current:
+        vague = any(v in text + " " for v in _VAGUE) or any(k in text and "링크" not in text and "록" not in text for k in ("하기", "돌리기"))
+        reviews.append({"index": int(i), "checkable": not vague, "reason": "했다/안 했다로 확인하기 어려워요." if vague else "",
+                        "rewrite": pick if vague else []})
+    return {"suggestions": [], "reviews": reviews, "note": "가짜 AI 예시예요."}
 
 
 def get_client() -> LlmClient | None:
