@@ -572,13 +572,15 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 ```json
 { "mode": "review", "suggestions": [],
   "reviews": [
-    { "index": 0, "text": "출처 링크 첨부", "checkable": true, "reason": "", "rewrite": [] },
-    { "index": 1, "text": "꼼꼼하게 조사하기", "checkable": false,
+    { "index": 0, "text": "출처 링크 첨부", "checked": true, "checkable": true, "reason": "", "rewrite": [] },
+    { "index": 1, "text": "꼼꼼하게 조사하기", "checked": true, "checkable": false,
       "reason": "무엇을 보면 '꼼꼼하다'인지 정해져 있지 않아요.",
       "rewrite": ["경쟁 브랜드 3곳 이상", "브랜드마다 가격대·주 고객층 적기"] } ],
   "note": "", "remaining_today": 48 }
 ```
 - '바꾸기' = `index` 줄을 `rewrite` 줄들로 바꿔 넣기 (한 줄이 여러 줄이 될 수 있어요. 합쳐서 20개까지)
+- 줄마다 `checked`: `false`면 AI가 그 줄을 점검하지 못한 것 → "점검하지 못했어요. 다시 받아 보세요" (확인 가능으로 보이면 안 돼요)
+- `checkable: false`인데 `rewrite`가 비어 있을 수 있어요 → 이유만 보여 주고 '바꾸기' 버튼은 숨기기
 - 추천은 3~5개, 한 줄 100자 이내, 겹치는 줄은 빼고 줘요
 
 | 오류 | 언제 |
@@ -592,7 +594,7 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 "조건을 비워둔 채 저장하면 AI 팀원이 알아서 채우고 알려드려요"
 - 대상: 만든 지 **6시간 안**, 조건이 비어 있고, 아직 끝나거나 판정되지 않았고, **사람이 조건을 한 번도 손대지 않은** 작업 (지웠다가 비운 것도 손댄 것으로 봐요)
 - **만든 사람이 외부 AI 전송에 동의했을 때만**. 채우면 수정 기록(`COMPLETION_CRITERIA`, 한 사람 = 만든 사람)에 남기고 만든 사람·담당자에게 `CRITERIA_FILLED` 알림
-- 그사이 사람이 조건을 적었으면 덮어쓰지 않아요. 한 작업에 한 번만
+- AI 답을 기다리는 사이 사람이 조건을 적었거나(적었다 지운 것 포함), 제출·판정됐으면 덮어쓰지 않아요 (저장 직전에 작업을 잠그고 다시 확인). 한 작업에 한 번만
 
 ### 보내는 것
 작업 이름·설명·지금 조건, 팀 인원 수, 같은 프로젝트의 다른 작업 이름(겹치지 않게). 이메일·전화번호·학번은 가림. 팀원 이름·결과물 본문·댓글은 보내지 않아요.
