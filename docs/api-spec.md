@@ -600,6 +600,37 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 
 ---
 
+## 4-4. 팀 기록 (11/12, 'AI 팀원 화면' 시안 '기록' 탭)
+교수님·멘토 피드백, 회의록, 카톡 대화, 정한 것, 자료를 팀이 남겨 두는 곳. 다음 단계에서 AI 팀원이 읽고 '기억'에 담아요.
+- 팀원 **누구나 보고 고칠 수 있음** (회의록을 같이 다듬는 곳). **지우기는 쓴 사람·조장만** (DB에는 남김)
+- `kind`: `FEEDBACK` 피드백 · `MEETING` 회의록 · `CHAT` 카톡 대화 · `DECISION` 결정 · `MATERIAL` 자료
+- 본문은 마크다운, 20,000자까지. 관련 작업은 10개까지 (같은 프로젝트의 지우지 않은 작업)
+
+| 요청 | 설명 |
+|---|---|
+| GET `/api/projects/{id}/records?kind=FEEDBACK&task_id=12` | 목록 (언제 기준 최신순). `counts`는 탭 숫자 (필터와 상관없이 전체). `task_id`는 작업 페이지 '관련 기록' |
+| POST `/api/projects/{id}/records` | 새 기록 `{kind, title, source?, occurred_on?, body, task_ids[]}`. `occurred_on` 비우면 오늘 |
+| GET `/api/projects/{id}/records/{rid}` | 열기 (`body`, `version`, `can_delete`) |
+| PATCH `/api/projects/{id}/records/{rid}` | **자동 저장**. 보낸 칸만 바꿈. 바뀐 게 있을 때만 `version` +1. `base_version`을 보내면 그사이 다른 사람이 저장했을 때 409 `VERSION_CONFLICT` |
+| DELETE `/api/projects/{id}/records/{rid}` | 쓴 사람·조장 (아니면 403 `FORBIDDEN`) |
+| POST `/api/projects/{id}/records/import-kakao` | 카톡 '대화 내보내기' txt (form `file`) → 정리한 글을 돌려줌 (**저장 안 함**) |
+
+목록 한 줄
+```json
+{ "id": 3, "kind": "FEEDBACK", "title": "중간 발표 피드백", "preview": "설문 표본이 적다. 30명은 넘겨야…",
+  "source": "교수님", "occurred_on": "2026-11-10",
+  "tasks": [{"id": 12, "title": "설문 조사 진행", "deleted": false}], "created_by": {"id": 2, "name": "서연"}, "updated_at": "…" }
+```
+
+### 카톡 대화 가져오기
+- PC(`[현우] [오후 3:12] 메시지`)·모바일(`2026. 11. 17. 오후 3:12, 현우 : 메시지`) 내보내기, UTF-8·CP949 모두
+- 결과 `body`는 날짜별로 `### 11/17 (화)` + `- 15:12 현우: 메시지` 줄. 들어옴·나감 알림은 뺌, 여러 줄 메시지는 이어 붙임
+- 새 기록 창(종류 `CHAT`)에 채워 넣고 필요 없는 부분을 지운 뒤 저장하는 흐름
+- 2MB까지 (413 `KAKAO_TOO_LARGE`). 본문이 20,000자를 넘으면 **최근 대화를 남기고** 앞부분을 뺌 (`omitted_count`)
+- 400 `KAKAO_NO_MESSAGES`(대화 형식이 아님) · `KAKAO_UNREADABLE`(글자를 못 읽음)
+
+---
+
 ## 5. 아직 정하지 않은 것 (기본값으로 구현해 둠)
 
 | 항목 | 지금 구현 | 바꾸려면 |

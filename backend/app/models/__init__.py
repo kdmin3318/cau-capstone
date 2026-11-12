@@ -5,6 +5,7 @@ from app.models.assistant import AssistantMessage
 from app.models.notification import AttentionDismissal, Notification
 from app.models.password_reset_token import PasswordResetToken
 from app.models.project import Team, TeamMember
+from app.models.record import RecordTask, TeamRecord
 from app.models.task import (
     Attachment,
     Submission,
@@ -26,6 +27,8 @@ __all__ = [
     "EmailVerificationCode",
     "PasswordResetToken",
     "Team",
+    "TeamRecord",
+    "RecordTask",
     "TeamMember",
     "Task",
     "TaskAssignee",
