@@ -1,3 +1,5 @@
+import { ConsentSettings } from "./AiPanel"
+import { request as accountRequest } from "./api"
 import { demoMode, demoEmail } from "./demoApi"
 import {
   useEffect,
@@ -430,6 +432,13 @@ function AuthPage({
       const user = isLogin
         ? await login(email, password)
         : await signup(String(data.get("name")).trim(), email, password)
+      if (!isLogin && data.get("aiConsent")==="on") {
+        try {
+          await accountRequest("/users/me/llm-consent",{method:"PUT",body:JSON.stringify({agree:true})})
+        } catch {
+          window.alert("가입은 완료됐어요. AI 동의 저장에 실패했어요. 내 프로필에서 다시 설정해 주세요.")
+        }
+      }
       onSuccess(user)
     } catch (error) {
       // 422 has per-field messages in body.errors; show the first one
@@ -575,6 +584,7 @@ function AuthPage({
                   />
                 </div>
               </label>
+              {!isLogin && <label className="flex items-start gap-2 text-sm"><input required name="aiConsent" type="checkbox" className="mt-1 accent-brand"/><span>외부 AI 전송에 동의해요 (필수)<small className="mt-1 block text-muted">작업 내용을 외부 AI로 보내 완료 조건을 확인해요. 동의는 내 프로필에서 변경할 수 있어요.</small></span></label>}
               {isLogin && (
                 <div className="flex items-center justify-end text-xs">
                   <button type="button" onClick={() => changeView("forgot")} className="font-bold text-brand">
@@ -1152,6 +1162,7 @@ function ProfilePage({ onNameChange, onWithdrawn }: { onNameChange: (name: strin
               </div>
             </form>
           </section>
+          <ConsentSettings />
           <PasswordSection />
           <WithdrawSection onWithdrawn={onWithdrawn} />
         </div>

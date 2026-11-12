@@ -12,8 +12,6 @@ export default function TaskEditor({projectId,people,task,defaultDue="",onClose,
  const [pending,setPending]=useState(false)
  const [error,setError]=useState("")
  const [selected,setSelected]=useState<string[]>(task?.assignees?.map(person=>person.id)||[])
- const [rows,setRows]=useState(()=>(task ? task.conditions : ["","",""]).map((value,id)=>({value,id})))
- const nextRow=useRef(rows.length)
  const canEditDue=!task || task.permissions?.can_edit_due_date===true
  const formRef=useRef<HTMLFormElement>(null)
  const initialFields=useRef("")
@@ -52,8 +50,7 @@ export default function TaskEditor({projectId,people,task,defaultDue="",onClose,
    <div className="grid gap-4 sm:grid-cols-2"><label className="block text-sm font-bold">시작일 <span className="font-normal text-muted">(선택)</span><input type="date" name="start" defaultValue={task?.start} className={field}/><span className="mt-1 block text-xs font-normal text-muted">비우면 오늘로 설정돼요.</span></label><label className="block text-sm font-bold">마감<input type="date" name="due" required disabled={!canEditDue} defaultValue={task?.due||defaultDue} className={field}/>{!canEditDue&&<span className="mt-1 block text-xs font-normal text-muted">마감일은 조장만 수정할 수 있어요.</span>}</label></div>
    <fieldset><legend className="text-sm font-bold">완료 조건 <span className="font-normal text-muted">(선택)</span></legend>
     <p className="mt-1 text-xs text-muted">결과물에서 확인할 수 있는 조건을 한 줄에 하나씩 적어 주세요.</p>
-    {rows.map((row,i)=><div key={row.id} className="mt-2 flex items-center gap-2"><span className="w-5 text-center text-sm text-muted">{i+1}</span><input name="conditions" aria-label={`완료 조건 ${i+1}`} maxLength={200} defaultValue={row.value} placeholder={["예: 비슷한 브랜드 5개","예: 브랜드마다 가격대와 주 고객층","예: 출처 링크"][i]||"완료 조건 입력"} className="min-w-0 flex-1 rounded-lg border border-line p-2 text-sm"/><button type="button" aria-label={`완료 조건 ${i+1} 삭제`} className="rounded-lg border border-line px-3 py-2" onClick={()=>setRows(old=>old.filter(r=>r.id!==row.id))}>−</button></div>)}
-    <button type="button" disabled={rows.length>=20} className="mt-3 rounded-lg border border-dashed border-line px-3 py-2 text-sm font-bold text-brand disabled:opacity-50" onClick={()=>{const id=nextRow.current++;setRows(old=>[...old,{id,value:""}])}}>＋ 조건 추가</button>
+    <ConditionRows initial={task?.conditions??["","",""]}/>
    </fieldset>
    {error&&<p role="alert" className="rounded-xl bg-danger-soft p-3 text-sm text-danger">{error}</p>}
    <div className="flex justify-end gap-2"><button type="button" onClick={close} className={secondary}>취소</button><button className={primary} disabled={!people.length}>{pending?"저장 중…":task?"저장하기":"추가하기"}</button></div>
@@ -66,8 +63,17 @@ function DeleteDialog({task,projectId,onClose,onDeleted}:{task:Task;projectId:st
  async function remove(){if(busy.current||!task.permissions?.can_delete)return;busy.current=true;setPending(true);setError("");try{await deleteTask(projectId,task.id);onDeleted()}catch(e){setError(e instanceof Error?e.message:"삭제하지 못했어요.")}finally{busy.current=false;setPending(false)}}
  return <dialog ref={ref} aria-labelledby="delete-title" onCancel={e=>{e.preventDefault();if(!pending)onClose()}} className="m-auto w-[calc(100%_-_2rem)] max-w-md rounded-card bg-white p-6 text-ink shadow-auth backdrop:bg-ink/30"><h2 id="delete-title" className="text-xl font-extrabold">정말 삭제할까요?</h2><p className="mt-3 break-words text-sm text-muted">‘{task.title}’ 작업을 삭제합니다.</p>{error&&<p role="alert" className="mt-3 text-sm text-danger">{error}</p>}<div className="mt-6 flex justify-end gap-2"><button disabled={pending} onClick={onClose} className={secondary}>취소</button><button disabled={pending} onClick={remove} className="rounded-xl bg-danger px-5 py-3 text-sm font-bold text-white disabled:opacity-50">{pending?"삭제 중…":"삭제하기"}</button></div></dialog>
 }
-export function TaskActions({task,projectId,people,onSaved,onDeleted}:{task:Task;projectId:string;people:Person[];onSaved:()=>void;onDeleted:()=>void}){
- const [menu,setMenu]=useState(false);const [edit,setEdit]=useState(false);const [remove,setRemove]=useState(false)
- if(!task.permissions?.can_edit&&!task.permissions?.can_delete)return null
- return <div className="task-actions relative mx-auto flex justify-end"><div onKeyDown={e=>{if(e.key==="Escape")setMenu(false)}}><button aria-label="작업 메뉴" aria-expanded={menu} onClick={()=>setMenu(!menu)} className="rounded-xl border border-line bg-white px-4 py-2 text-xl">⋯</button>{menu&&<div className="absolute right-5 z-20 mt-2 min-w-32 rounded-xl border border-line bg-white p-2 shadow-card md:right-8">{task.permissions.can_edit&&<button onClick={()=>{setMenu(false);setEdit(true)}} className="block w-full rounded-lg px-4 py-2 text-left text-sm hover:bg-surface">수정</button>}{task.permissions.can_delete&&<button onClick={()=>{setMenu(false);setRemove(true)}} className="block w-full rounded-lg px-4 py-2 text-left text-sm text-danger hover:bg-danger-soft">삭제</button>}</div>}</div>{edit&&<TaskEditor task={task} projectId={projectId} people={people} onClose={()=>setEdit(false)} onSaved={()=>{setEdit(false);onSaved()}}/>}{remove&&<DeleteDialog task={task} projectId={projectId} onClose={()=>setRemove(false)} onDeleted={()=>{setRemove(false);onDeleted()}}/>}</div>
+export function TaskActions({task,projectId,onDeleted}:{task:Task;projectId:string;onDeleted:()=>void}){
+ const [menu,setMenu]=useState(false);const [remove,setRemove]=useState(false)
+ if(!task.permissions?.can_delete)return null
+ return <div className="task-actions relative mx-auto flex justify-end"><div onKeyDown={e=>{if(e.key==="Escape")setMenu(false)}}><button aria-label="작업 메뉴" aria-expanded={menu} onClick={()=>setMenu(!menu)} className="rounded-xl border border-line bg-white px-4 py-2 text-xl">⋯</button>{menu&&<div className="absolute right-5 z-20 mt-2 min-w-32 rounded-xl border border-line bg-white p-2 shadow-card md:right-8">{task.permissions.can_delete&&<button onClick={()=>{setMenu(false);setRemove(true)}} className="block w-full rounded-lg px-4 py-2 text-left text-sm text-danger hover:bg-danger-soft">삭제</button>}</div>}</div>{remove&&<DeleteDialog task={task} projectId={projectId} onClose={()=>setRemove(false)} onDeleted={()=>{setRemove(false);onDeleted()}}/>}</div>
+}
+
+export function ConditionRows({initial}:{initial:string[]}) {
+ const [rows,setRows]=useState(()=>initial.map((value,id)=>({value,id})))
+ const nextRow=useRef(rows.length)
+ return <>
+    {rows.map((row,i)=><div key={row.id} className="mt-2 flex items-center gap-2"><span className="w-5 text-center text-sm text-muted">{i+1}</span><input name="conditions" aria-label={`완료 조건 ${i+1}`} maxLength={200} defaultValue={row.value} placeholder={["예: 비슷한 브랜드 5개","예: 브랜드마다 가격대와 주 고객층","예: 출처 링크"][i]||"완료 조건 입력"} className="min-w-0 flex-1 rounded-lg border border-line p-2 text-sm"/><button type="button" aria-label={`완료 조건 ${i+1} 삭제`} className="rounded-lg border border-line px-3 py-2" onClick={()=>setRows(old=>old.filter(r=>r.id!==row.id))}>−</button></div>)}
+    <button type="button" disabled={rows.length>=20} className="mt-3 rounded-lg border border-dashed border-line px-3 py-2 text-sm font-bold text-brand disabled:opacity-50" onClick={()=>{const id=nextRow.current++;setRows(old=>[...old,{id,value:""}])}}>＋ 조건 추가</button>
+ </>
 }
