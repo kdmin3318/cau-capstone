@@ -19,7 +19,7 @@ class AskRequest(RequestModel):
 
 
 class SourceOut(BaseModel):
-    type: str = Field(description="COMMENT(댓글) · TASK(작업) · CALENDAR(팀 달력)")
+    type: str = Field(description="COMMENT(댓글) · TASK(작업) · CALENDAR(팀 달력) · MEMORY(팀 메모)")
     label: str = Field(description="화면에 그대로: '경쟁 브랜드 자료조사 · 서연 댓글 10/16', '팀 달력'")
     task_id: int | None = None
     task_title: str | None = None

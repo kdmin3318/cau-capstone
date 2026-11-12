@@ -528,6 +528,7 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
     "tasks": [] } }
 ```
 "다음 주 마감인 작업 뭐 있어?"처럼 목록으로 답하면 `tasks`에 카드가 와요 (`sources`에는 `{type: "CALENDAR", label: "팀 달력"}`)
+팀 메모(4-5)를 근거로 답하면 `sources`에 `{type: "MEMORY", label: "팀 메모"}` (누르면 메모 탭). AI 팀원은 답할 때 팀 메모를 항상 먼저 읽고, 댓글과 다르면 메모를 따라요
 ```json
 "tasks": [ { "id": 3, "title": "경쟁 브랜드 자료조사", "assignees": [{ "user_id": 3, "name": "현우" }, { "user_id": 2, "name": "서연" }],
              "due_at": "...", "due_label": "10/20", "status": "DRAFTING" } ]
@@ -619,7 +620,7 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 ```json
 { "id": 3, "kind": "FEEDBACK", "title": "중간 발표 피드백", "preview": "설문 표본이 적다. 30명은 넘겨야…",
   "source": "교수님", "occurred_on": "2026-11-10",
-  "tasks": [{"id": 12, "title": "설문 조사 진행", "deleted": false}], "created_by": {"id": 2, "name": "서연"}, "updated_at": "…" }
+  "tasks": [{"id": 12, "title": "설문 조사 진행", "deleted": false}], "created_by": {"user_id": 2, "name": "서연"}, "updated_at": "…" }
 ```
 
 ### 카톡 대화 가져오기
@@ -628,6 +629,35 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 - 새 기록 창(종류 `CHAT`)에 채워 넣고 필요 없는 부분을 지운 뒤 저장하는 흐름
 - 2MB까지 (413 `KAKAO_TOO_LARGE`). 본문이 20,000자를 넘으면 **최근 대화를 남기고** 앞부분을 뺌 (`omitted_count`)
 - 400 `KAKAO_NO_MESSAGES`(대화 형식이 아님) · `KAKAO_UNREADABLE`(글자를 못 읽음)
+
+---
+
+## 4-5. 팀 메모 = AI 팀원의 기억 (11/12, 동민 설계 2단계)
+Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문서 하나**. AI 팀원은 답할 때 항상 이걸 먼저 읽어요.
+- 처음 열면 빈 칸 4개: `## 정한 것` · `## 일정` · `## 피드백` · `## 역할`
+- **팀원 누구나 바로 고침** (확인 단계 없음). 바뀔 때마다 버전이 남고 **되돌리기** 한 번으로 원래대로
+- **AI가 알아서 고침**: 기록(4-4)을 만들거나 고치거나 지우고 **5분 동안 더 안 바뀌면** (회의록 쓰는 중엔 기다림) AI가 새 기록을 읽고 메모를 고쳐요
+  - 문서를 통째로 다시 쓰지 않고 **줄 단위로만** (추가·바꾸기·지우기) → 사람이 쓴 줄이 사라지지 않음. 지우기는 한 번에 3줄까지
+  - 잡담·감정·정하지 않은 의견은 안 넣음. 일정이 바뀌면 그 줄을 바꿈 (예: 11/20 → 11/27)
+  - 보내는 기록: **쓴 사람과 마지막으로 고친 사람이 모두 외부 AI 전송에 동의한 기록만**. 이름은 '팀원N'으로 바꿔 보내고 되돌림, 이메일·전화·학번 가림
+  - AI가 실패하면 30분 뒤 다시
+
+| 요청 | 설명 |
+|---|---|
+| GET `/api/projects/{id}/memory` | `{body, version, updated_by, updated_at, ai_pending, ai_available}`. `updated_by: null` = AI 팀원이 고침. `ai_pending: true`면 "AI 팀원이 곧 메모에 반영해요" |
+| PUT `/api/projects/{id}/memory` | 저장 `{body, base_version}` (10,000자까지). 바뀌었을 때만 version +1. 그사이 다른 사람·AI가 고쳤으면 409 `VERSION_CONFLICT` |
+| GET `/api/projects/{id}/memory/revisions?limit=30` | 버전 기록 (최신부터) `{version, source, edited_by, summary, record_ids, created_at}` |
+| GET `/api/projects/{id}/memory/revisions/{version}` | 그 버전 전체 글 (되돌리기 전에 보기) |
+| POST `/api/projects/{id}/memory/revert` | `{version, base_version}` → 그 글로 **새 버전**을 만듦 (기록은 안 지워짐) |
+| POST `/api/projects/{id}/memory/refresh` | **지금 반영**: 5분 기다리지 않고 바로. 안 읽은 기록이 없으면 `changed: false` · 503 `MEMORY_AI_OFF` |
+
+버전 기록 한 줄
+```json
+{ "version": 5, "source": "AI", "edited_by": null, "summary": "중간 발표 날짜를 11/27로 바꿈",
+  "record_ids": [12], "created_at": "…" }
+```
+- `source`: `INIT` 처음 · `HUMAN` 사람 (`summary`는 "2줄 추가, 1줄 지움") · `AI` AI 팀원 (`record_ids`로 읽은 기록 링크) · `REVERT` 되돌림
+- 키 없이 화면 붙일 때 `LLM_PROVIDER=fake`: 기록 줄에 날짜+마감·발표면 일정, '하기로·정했'면 정한 것, 피드백 기록이면 피드백에 넣음
 
 ---
 

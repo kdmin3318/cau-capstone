@@ -90,6 +90,13 @@ def run_judgment_cycle(now: datetime | None = None, session_factory: Callable[[]
         fill_empty_criteria_cycle(now, session_factory)
     except Exception:
         logger.exception("완료 조건 자동 채우기 실패 (다음 주기에 다시 시도)")
+    # 기록이 바뀌고 5분 조용한 팀: AI 팀원이 기록을 읽고 팀 메모를 고침
+    try:
+        from app.services.memory import run_memory_cycle
+
+        run_memory_cycle(now, session_factory)
+    except Exception:
+        logger.exception("팀 메모 고치기 실패 (다음 주기에 다시 시도)")
     return result
 
 
