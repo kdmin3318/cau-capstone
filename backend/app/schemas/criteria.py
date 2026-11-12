@@ -27,9 +27,10 @@ class CriteriaAssistRequest(RequestModel):
 class CriterionReview(BaseModel):
     index: int
     text: str
-    checkable: bool = Field(description="false면 '이렇게 바꾸면 확인할 수 있어요' 상자를 보여 주기")
-    reason: str = Field(description="어려운 이유 한 문장 (checkable이면 빈 문자열)")
-    rewrite: list[str] = Field(description="바꿀 조건 1~4개. '바꾸기'를 누르면 이 줄을 이것들로 바꿈")
+    checked: bool = Field(description="false면 AI가 이 줄을 점검하지 못함 → '점검하지 못했어요' (확인 가능으로 보이면 안 됨)")
+    checkable: bool = Field(description="checked이고 false면 '했다/안 했다로 확인하기 어려워요' 상자")
+    reason: str = Field(description="어려운 이유·점검 못 한 이유 한 문장 (checkable이면 빈 문자열)")
+    rewrite: list[str] = Field(description="바꿀 조건 0~4개. 비어 있으면 '바꾸기' 버튼 숨기기")
 
 
 class CriteriaAssistOut(BaseModel):
