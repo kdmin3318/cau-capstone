@@ -35,6 +35,10 @@ def _parse_args(argv=None):
     p.add_argument("--only", default="", help="이 문제만 (쉼표로). 예: S02,S05")
     p.add_argument("--delay", type=float, default=4.0, help="호출 사이 쉬는 초 (무료 요금제 분당 한도 대비)")
     p.add_argument("--provider", default=None, help="이번만 다른 제공사로 (예: fake). 비우면 .env 설정")
+    p.add_argument("--model", default=None, help="이번만 다른 모델로 (예: gemini-3.5-flash). 비우면 .env의 LLM_MODEL")
+    p.add_argument("--timeout", type=int, default=None, help="이번만 응답 대기 초 (긴 문서·느린 모델용). 비우면 .env 설정")
+    p.add_argument("--checklist", action="store_true",
+                   help="답 형식에 'checked'(확인한 항목 목록)를 verdict보다 먼저 넣게 함 (Gemini만, 서비스 코드는 그대로)")
     p.add_argument("--scenarios", default=str(EVAL_DIR / "scenarios.json"))
     p.add_argument("--no-log", action="store_true", help="experiment-log.md에 기록하지 않음")
     return p.parse_args(argv)
@@ -75,16 +79,41 @@ def _make_file(spec: dict) -> _File:
             doc.add_paragraph(para)
         buf = io.BytesIO()
         doc.save(buf)
+    elif "path" in spec:
+        # 실제 파일 그대로 (실전 문제 R*): evals/ 기준 경로. 확장자는 path에서 읽음
+        path = EVAL_DIR / spec["path"]
+        ext = path.suffix.lower()
+        buf = io.BytesIO(path.read_bytes())
     else:
         buf = io.BytesIO(spec["text"].encode("utf-8"))
     out = file_text.extract(ext, buf.getvalue())
     return _File(name, out.text, out.status)
 
 
-def build_content(sc: dict) -> str:
-    from app.services.ai_check import compose_content
+def redact_names() -> list[str]:
+    """서비스는 DB의 팀원 이름을 가림. 실험 도구는 .env의 EVAL_REDACT_NAMES(쉼표로)에서 읽음 (이름을 레포에 안 남기려고)."""
+    raw = os.environ.get("EVAL_REDACT_NAMES", "")
+    if not raw:
+        try:
+            from app.core.config import BACKEND_DIR
 
-    return compose_content(sc.get("content", ""), [_make_file(f) for f in sc.get("files", [])])
+            for path in (BACKEND_DIR.parent / ".env", BACKEND_DIR / ".env"):
+                if path.exists():
+                    for line in path.read_text(encoding="utf-8").splitlines():
+                        if line.startswith("EVAL_REDACT_NAMES="):
+                            raw = line.split("=", 1)[1].strip().strip('"')
+        except Exception:
+            raw = ""
+    # 긴 이름 먼저 (김동민을 먼저 가려야 '동민'만 남지 않음)
+    return sorted({n.strip() for n in raw.split(",") if n.strip()}, key=len, reverse=True)
+
+
+def build_content(sc: dict) -> str:
+    """서비스와 같게: 본문 + 첨부 파일 글을 묶고, AI에 보내기 전에 이름·이메일·전화번호·학번을 가림."""
+    from app.services.ai_check import compose_content, redact
+
+    content = compose_content(sc.get("content", ""), [_make_file(f) for f in sc.get("files", [])])
+    return redact(content, redact_names())[0]
 
 
 TRANSIENT_MARKERS = ("HTTP 503", "HTTP 429", "HTTP 500", "HTTP 502", "HTTP 504", "Timeout")
@@ -222,6 +251,29 @@ def append_log(path: Path, row: dict) -> None:
         f.write(line)
 
 
+def _use_checklist_schema() -> None:
+    """실험용: 조건마다 '확인한 항목'을 판정보다 먼저 쓰게 하는 응답 형식으로 바꿈.
+    '마다'·'모든' 조건을 말(규칙)로 시키는 대신 형식으로 하나씩 적게 만드는 시도. 서비스는 _parse_items가 이 칸을 무시함."""
+    import copy
+
+    from app.services import llm_client
+
+    schema = copy.deepcopy(llm_client.GEMINI_RESPONSE_SCHEMA)
+    item = schema["properties"]["items"]["items"]
+    item["properties"]["checked"] = {
+        "type": "ARRAY",
+        "description": "조건이 가리키는 대상을 하나씩. '마다'·'모든'이면 해당하는 것을 전부 적고 각각 있는지 표시",
+        "items": {
+            "type": "OBJECT",
+            "properties": {"what": {"type": "STRING"}, "found": {"type": "BOOLEAN"}},
+            "required": ["what", "found"],
+        },
+    }
+    item["required"] = ["index", "checked", "verdict", "quote", "feedback"]
+    item["propertyOrdering"] = ["index", "checked", "verdict", "quote", "feedback"]
+    llm_client.GEMINI_RESPONSE_SCHEMA = schema
+
+
 def main(argv=None) -> int:
     args = _parse_args(argv)
     os.environ.setdefault("APP_ENV", "local")
@@ -236,7 +288,14 @@ def main(argv=None) -> int:
     else:
         if args.provider:
             os.environ["LLM_PROVIDER"] = args.provider
+        if args.model:
+            os.environ["LLM_MODEL"] = args.model
+        if args.timeout:
+            os.environ["LLM_TIMEOUT_SECONDS"] = str(args.timeout)
+        if args.provider or args.model or args.timeout:
             get_settings.cache_clear()
+        if args.checklist:
+            _use_checklist_schema()
         client = get_client()
     if client is None:
         print("LLM_PROVIDER가 off예요. .env에 gemini 설정을 넣거나 --provider fake로 시험해 보세요.")
