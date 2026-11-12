@@ -19,7 +19,6 @@ from app.schemas.memory import (
 )
 from app.schemas.project import PersonBrief
 from app.services import memory as svc
-from app.services.llm_client import get_client
 
 router = APIRouter(prefix="/projects/{project_id}/memory", tags=["memory"])
 
@@ -34,7 +33,7 @@ def _people(db: Session, ids: set[int | None]) -> dict[int, PersonBrief]:
 def _out(db: Session, m: TeamMemory) -> MemoryOut:
     who = _people(db, {m.updated_by})
     return MemoryOut(body=m.body, version=m.version, updated_by=who.get(m.updated_by), updated_at=m.updated_at,
-                     ai_pending=svc.ai_pending(m), ai_available=get_client() is not None)
+                     ai_pending=svc.ai_pending(m), ai_available=svc.get_client() is not None)
 
 
 def _rev(r: MemoryRevision, who: dict, *, full: bool = False):

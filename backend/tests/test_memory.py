@@ -190,7 +190,7 @@ def test_refresh_now_with_fake_provider(client, project, people, ai):
     _new(client, project, s, kind="MEETING", title="11/12 회의",
          body="- 15:12 서연: 가격은 공식 홈페이지 기준으로 맞추기로 함\n- 15:13 현우: 11/18까지 설문 마감\n- 15:14 서연: 배고프다")
     res = client.post(_url(project, "/refresh"), headers=s.headers).json()
-    assert res["changed"] is True and res["ai_pending"] is False
+    assert res["changed"] is True and res["ai_pending"] is False and res["ai_available"] is True
     assert "## 정한 것\n- 가격은 공식 홈페이지 기준으로 맞추기로 함" in res["body"]
     assert "- 11/18까지 설문 마감" in res["body"] and "배고프다" not in res["body"]
     assert client.post(_url(project, "/refresh"), headers=s.headers).json()["changed"] is False
