@@ -378,6 +378,19 @@ def test_quote_matching_ignores_spacing_and_quotes():
     assert not ai_check.quote_in_text("[페이지 1] 지어낸 문장", text)
 
 
+def test_quote_with_several_lines_checked_line_by_line():
+    """11/11 실험(--checklist): '마다' 조건 근거로 떨어진 줄 여러 개를 이어 붙인 인용이 판단 불가로 바뀌던 문제."""
+    text = ("1. 브랜드 A — 2~5만 원대, 20대 남녀\n2. 브랜드 B — 1~4만 원대, 10~30대\n"
+            "3. 브랜드 C — 2~5만 원대, 10~20대\n\n[슬라이드 4]\n출처: https://example.com/r")
+    assert ai_check.quote_in_text("1. 브랜드 A — 2~5만 원대, 20대 남녀\n3. 브랜드 C — 2~5만 원대, 10~20대", text)
+    assert ai_check.quote_in_text("브랜드 A — 2~5만 원대 … 브랜드 C — 2~5만 원대", text)
+    assert ai_check.quote_in_text("1. 브랜드 A — 2~5만 원대, 20대 남녀\n[슬라이드 4] 출처: https://example.com/r", text)
+    # 한 줄이라도 지어냈으면 불인정
+    assert not ai_check.quote_in_text("1. 브랜드 A — 2~5만 원대, 20대 남녀\n4. 브랜드 D — 2~6만 원대, 20대", text)
+    # 짧은 낱말 짜깁기는 불인정
+    assert not ai_check.quote_in_text("브랜드\n원대\n20대", text)
+
+
 def test_parse_json_accepts_code_fence():
     assert parse_json('```json\n{"items": []}\n```') == {"items": []}
     with pytest.raises(LlmError):
