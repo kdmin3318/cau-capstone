@@ -79,6 +79,22 @@ def test_review_vague_line_gets_rewrite(client, project, people, ai):
     assert vague["text"] == "꼼꼼하게 조사하기" and vague["checkable"] is False
     assert vague["rewrite"] == ["경쟁 브랜드 3곳 이상", "브랜드마다 가격대·주 고객층 적기"]
     assert body["reviews"][0]["checkable"] is True and body["reviews"][0]["rewrite"] == []
+    assert all(r["checked"] for r in body["reviews"])
+
+
+def test_review_lines_ai_skipped_are_not_shown_as_ok(client, project, people, ai):
+    """인준 #28 리뷰: AI가 빠뜨린 줄이 '확인 가능'으로 보이면 안 됨. 바꿀 문장이 없어도 '어렵다'는 유지."""
+    me = people["minjun"]
+    _consent(client, me)
+    ai(Recorder({"reviews": [
+        {"index": 0, "checkable": False, "reason": "", "rewrite": []},
+        {"index": 2, "checkable": True, "reason": "", "rewrite": []},
+    ]}))
+    body = _assist(client, project, me, title="자료조사", criteria=["열심히", "출처 3개", "요약 1쪽"]).json()
+    a, b, c = body["reviews"]
+    assert (a["checked"], a["checkable"], a["rewrite"]) == (True, False, []) and a["reason"]
+    assert (b["checked"], b["checkable"]) == (False, False) and "점검하지 못했어요" in b["reason"]
+    assert (c["checked"], c["checkable"]) == (True, True)
 
 
 def test_other_tasks_in_prompt_but_not_self(client, project, people, ai):
@@ -178,6 +194,35 @@ def test_autofill_empty_criteria_and_notify(client, project, people, ai, db):
     # 화면 알림 목록에도 보임
     items = client.get("/api/notifications", headers=s.headers).json()
     assert any(i["type"] == "CRITERIA_FILLED" for i in items)
+
+
+def test_autofill_rechecks_after_ai_answers(client, project, people, ai, db):
+    """인준 #28 리뷰: AI 답을 기다리는 사이 제출됐거나, 사람이 조건을 적었다가 다 지운 작업은 채우지 않음."""
+    from app.db.session import SessionLocal
+
+    lead = people["minjun"]
+    _consent(client, lead)
+    submitted = _create(client, project, lead, title="기다리는 사이 제출").json()
+    cleared = _create(client, project, lead, title="기다리는 사이 적었다 지움").json()
+
+    class Meanwhile(Recorder):
+        def chat_json(self, system, user, *, schema):
+            if "작업명: 기다리는 사이 제출" in user:
+                with SessionLocal() as other:
+                    other.get(Task, submitted["id"]).status = "SUBMITTED"
+                    other.commit()
+            else:
+                url = f"{_base(project)}/{cleared['id']}"
+                client.patch(url, json={"completion_criteria": ["x"]}, headers=lead.headers)
+                client.patch(url, json={"completion_criteria": []}, headers=lead.headers)
+            return super().chat_json(system, user, schema=schema)
+
+    ai(Meanwhile({"suggestions": ["a 1개"]}))
+    assert criteria_ai.fill_empty_criteria_cycle(now_utc()) == 0
+    db.expire_all()
+    assert db.get(Task, submitted["id"]).completion_criteria == []
+    assert db.get(Task, cleared["id"]).completion_criteria == []
+    assert db.scalars(select(Notification).where(Notification.type == "CRITERIA_FILLED")).all() == []
 
 
 def test_autofill_skips(client, project, people, ai, db):

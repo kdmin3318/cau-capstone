@@ -147,18 +147,18 @@ def interpret(data: dict, criteria: list[str]) -> dict:
         if 0 <= i < len(criteria) and i not in by_index:
             by_index[i] = r
     for i, text in enumerate(criteria):
-        r = by_index.get(i) or {}
-        checkable = bool(r.get("checkable", True))
+        r = by_index.get(i)
+        if r is None or not isinstance(r.get("checkable"), bool):
+            # AI가 이 줄을 빠뜨림 → '확인 가능'으로 보이지 않게 따로 표시 (인준 #28 리뷰)
+            reviews.append({"index": i, "text": text, "checked": False, "checkable": False,
+                            "reason": "AI 팀원이 이 줄은 점검하지 못했어요. 다시 받아 보세요.", "rewrite": []})
+            continue
+        checkable = r["checkable"]
         rewrite = _dedupe(r.get("rewrite") or [], MAX_REWRITE) if not checkable else []
-        if not checkable and not rewrite:
-            checkable = True  # 바꿀 문장을 못 주면 '어렵다'고만 말하지 않음 (사람이 할 일이 없어서)
-        reviews.append({
-            "index": i,
-            "text": text,
-            "checkable": checkable,
-            "reason": "" if checkable else _clean_line(r.get("reason"))[:120],
-            "rewrite": rewrite,
-        })
+        reason = "" if checkable else (_clean_line(r.get("reason"))[:120] or "했다 / 안 했다로 확인하기 어려워요.")
+        # 바꿀 문장이 없어도 '어렵다'는 그대로 알려 줌 ('바꾸기' 버튼만 숨기면 됨)
+        reviews.append({"index": i, "text": text, "checked": True, "checkable": checkable,
+                        "reason": reason, "rewrite": rewrite})
     note = _clean_line(data.get("note"))[:160]
     return {"mode": "review" if criteria else "suggest", "suggestions": suggestions, "reviews": reviews, "note": note}
 
@@ -219,6 +219,22 @@ def _autofill_candidates(db: Session, now: datetime) -> list[Task]:
     return [t for t in rows if not t.completion_criteria]
 
 
+def _still_fillable(db: Session, task: Task) -> bool:
+    """AI 답을 기다리는 사이 바뀌었을 수 있어서, 작업을 잠근 뒤 처음 고를 때 본 조건을 다시 다 봄
+    (인준 #28 리뷰: 그사이 제출됐거나, 사람이 조건을 적었다가 다 지운 작업)."""
+    db.refresh(task, with_for_update=True)
+    touched = db.scalar(
+        select(TaskEditLog.id).where(TaskEditLog.task_id == task.id, TaskEditLog.field == "COMPLETION_CRITERIA").limit(1)
+    )
+    return (
+        not task.completion_criteria
+        and task.deleted_at is None
+        and task.status not in DONE_STATUSES
+        and task.judged_at is None
+        and touched is None
+    )
+
+
 def fill_empty_criteria_cycle(now: datetime | None = None, session_factory=SessionLocal) -> int:
     """만든 사람이 외부 AI 전송에 동의했을 때만. 채우면 만든 사람·담당자에게 앱 알림."""
     now = now or now_utc()
@@ -244,9 +260,9 @@ def fill_empty_criteria_cycle(now: datetime | None = None, session_factory=Sessi
             items = interpret(reply.data if isinstance(reply.data, dict) else {}, [])["suggestions"][:CRITERIA_MAX_ITEMS]
             if not items:
                 continue
-            db.refresh(task, with_for_update=True)
-            if task.completion_criteria or task.deleted_at is not None:
-                continue  # 그사이 사람이 적었음
+            if not _still_fillable(db, task):
+                db.rollback()  # 잠금 풀기
+                continue
             task.completion_criteria = items
             # 수정 기록의 '한 사람'은 비워 둔 채 맡긴 만든 사람 (시스템 계정이 없어서). 알림에 AI 팀원이 채웠다고 밝힘
             db.add(TaskEditLog(task_id=task.id, field="COMPLETION_CRITERIA", old_value=[], new_value=items,
