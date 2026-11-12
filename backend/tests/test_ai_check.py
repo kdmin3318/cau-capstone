@@ -387,6 +387,10 @@ def test_quote_with_several_lines_checked_line_by_line():
     assert ai_check.quote_in_text("1. 브랜드 A — 2~5만 원대, 20대 남녀\n[슬라이드 4] 출처: https://example.com/r", text)
     # 한 줄이라도 지어냈으면 불인정
     assert not ai_check.quote_in_text("1. 브랜드 A — 2~5만 원대, 20대 남녀\n4. 브랜드 D — 2~6만 원대, 20대", text)
+    # 앞뒤 괄호만 붙인 인용은 인정 (11/12 S33), 괄호 안이 지어낸 글이면 불인정
+    survey = "학식 만족도 설문 결과 (11/10 마감, 응답 수: 30명)"
+    assert ai_check.quote_in_text("(응답 수: 30명)", survey)
+    assert not ai_check.quote_in_text("(응답 수: 40명)", survey)
     # 짧은 낱말 짜깁기는 불인정
     assert not ai_check.quote_in_text("브랜드\n원대\n20대", text)
 

@@ -134,6 +134,10 @@ def quote_in_text(quote: str | None, text: str) -> bool:
     q2 = _norm(_LOCATION_MARK.sub(" ", q))
     if q2 and q2 in t2:
         return True
+    # 앞뒤 괄호만 AI가 붙인 경우 (11/12 S33: 원문 '마감, 응답 수: 30명)'을 '(응답 수: 30명)'으로 인용)
+    inner = _norm(q2[1:-1]) if q2[:1] in "([" and q2[-1:] in ")]" else ""
+    if len(inner) >= 4 and inner in t2:
+        return True
     return _pieces_in_text(quote or "", t2)
 
 
