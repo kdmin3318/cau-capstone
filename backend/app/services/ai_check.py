@@ -67,7 +67,6 @@ items는 조건 개수와 같고, index 순서대로다."""
 # 화면에 보여 줄 "AI 확인을 못 하는 이유"
 UNAVAILABLE_MESSAGES = {
     "AI_OFF": "AI 확인이 꺼져 있어요.",
-    "NOT_TEXT": "결과물 형태가 글이나 파일일 때만 AI로 확인할 수 있어요.",
     "NO_CRITERIA": "완료 조건이 있어야 AI로 확인할 수 있어요.",
     "NO_CONSENT": "담당자 모두가 외부 AI 전송에 동의해야 확인할 수 있어요.",
     "NO_TEXT": "본문에 글이 있거나 AI가 읽을 수 있는 파일(PPT·Word·PDF·텍스트)이 있어야 확인할 수 있어요. 링크와 사진은 아직 읽지 못해요.",
@@ -130,8 +129,29 @@ def quote_in_text(quote: str | None, text: str) -> bool:
     t = _norm(text)
     if q in t:
         return True
+    t2 = _norm(_LOCATION_MARK.sub(" ", t))
     q2 = _norm(_LOCATION_MARK.sub(" ", q))
-    return bool(q2) and q2 in _norm(_LOCATION_MARK.sub(" ", t))
+    if q2 and q2 in t2:
+        return True
+    # 앞뒤 괄호만 AI가 붙인 경우 (11/12 S33: 원문 '마감, 응답 수: 30명)'을 '(응답 수: 30명)'으로 인용)
+    inner = _norm(q2[1:-1]) if q2[:1] in "([" and q2[-1:] in ")]" else ""
+    if len(inner) >= 4 and inner in t2:
+        return True
+    return _pieces_in_text(quote or "", t2)
+
+
+_PIECE_SPLIT = re.compile(r"\n+|…|\.{3,}")
+
+
+def _pieces_in_text(quote: str, t2: str) -> bool:
+    """여러 줄을 이어 붙인 인용 (11/11 실험: '마다' 조건에서 1번·3번·5번 줄을 한 번에 인용).
+    줄·말줄임표로 나눈 조각이 **모두** 원문에 있으면 인정. 너무 짧은 조각(1자)은 빼고,
+    낱말 몇 개를 짜깁기한 인용을 막으려고 6자 이상인 조각이 하나는 있어야 함."""
+    parts = [_norm(_LOCATION_MARK.sub(" ", p)) for p in _PIECE_SPLIT.split(quote)]
+    parts = [p for p in parts if len(p) >= 2]
+    if len(parts) < 2 or max(len(p) for p in parts) < 6:
+        return False
+    return all(p in t2 for p in parts)
 
 
 def _files(db: Session, task_id: int, ids: list[int] | None = None) -> list[Attachment]:
@@ -201,8 +221,8 @@ def unavailable_reason(db: Session, task: Task, assignee_ids: list[int], content
     """AI 확인을 못 하는 이유 코드. 할 수 있으면 None."""
     if get_client() is None:
         return "AI_OFF"
-    if task.deliverable_type not in ("TEXT", "FILE"):
-        return "NOT_TEXT"
+    # 결과물 형태(deliverable_type)는 보지 않음: 작업 폼에서 빠졌고(#25), 링크·사진 형태로 저장된 예전 작업이
+    # 영영 AI 확인을 못 받게 되기 때문. 읽을 글이 없으면 아래 NO_TEXT가 막음 (11/11 결정, open-questions 1번)
     if not task.completion_criteria:
         return "NO_CRITERIA"
     if assignee_ids:

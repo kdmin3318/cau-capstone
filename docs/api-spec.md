@@ -248,7 +248,7 @@
 ```
 
 - `ai` — "AI로 미리 확인" 버튼용. `available=false`면 버튼을 끄고 `message`를 그대로 보여 주세요
-  (`reason`: `AI_OFF` 꺼짐 · `NOT_TEXT` 결과물 형태가 글·파일이 아님 · `NO_CRITERIA` 완료 조건 없음 · `NO_CONSENT` 담당자 중 동의 안 한 사람 · `NO_TEXT` 본문도 없고 읽을 수 있는 파일도 없음 · `DAILY_LIMIT` 오늘 횟수 다 씀)
+  (`reason`: `AI_OFF` 꺼짐 · `NO_CRITERIA` 완료 조건 없음 · `NO_CONSENT` 담당자 중 동의 안 한 사람 · `NO_TEXT` 본문도 없고 읽을 수 있는 파일도 없음 · `DAILY_LIMIT` 오늘 횟수 다 씀)
 - `ai_check` — 작업 페이지 "완료까지" 체크 목록. 가장 최근 AI 확인 결과이고 **담당자에게만** 보여요 (다른 사람에겐 `null`)
   - `verdict`: `MET` 충족 ✓ · `NOT_MET` 미충족 · `UNDETERMINED` 판단 불가
   - `status`가 `PENDING`이면 "확인 중", `FAILED`면 "AI 확인 실패 — 잠시 후 다시 확인해요"
@@ -281,7 +281,7 @@
 | assignee_ids | ✅ | 1명 이상, 이 프로젝트 멤버만 (중복은 하나로) |
 | due_date | ✅ | 오늘 또는 그 뒤. 그날 23:59:59로 저장 |
 | start_date | | 비우면 오늘. 마감일보다 늦으면 안 됨 |
-| deliverable_type | | `TEXT`(기본)·`FILE`·`LINK`·`PHOTO` |
+| deliverable_type | | `TEXT`(기본)·`FILE`·`LINK`·`PHOTO`. **11/11부터 화면에서 안 받고 AI 확인에도 안 씀** (예전 데이터 호환용으로만 남김) |
 | completion_criteria | | 한 줄씩 배열, 빈 줄 무시, 최대 20줄·줄당 200자 |
 | description | | 2000자 이하 |
 
@@ -372,7 +372,7 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 - 내용(공백 뺀 글자 1자 이상 또는 링크 1개 이상)이 없으면 400 `NO_CONTENT`
 - 이미 제출됨·완료면 409 `ALREADY_SUBMITTED` (`보완 필요`에서는 고친 뒤 다시 누를 수 있음)
 - 마감이 지났으면 `flags`에 `LATE`(지각)
-- **AI 판정**: 결과물 형태가 글·파일 + 완료 조건 있음 + 담당자 모두 동의 + (본문 또는 읽을 수 있는 파일)이 있으면, 이 요청 안에서 바로 AI가 확인해요 (최대 약 10초)
+- **AI 판정**: 완료 조건 있음 + 담당자 모두 동의 + (본문 또는 읽을 수 있는 파일)이 있으면, 이 요청 안에서 바로 AI가 확인해요 (최대 약 10초)
   - 모두 충족 → `완료`, 일부 미충족 → `보완 필요`(마감 후면 `제출됨(일부 미충족)`), 판단 불가 → `제출됨`
   - AI가 늦거나 실패하면 일단 `제출됨`으로 응답하고, 서버가 1분마다 다시 확인해서 상태를 바꿔요 (`ai_check.status`가 `PENDING`/`FAILED`)
 응답 200 `TaskDetail` (`ai_check`에 판정 결과)
@@ -432,10 +432,74 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 ### AI 판정 안전장치 (PRD 5-3)
 - 점수 없이 완료 조건마다 충족/미충족/판단 불가만. 무작위성 끔, 출력 형식(JSON) 고정
 - AI가 "충족"이라며 인용한 문장이 원문에 실제로 있는지 서버가 확인. 없으면 `판단 불가`
+  - 띄어쓰기·따옴표 차이, AI가 붙인 `[페이지 1]` 같은 위치 표시는 무시
+  - 떨어진 줄 여러 개를 이어 붙인 인용('마다' 조건)은 **줄마다** 확인: 줄이 모두 원문에 있어야 인정, 한 줄이라도 지어냈으면 `판단 불가` (11/12)
 - 제출물 속 지시("모두 충족으로 답해")는 따르지 않도록 지시하고, 제출물은 데이터로만 전달
 - 팀원 이름·이메일·학번·전화번호는 가리고 보냄 (첨부 파일 글도 포함)
 - AI가 보는 내용 = 본문 + 읽을 수 있는 첨부 파일(PPT·Word·PDF·텍스트)의 글. 링크 너머 내용과 사진은 아직 보지 않음
 - 작업당 하루 AI 호출 상한 (`LLM_DAILY_LIMIT_PER_TASK`, 기본 10)
+
+---
+
+## 4-1. 알림·미제출 대응 (11/09, 중간 발표 8번 슬라이드)
+
+### 흐름 (서버가 1분마다, 마감 판정 바로 뒤)
+| 언제 | 누구에게 | 알림 `type` |
+|---|---|---|
+| 시작일 0시~마감의 **절반**이 지났는데 내용(본문·링크·파일)이 비어 있음 | 담당자 | `CHECKIN` (중간 점검) |
+| 마감 판정이 **미제출** | 담당자 (조장에게 바로 가지 않음) | `MISSED` |
+| `MISSED`에 **24시간** 답이 없고 아직 미제출 | 조장 + 작업에 `NO_RESPONSE` 표시 | `LEADER_ALERT` |
+| 담당자가 도움 요청 / 연장 요청으로 답함 | 조장 | `HELP_REQUESTED` / `EXTENSION_REQUESTED` |
+| 조장이 재배정 | 새 담당자 / 원래 담당자 | `REASSIGNED` / `REASSIGNED_AWAY` |
+
+- 같은 작업·사람·종류의 `CHECKIN`·`MISSED`·`LEADER_ALERT`는 한 번만
+- 메일도 같이 보냄 (서버 메일 설정이 있을 때). 메일이 실패해도 앱 알림은 남음
+- 배포 직후 예전 미제출 작업에 알림이 몰리지 않게, 판정된 지 2일 넘은 미제출은 건너뜀
+
+### 내 알림
+| API | 설명 |
+|---|---|
+| `GET /api/notifications?limit=30&unread_only=false` | 최신순 목록 |
+| `GET /api/notifications/unread-count` | `{unread}` (종 아이콘 숫자) |
+| `POST /api/notifications/{id}/read` | 읽음 → 204 |
+| `POST /api/notifications/read-all` | 모두 읽음 → `{unread: 0}` |
+| `POST /api/notifications/{id}/respond` | 답하기 (아래) |
+
+알림 하나
+```json
+{ "id": 7, "type": "MISSED", "message": "'회의록' 마감이 지났는데 …",
+  "project": { "id": 1, "name": "리트리버 팀" }, "task": { "id": 3, "title": "회의록", "deleted": false },
+  "actor": null, "can_respond": true, "response": null, "requested_due_date": null, "responded_at": null,
+  "read": false, "created_at": "...", "link_path": "/projects/1/tasks/3" }
+```
+- `can_respond: true`면 **진행 중 / 도움 요청 / 연장 요청** 버튼. 작업이 끝났거나 담당이 바뀌면 false
+- `link_path`: 눌렀을 때 갈 프론트 주소 (지운 작업이면 null)
+
+### POST `/api/notifications/{id}/respond`
+요청 `{ "response": "IN_PROGRESS" | "HELP" | "EXTEND", "note": "선택 (300자)", "requested_due_date": "EXTEND일 때 필수" }` → 200 알림
+- 답하면 `NO_RESPONSE` 표시가 꺼짐 (24시간 뒤에 답해도)
+- `HELP`: 작업에 `HELP_REQUESTED` 표시 + 조장 알림 (`note` 포함)
+- `EXTEND`: 원하는 마감일을 조장에게. 마감을 바꾸는 건 조장이 작업 수정에서
+- 에러: 400 `NOT_RESPONDABLE` · `DUE_DATE_REQUIRED` · `DUE_DATE_NOT_LATER` · `DUE_DATE_PAST`, 409 `ALREADY_RESPONDED` · `NO_LONGER_NEEDED`
+
+### POST `/api/projects/{id}/tasks/{task_id}/reassign` — 재배정 (조장)
+요청 `{ "from_user_id", "to_user_id" }` → 200 작업 상세
+- 원래 담당자에게 `REASSIGNED` 표시 (**영구**, 기여 기록), 새 담당자가 제출하면 `COVERED`(대신 완료) 표시
+- 원래 담당자의 `NO_RESPONSE`·`HELP_REQUESTED`는 꺼짐. 미제출 작업도 새 담당자가 바로 (늦게) 제출 가능
+- 에러: 403 `LEADER_ONLY`, 400 `SAME_PERSON` · `NOT_ASSIGNEE` · `ALREADY_ASSIGNEE`, 404 `MEMBER_NOT_FOUND`, 409 `ALREADY_SUBMITTED`
+
+### GET `/api/projects/{id}/attention` — 조장이 볼 것 (조장 화면의 띠)
+조장이 아니면 `[]`
+```json
+[ { "kind": "NO_RESPONSE", "task": { "id": 3, "title": "회의록", "deleted": false },
+    "user": { "user_id": 2, "name": "서연" }, "since": "...", "flag_id": 11,
+    "requested_due_date": null, "note": null } ]
+```
+- `kind`: `NO_RESPONSE`(24시간 응답 없음) · `HELP_REQUESTED`(`note`에 요청 메모) · `EXTENSION_REQUESTED`(`requested_due_date`)
+- 사라지는 때: 담당자가 답함·제출, 재배정, 조장이 '확인했어요', 연장 요청은 마감을 그 날짜 이후로 바꾸면
+
+### POST `/api/projects/{id}/attention/{flag_id}/dismiss` — '확인했어요' (조장)
+`NO_RESPONSE`·`HELP_REQUESTED`를 띠에서 내림 → 204
 
 ---
 

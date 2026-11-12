@@ -12,7 +12,7 @@ import TeamPlan from "./TeamPlan"
 import ProjectHome from "./ProjectHome"
 
 import type { Project } from "./projectStore"
-import { ApiError, changePassword, deleteProject, downloadFile, leaveProject, listActivity, listTeamFiles, regenerateInviteCode, removeMember, transferLeader, updateProjectInfo, type ActivityItem, type TeamFileItem, confirmEmail, confirmPasswordReset, errorMessage, fetchMe, fetchProfile, getProject, hasAccessToken, listProjects, login, logoutEverywhere, requestPasswordReset, resendVerificationCode, setAccessToken, signup, updateProfile, withdraw, type AuthUser, type Profile } from "./api"
+import { ApiError, changePassword, deleteProject, dismissAttention, listAttention, listNotifications, markAllNotificationsRead, markNotificationRead, reassignTask, respondNotification, unreadNotificationCount, type AttentionItem, type NotificationItem, downloadFile, leaveProject, listActivity, listTeamFiles, regenerateInviteCode, removeMember, transferLeader, updateProjectInfo, type ActivityItem, type TeamFileItem, confirmEmail, confirmPasswordReset, errorMessage, fetchMe, fetchProfile, getProject, hasAccessToken, listProjects, login, logoutEverywhere, requestPasswordReset, resendVerificationCode, setAccessToken, signup, updateProfile, withdraw, type AuthUser, type Profile } from "./api"
 import { navigate, useRoute, returnPath } from "./router"
 
 
@@ -180,6 +180,7 @@ function Icon({
 }
 
 function Sidebar({
+  onCollapse,
   collapsed,
   open,
 
@@ -196,6 +197,7 @@ function Sidebar({
   onSelect,
   onHome,
 }: {
+  onCollapse: () => void
   collapsed: boolean
   open: boolean
 
@@ -247,7 +249,8 @@ function Sidebar({
           open ? "translate-x-0 visible" : "-translate-x-full invisible lg:visible"
         }`}
       >
-        <button onClick={onClose} aria-label="사이드바 접기" className="mb-3 self-end rounded-lg px-3 py-2 text-muted hover:bg-surface">←</button>
+        <button onClick={onClose} aria-label="메뉴 닫기" className="lg:hidden self-end p-2">✕</button>
+        <button onClick={onCollapse} aria-label="사이드바 접기" title="사이드바 접기" className="hidden lg:block self-end rounded-lg p-2 hover:bg-surface"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M8 3v14m6-10-3 3 3 3"/></svg></button>
         <div className="flex items-center gap-3 px-2">
           <div className="grid size-10 place-items-center rounded-logo bg-brand text-white shadow-brand">
             <Icon name="pulse" className="size-6" />
@@ -679,6 +682,148 @@ function FilesPage({ projectId, onOpenTask, onCount }: { projectId: string; onOp
   )
 }
 
+// ---- Bell: my notifications, with answer buttons for check-in / missed ----
+function NotificationBell() {
+  const [open, setOpen] = useState(false)
+  const [unread, setUnread] = useState(0)
+  const [items, setItems] = useState<NotificationItem[] | null>(null)
+  const [error, setError] = useState("")
+  // The note/date belong to one notification only, so another notification's button can never send them (PR #22 review)
+  const [answering, setAnswering] = useState<{ id: number; mode: "HELP" | "EXTEND"; note: string; due: string } | null>(null)
+  const refreshCount = () => { unreadNotificationCount().then(setUnread).catch(() => { /* keep last count */ }) }
+  useEffect(() => { refreshCount(); const timer = window.setInterval(refreshCount, 60_000); return () => window.clearInterval(timer) }, [])
+  const load = () => { setError(""); listNotifications().then(setItems).catch(e => setError(errorMessage(e, "알림을 불러오지 못했어요."))) }
+  const toggle = () => { const next = !open; setOpen(next); if (next) load() }
+  const go = async (n: NotificationItem) => {
+    if (!n.read) { await markNotificationRead(n.id).catch(() => undefined); refreshCount() }
+    if (n.linkPath) { setOpen(false); navigate(n.linkPath) } else load()
+  }
+  const answer = async (n: NotificationItem, response: "IN_PROGRESS" | "HELP" | "EXTEND") => {
+    setError("")
+    const draft = response !== "IN_PROGRESS" && answering?.id === n.id ? answering : null
+    try {
+      const updated = await respondNotification(n.id, response, draft?.note.trim(), response === "EXTEND" ? draft?.due : undefined)
+      setItems(list => list?.map(x => x.id === n.id ? updated : x) ?? null)
+      if (answering?.id === n.id) setAnswering(null)
+      refreshCount()
+    } catch (e) { setError(errorMessage(e, "답하지 못했어요.")) }
+  }
+  const ANSWERED: Record<string, string> = { IN_PROGRESS: "진행 중이라고 답했어요", HELP: "도움을 요청했어요", EXTEND: "연장을 요청했어요" }
+  return (
+    <div className="relative">
+      <button onClick={toggle} aria-label={unread ? `알림 ${unread}개` : "알림"} aria-expanded={open} className="relative grid size-9 place-items-center rounded-full text-muted hover:bg-surface">
+        <Icon name="bell" className="size-5" />
+        {unread > 0 && <span className="absolute -right-0.5 -top-0.5 grid min-w-[18px] place-items-center rounded-full bg-danger px-1 text-[11px] font-bold leading-[18px] text-white">{unread > 9 ? "9+" : unread}</span>}
+      </button>
+      {open && (
+        <div role="dialog" aria-label="알림" className="absolute right-0 top-11 z-50 w-[min(380px,calc(100vw-2rem))] rounded-card border border-line bg-white p-4 text-left shadow-card">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-extrabold">알림</h2>
+            <button onClick={async () => { await markAllNotificationsRead().catch(() => undefined); setUnread(0); load() }} className="text-xs font-bold text-brand">모두 읽음</button>
+          </div>
+          {error && <p role="alert" className="mt-2 text-xs font-bold text-danger">{error}</p>}
+          {!items && !error && <p className="mt-3 text-sm text-muted">불러오는 중…</p>}
+          {items?.length === 0 && <p className="mt-3 text-sm text-muted">새 알림이 없어요.</p>}
+          <ul className="mt-2 max-h-[60vh] divide-y divide-line overflow-y-auto">
+            {items?.map(n => (
+              <li key={n.id} className={`py-3 ${n.read ? "" : "bg-brand-soft/30"}`}>
+                <button onClick={() => go(n)} className="block w-full text-left">
+                  <p className="text-xs text-muted">{n.projectName} · {new Date(n.createdAt).toLocaleString("ko-KR", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</p>
+                  <p className="mt-1 text-sm leading-relaxed text-ink">{n.message}</p>
+                </button>
+                {n.response && <p className="mt-1 text-xs font-bold text-success">{ANSWERED[n.response] ?? "답했어요"}</p>}
+                {n.canRespond && (
+                  <div className="mt-2 grid gap-2">
+                    <div className="flex flex-wrap gap-2">
+                      <button onClick={() => answer(n, "IN_PROGRESS")} className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold hover:bg-surface">진행 중이에요</button>
+                      <button onClick={() => setAnswering({ id: n.id, mode: "HELP", note: "", due: "" })} className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold hover:bg-surface">도움이 필요해요</button>
+                      <button onClick={() => setAnswering({ id: n.id, mode: "EXTEND", note: "", due: "" })} className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold hover:bg-surface">연장 요청</button>
+                    </div>
+                    {answering?.id === n.id && (
+                      <form className="grid gap-2" onSubmit={e => { e.preventDefault(); void answer(n, answering.mode) }}>
+                        {answering.mode === "EXTEND" && <input required type="date" min={new Date().toISOString().slice(0, 10)} value={answering.due} onChange={e => setAnswering({ ...answering, due: e.target.value })} aria-label="원하는 마감일" className={`${fieldClass} py-2`} />}
+                        <input maxLength={300} value={answering.note} onChange={e => setAnswering({ ...answering, note: e.target.value })} placeholder={answering.mode === "HELP" ? "어떤 도움이 필요한지 (선택)" : "조장에게 남길 말 (선택)"} aria-label="메모" className={`${fieldClass} py-2`} />
+                        <button className="rounded-lg bg-brand px-3 py-2 text-xs font-bold text-white">{answering.mode === "HELP" ? "조장에게 도움 요청" : "조장에게 연장 요청"}</button>
+                      </form>
+                    )}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ---- Leader banner: no response for 24h, help / extension requests. Reassign right here ----
+const ATTENTION_LABEL: Record<string, string> = { NO_RESPONSE: "24시간 응답 없음", HELP_REQUESTED: "도움 요청", EXTENSION_REQUESTED: "연장 요청", NO_ASSIGNEE: "담당자 없음" }
+function AttentionBanner({ project, onOpenTask }: { project: Project; onOpenTask: (taskId: number) => void }) {
+  const [items, setItems] = useState<AttentionItem[]>([])
+  const [reload, setReload] = useState(0)
+  const [message, setMessage] = useState("")
+  const [target, setTarget] = useState<Record<string, string>>({})
+  useEffect(() => {
+    if (project.my_role !== "LEADER") return
+    const controller = new AbortController()
+    // Leaders only (members never call this). If the server says no (403/404: removed from the team, role changed,
+    // project deleted while the page is open), stop asking instead of failing every minute (PR #22 review)
+    const stop = () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", onFocus) }
+    const load = () => {
+      listAttention(project.id, controller.signal).then(setItems).catch(e => {
+        if (e instanceof ApiError && e.status >= 400 && e.status < 500) { setItems([]); stop() }
+      })
+    }
+    // A new help request should show up without a refresh: same 1-minute rhythm as the bell, plus when the tab comes back
+    const timer = window.setInterval(load, 60_000)
+    const onFocus = () => { if (document.visibilityState === "visible") load() }
+    document.addEventListener("visibilitychange", onFocus)
+    load()
+    return () => { controller.abort(); stop() }
+  }, [project.id, project.my_role, reload])
+  if (project.my_role !== "LEADER" || items.length === 0) return message ? <p role="status" className="mx-auto mt-4 max-w-dashboard px-5 text-sm font-bold text-success md:px-8">{message}</p> : null
+  const run = async (job: () => Promise<void>, done: string) => {
+    setMessage("")
+    try { await job(); setMessage(done); setReload(v => v + 1) } catch (e) { setMessage(errorMessage(e, "처리하지 못했어요.")) }
+  }
+  return (
+    <section aria-label="조장 확인 필요" className="mx-auto mt-4 max-w-dashboard px-5 md:px-8">
+      <div className="rounded-card border border-warning/40 bg-warning-soft p-4">
+        <p className="flex items-center gap-2 text-sm font-extrabold text-warning"><Icon name="warning" className="size-4" /> 확인이 필요한 작업 {items.length}개</p>
+        <ul className="mt-3 grid gap-2">
+          {items.map((a, i) => {
+            const key = a.key || `${a.kind}-${a.taskId}-${a.userId}-${i}`
+            const others = project.people.filter(p => p.id !== a.userId)
+            return (
+              <li key={key} className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 text-sm">
+                <span className="rounded-full bg-warning-soft px-2 py-0.5 text-xs font-bold text-warning">{ATTENTION_LABEL[a.kind] ?? a.kind}</span>
+                <button onClick={() => onOpenTask(a.taskId)} className="font-bold hover:underline">{a.taskTitle}</button>
+                <span className="text-muted">{a.kind === "NO_ASSIGNEE" ? (a.userName ? `· ${a.userName}님이 맡던 작업` : "") : `· ${a.userName}`}{a.requestedDueDate ? ` · ${a.requestedDueDate}까지 원함` : ""}{a.note ? ` · "${a.note}"` : ""}</span>
+                <span className="ml-auto flex flex-wrap items-center gap-2">
+                  {(a.kind === "NO_RESPONSE" || a.kind === "HELP_REQUESTED") && others.length > 0 && (
+                    <>
+                      <select value={target[key] ?? ""} onChange={e => setTarget({ ...target, [key]: e.target.value })} aria-label="재배정할 팀원" className="rounded-lg border border-line px-2 py-1 text-xs">
+                        <option value="">재배정할 팀원</option>
+                        {others.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                      </select>
+                      <button disabled={!target[key]} onClick={() => void run(() => reassignTask(project.id, a.taskId, a.userId, target[key]), "재배정했어요. 새 담당자에게 알림이 갔어요.")} className="rounded-lg bg-brand px-3 py-1 text-xs font-bold text-white disabled:opacity-40">재배정</button>
+                    </>
+                  )}
+                  {a.kind === "EXTENSION_REQUESTED" && <button onClick={() => onOpenTask(a.taskId)} className="rounded-lg border border-line px-3 py-1 text-xs font-bold">마감 바꾸러 가기</button>}
+                  {a.kind === "NO_ASSIGNEE" && <button onClick={() => onOpenTask(a.taskId)} className="rounded-lg border border-line px-3 py-1 text-xs font-bold">담당자 정하러 가기</button>}
+                  {a.key && <button onClick={() => void run(() => dismissAttention(project.id, a.key), "확인 처리했어요.")} className="rounded-lg border border-line px-3 py-1 text-xs font-bold">확인했어요</button>}
+                </span>
+              </li>
+            )
+          })}
+        </ul>
+        {message && <p role="status" className="mt-2 text-xs font-bold text-ink">{message}</p>}
+      </div>
+    </section>
+  )
+}
+
 const ACTIVITY_TEXT: Record<string, (a: ActivityItem) => string> = {
   TASK_CREATED: a => `작업 "${a.taskTitle}"을(를) 추가했어요`,
   STATUS_CHANGED: a => `"${a.taskTitle}" 상태가 ${STATUS_LABEL[String(a.detail.to)] || String(a.detail.to)}(으)로 바뀌었어요`,
@@ -1105,6 +1250,16 @@ function ProjectWorkspace({
   onProjectGone: () => void
 }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [panelWidth,setPanelWidth]=useState(()=>{
+    try {
+      const width=Number(localStorage.getItem("teamon.sidebar.width"))
+      return Number.isFinite(width) && width>=180 && width<=400 ? width : 220
+    } catch { return 220 }
+  })
+  useEffect(()=>{
+    try { localStorage.setItem("teamon.sidebar.width",String(panelWidth)) } catch { /* Storage can be disabled. */ }
+  },[panelWidth])
+  const resizePanel=(width:number)=>setPanelWidth(Math.min(400,Math.max(180,width)))
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [inviteOpen, setInviteOpen] = useState(false)
 
@@ -1125,8 +1280,12 @@ function ProjectWorkspace({
   const openTask = (id: number) => navigate(`/projects/${encodeURIComponent(project.id)}/tasks/${encodeURIComponent(String(id))}`)
 
   return (
-    <div className={`workspace-with-sidebar flex min-h-screen bg-canvas text-ink ${sidebarCollapsed ? "sidebar-is-collapsed" : ""}`}>
-      <Sidebar collapsed={sidebarCollapsed} open={sidebarOpen} onClose={() => { setSidebarOpen(false); setSidebarCollapsed(true) }} active={screen} onNavigate={setScreen} onLogout={onLogout} project={project} projects={projects} onSelect={onSelect} onHome={onHome}/>
+    <div style={{"--workspace-sidebar-width":panelWidth+"px"} as React.CSSProperties} className={`workspace-with-sidebar flex min-h-screen bg-canvas text-ink ${sidebarCollapsed ? "sidebar-is-collapsed" : ""}`}>
+      <Sidebar collapsed={sidebarCollapsed} open={sidebarOpen} onClose={() => setSidebarOpen(false)} onCollapse={()=>setSidebarCollapsed(true)} active={screen} onNavigate={setScreen} onLogout={onLogout} project={project} projects={projects} onSelect={onSelect} onHome={onHome}/>
+      {!sidebarCollapsed&&<div role="separator" aria-label="사이드바 너비" aria-orientation="vertical" aria-controls="project-sidebar" aria-valuemin={180} aria-valuemax={400} aria-valuenow={panelWidth} tabIndex={0} className="sidebar-resizer"
+        onPointerDown={e=>{e.preventDefault();e.currentTarget.focus();e.currentTarget.setPointerCapture(e.pointerId)}}
+        onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId)){const left=e.currentTarget.parentElement!.getBoundingClientRect().left;resizePanel(e.clientX-left)}}}
+        onKeyDown={e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();resizePanel(panelWidth+(e.key==="ArrowRight"?10:-10))}}}/>}
       <main className="workspace-main min-w-0 flex-1">
         <header className="document-nav">
           <button className="sidebar-toggle desktop-sidebar-toggle" aria-label={sidebarCollapsed ? "사이드바 펼치기" : "사이드바 접기"} aria-expanded={!sidebarCollapsed} aria-controls="project-sidebar" onClick={() => setSidebarCollapsed(value => !value)}><Icon name="menu"/></button>
@@ -1135,10 +1294,12 @@ function ProjectWorkspace({
           <span className="workspace-project-name">{project.name}</span>
           <div className="document-nav-tools">
             <label className="document-search"><span className="sr-only">팀원 또는 작업 검색</span><Icon name="search" className="size-4"/><input placeholder="팀원 또는 작업 검색" /></label>
+            <NotificationBell />
             <button className="document-invite" onClick={() => { setCopyStatus(""); setInviteOpen(true) }}>팀원 초대</button>
             <button className="document-avatar" aria-label="내 프로필 열기" onClick={() => setScreen("profile")}>{userName.slice(0, 1) || "나"}</button>
           </div>
         </header>
+        <AttentionBanner project={project} onOpenTask={openTask} />
         {screen === "dashboard" && (
           <div className="mx-auto max-w-dashboard px-5 py-7 md:px-8 md:py-9">
             <p className="text-sm font-bold text-brand">PROJECT HOME</p>
@@ -1438,8 +1599,9 @@ function App() {
   if (!verified) return <VerifyEmailPage email={email} onVerified={() => setVerified(true)} onLogout={logout} />
   const open = (project: Project) => navigate(`/projects/${encodeURIComponent(project.id)}`)
   const home = () => navigate("/projects")
+  if(path==="/profile")return <main><button onClick={home} className="m-5 text-sm font-bold text-brand">← 전체 프로젝트</button><ProfilePage onNameChange={setUserName} onWithdrawn={clearSession}/></main>
   if (loading || error) return <main className="min-h-screen bg-canvas p-8 text-ink"><div className="mx-auto max-w-lg rounded-card border border-line bg-white p-8"><p role={error ? "alert" : "status"}>{error || "프로젝트를 불러오는 중이에요…"}</p>{error && <button onClick={() => setRetry(value => value + 1)} className="mt-4 rounded-xl bg-brand px-5 py-3 text-white">다시 시도</button>}<button onClick={logout} className="ml-4 text-sm text-muted">로그아웃</button></div></main>
-  if (path === "/projects") return <ProjectHome email={email} projects={projects} onCreated={project => setProjects(current => [...current.filter(p => p.id !== project.id), project])} onOpen={open} onLogout={logout} />
+  if (path === "/projects") return <ProjectHome onProfile={()=>navigate("/profile")} email={email} projects={projects} onCreated={project => setProjects(current => [...current.filter(p => p.id !== project.id), project])} onOpen={open} onLogout={logout} />
   const match = path.match(/^\/projects\/([^/]+)(?:\/(tasks|files|team|profile)(?:\/([^/]+))?)?$/)
   let id = ""
   try { id = match ? decodeURIComponent(match[1]) : "" } catch { /* Invalid URL. */ }

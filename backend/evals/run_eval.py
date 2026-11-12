@@ -90,10 +90,30 @@ def _make_file(spec: dict) -> _File:
     return _File(name, out.text, out.status)
 
 
-def build_content(sc: dict) -> str:
-    from app.services.ai_check import compose_content
+def redact_names() -> list[str]:
+    """서비스는 DB의 팀원 이름을 가림. 실험 도구는 .env의 EVAL_REDACT_NAMES(쉼표로)에서 읽음 (이름을 레포에 안 남기려고)."""
+    raw = os.environ.get("EVAL_REDACT_NAMES", "")
+    if not raw:
+        try:
+            from app.core.config import BACKEND_DIR
 
-    return compose_content(sc.get("content", ""), [_make_file(f) for f in sc.get("files", [])])
+            for path in (BACKEND_DIR.parent / ".env", BACKEND_DIR / ".env"):
+                if path.exists():
+                    for line in path.read_text(encoding="utf-8").splitlines():
+                        if line.startswith("EVAL_REDACT_NAMES="):
+                            raw = line.split("=", 1)[1].strip().strip('"')
+        except Exception:
+            raw = ""
+    # 긴 이름 먼저 (김동민을 먼저 가려야 '동민'만 남지 않음)
+    return sorted({n.strip() for n in raw.split(",") if n.strip()}, key=len, reverse=True)
+
+
+def build_content(sc: dict) -> str:
+    """서비스와 같게: 본문 + 첨부 파일 글을 묶고, AI에 보내기 전에 이름·이메일·전화번호·학번을 가림."""
+    from app.services.ai_check import compose_content, redact
+
+    content = compose_content(sc.get("content", ""), [_make_file(f) for f in sc.get("files", [])])
+    return redact(content, redact_names())[0]
 
 
 TRANSIENT_MARKERS = ("HTTP 503", "HTTP 429", "HTTP 500", "HTTP 502", "HTTP 504", "Timeout")
