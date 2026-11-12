@@ -38,10 +38,10 @@ class TeamMemory(Base):
     # 마지막으로 고친 사람. NULL이면 AI 팀원
     updated_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
-    # 기록이 마지막으로 바뀐 때 / AI가 그때까지 반영한 때 / AI가 마지막으로 시도한 때 (실패하면 30분 뒤 다시)
+    # 기록이 마지막으로 바뀐 때 / AI가 그때까지 반영한 때 / AI가 마지막으로 실패한 때 (30분 뒤 다시, 성공하면 비움)
     records_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ai_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    ai_tried_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ai_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class MemoryRevision(Base):

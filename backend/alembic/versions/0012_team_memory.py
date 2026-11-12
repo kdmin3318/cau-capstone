@@ -29,7 +29,7 @@ def upgrade() -> None:
         sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column('records_changed_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('ai_synced_at', sa.DateTime(timezone=True), nullable=True),
-        sa.Column('ai_tried_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('ai_failed_at', sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint('char_length(body) <= 10000', name='ck_team_memories_body_length'),
     )
     op.create_table(

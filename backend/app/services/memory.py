@@ -33,7 +33,8 @@ MEMORY_MAX = 10_000
 SECTIONS = ("정한 것", "일정", "피드백", "역할")
 TEMPLATE = "\n\n".join(f"## {s}" for s in SECTIONS) + "\n"
 QUIET = timedelta(minutes=5)  # 기록이 이만큼 안 바뀌면 AI가 메모를 고침 (회의록을 쓰는 중에는 기다림)
-RETRY_AFTER = timedelta(minutes=30)  # AI가 실패하면 이만큼 뒤에 다시
+RETRY_AFTER = timedelta(minutes=30)  # AI가 실패하면 이만큼 뒤에 다시 (성공했으면 기다리지 않음)
+BATCH = 20  # 한 번에 읽는 기록 수 (남으면 다음 주기에 이어서)
 MAX_EDITS = 10
 MAX_REMOVES = 3
 LINE_MAX = 200
@@ -250,13 +251,16 @@ def _due_teams(db: Session, now: datetime) -> list[int]:
             TeamMemory.records_changed_at.is_not(None),
             or_(TeamMemory.ai_synced_at.is_(None), TeamMemory.records_changed_at > TeamMemory.ai_synced_at),
             TeamMemory.records_changed_at <= now - QUIET,
-            or_(TeamMemory.ai_tried_at.is_(None), TeamMemory.ai_tried_at <= now - RETRY_AFTER),
+            or_(TeamMemory.ai_failed_at.is_(None), TeamMemory.ai_failed_at <= now - RETRY_AFTER),
         )
     ))
 
 
-def _build_prompt(db: Session, m: TeamMemory) -> tuple[str | None, list[int], dict[str, str]]:
-    """(보낼 글, 읽은 기록 id, 팀원N → 실제 이름). 보낼 기록이 없으면 글은 None."""
+def _build_prompt(db: Session, m: TeamMemory) -> tuple[str | None, list[int], dict[str, str], datetime | None]:
+    """(보낼 글, 읽은 기록 id, 팀원N → 실제 이름, 남은 기록이 있으면 이번에 본 마지막 기록 시각).
+
+    안 읽은 기록을 **오래된 것부터** 나눠 읽음 (한 번에 20개·16,000자까지). 다 못 읽었으면 마지막 시각을 돌려줘서
+    거기까지만 반영 완료로 두고, 남은 기록은 다음 주기에 이어서 읽음 (인준 #32 리뷰). 보낼 기록이 없으면 글은 None."""
     members = db.execute(
         select(User).join(TeamMember, TeamMember.user_id == User.id).where(TeamMember.team_id == m.team_id)
         .order_by(TeamMember.joined_at, User.id)
@@ -274,28 +278,32 @@ def _build_prompt(db: Session, m: TeamMemory) -> tuple[str | None, list[int], di
     stmt = select(TeamRecord).where(TeamRecord.team_id == m.team_id, TeamRecord.deleted_at.is_(None))
     if m.ai_synced_at is not None:
         stmt = stmt.where(TeamRecord.updated_at > m.ai_synced_at)
-    rows = list(db.scalars(stmt.order_by(TeamRecord.updated_at.desc()).limit(20)))
+    rows = list(db.scalars(stmt.order_by(TeamRecord.updated_at, TeamRecord.id).limit(BATCH + 1)))
     parts: list[str] = []
     used: list[int] = []
     budget = RECORDS_BUDGET
-    for r in reversed(rows):  # 오래된 것부터 (나중 기록이 앞 기록을 고칠 수 있게)
-        if r.created_by not in consented or r.last_edited_by not in consented:
-            continue
-        body = scrub(r.body.strip())
-        if len(body) > RECORD_EXCERPT:
-            body = body[-RECORD_EXCERPT:]  # 긴 대화는 최근 쪽
-        who = f" · {scrub(r.source)}" if r.source else ""
-        part = f"[기록] {KIND_KO.get(r.kind, r.kind)} · {r.occurred_on.month}/{r.occurred_on.day}{who} · '{scrub(r.title)}'\n{body}"
-        if len(part) > budget:
-            break
-        budget -= len(part)
-        parts.append(part)
-        used.append(r.id)
+    last_seen: datetime | None = None
+    more = len(rows) > BATCH
+    for r in rows[:BATCH]:  # 오래된 것부터 (나중 기록이 앞 기록을 고칠 수 있게)
+        if r.created_by in consented and r.last_edited_by in consented:
+            body = scrub(r.body.strip())
+            if len(body) > RECORD_EXCERPT:
+                body = body[-RECORD_EXCERPT:]  # 긴 대화는 최근 쪽
+            who = f" · {scrub(r.source)}" if r.source else ""
+            part = f"[기록] {KIND_KO.get(r.kind, r.kind)} · {r.occurred_on.month}/{r.occurred_on.day}{who} · '{scrub(r.title)}'\n{body}"
+            if len(part) > budget:
+                more = True
+                break
+            budget -= len(part)
+            parts.append(part)
+            used.append(r.id)
+        last_seen = r.updated_at  # 동의 안 한 사람 기록은 보내지 않고 지나감
+    upto = last_seen if more else None
     if not parts:
-        return None, [], {}
+        return None, [], {}, upto
     member_line = "팀원: " + ", ".join(alias[u.id] for u in members)
     prompt = f"{member_line}\n\n<memory>\n{scrub(m.body)}\n</memory>\n\n<records>\n" + "\n\n".join(parts) + "\n</records>"
-    return prompt, used, {a: n for n, a in names}
+    return prompt, used, {a: n for n, a in names}, upto
 
 
 def _restore(text: str, back: dict[str, str]) -> str:
@@ -312,10 +320,9 @@ def sync_team(team_id: int, now: datetime, session_factory=SessionLocal) -> bool
     with session_factory() as db:
         m = get_or_create(db, team_id)
         seen = m.records_changed_at
-        prompt, used, back = _build_prompt(db, m)
-        m.ai_tried_at = now
+        prompt, used, back, upto = _build_prompt(db, m)
         if prompt is None:  # 보낼 수 있는 기록이 없음 (동의 안 한 사람 기록만)
-            m.ai_synced_at = seen
+            m.ai_synced_at = upto or seen
             db.commit()
             return False
         db.commit()
@@ -323,6 +330,9 @@ def sync_team(team_id: int, now: datetime, session_factory=SessionLocal) -> bool
             reply = client.chat_json(SYSTEM_PROMPT, prompt, schema=RESPONSE_SCHEMA)
         except LlmError as e:
             logger.warning("메모 고치기 실패 team=%s: %s", team_id, e)
+            m = get_or_create(db, team_id)
+            m.ai_failed_at = now  # 실패했을 때만 30분 기다림 (인준 #32 리뷰)
+            db.commit()
             return False
         data = reply.data if isinstance(reply.data, dict) else {}
         edits = [
@@ -335,7 +345,8 @@ def sync_team(team_id: int, now: datetime, session_factory=SessionLocal) -> bool
         if changed:
             summary = _restore(str(data.get("summary") or "").strip(), back)[:200] or _diff_summary(m.body, new_body)
             _bump(db, m, new_body, source="AI", by=None, summary=summary, record_ids=used)
-        m.ai_synced_at = seen
+        m.ai_synced_at = upto or seen  # 남은 기록이 있으면 거기까지만 → ai_pending 유지, 다음 주기에 이어서
+        m.ai_failed_at = None
         db.commit()
         return changed
 
@@ -364,9 +375,14 @@ def refresh_now(db: Session, ctx: ProjectContext) -> tuple[TeamMemory, bool]:
     db.commit()
     if not ai_pending(m):
         return m, False
-    changed = sync_team(ctx.team.id, now_utc())
-    db.expire_all()
-    return get_or_create(db, ctx.team.id), changed
+    changed = False
+    for _ in range(3):  # 기록이 많으면 몇 번 이어서 (남으면 ai_pending이 그대로라 화면이 알 수 있음)
+        changed |= sync_team(ctx.team.id, now_utc())
+        db.expire_all()
+        m = get_or_create(db, ctx.team.id)
+        if not ai_pending(m) or m.ai_failed_at is not None:
+            break
+    return m, changed
 
 
 def memory_for_prompt(db: Session, team_id: int) -> str:

@@ -164,6 +164,51 @@ def test_failure_retries_later(client, project, people, ai, db):
     assert db.scalar(select(TeamMemory.version).where(TeamMemory.team_id == project["id"])) == 1
 
 
+def test_many_records_are_read_in_batches(client, project, people, ai, db):
+    """인준 #32 리뷰: 21개면 20개만 읽고 '반영 완료'가 되던 것 → 오래된 것부터 나눠 읽고, 남으면 대기 유지."""
+    s = people["seoyeon"]
+    _consent(client, s)
+    for i in range(21):
+        _new(client, project, s, title=f"회의 {i:02d}", body=f"내용 {i:02d}")
+    fake = ai(Recorder())
+    assert memory.run_memory_cycle(_later(6)) == 0
+    first = fake.prompts[0]
+    assert "'회의 00'" in first and "'회의 19'" in first and "'회의 20'" not in first
+    assert client.get(_url(project), headers=s.headers).json()["ai_pending"] is True  # 남은 1개
+    memory.run_memory_cycle(_later(7))
+    assert "'회의 20'" in fake.prompts[1] and "'회의 00'" not in fake.prompts[1]
+    assert client.get(_url(project), headers=s.headers).json()["ai_pending"] is False
+    memory.run_memory_cycle(_later(8))
+    assert len(fake.prompts) == 2
+
+
+def test_budget_split_also_keeps_pending(client, project, people, ai, monkeypatch):
+    s = people["seoyeon"]
+    _consent(client, s)
+    monkeypatch.setattr(memory, "RECORDS_BUDGET", 600)
+    for i in range(3):
+        _new(client, project, s, title=f"긴 회의 {i}", body="가" * 250)
+    fake = ai(Recorder())
+    memory.run_memory_cycle(_later(6))
+    assert fake.prompts[0].count("[기록]") == 2
+    assert client.get(_url(project), headers=s.headers).json()["ai_pending"] is True
+    memory.run_memory_cycle(_later(7))
+    assert fake.prompts[1].count("[기록]") == 1 and "'긴 회의 2'" in fake.prompts[1]
+
+
+def test_new_record_right_after_success_is_not_delayed(client, project, people, ai):
+    """인준 #32 리뷰: 정상 반영 직후 쓴 기록은 30분이 아니라 5분 뒤 반영."""
+    s = people["seoyeon"]
+    _consent(client, s)
+    _new(client, project, s, title="첫 회의")
+    fake = ai(Recorder())
+    memory.run_memory_cycle(_later(6))
+    _new(client, project, s, title="두 번째 회의")
+    # 기록이 지금 바뀌었으니 '지금 + 6분'이면 조용한 5분이 지남
+    assert memory.run_memory_cycle(_later(7)) == 0 and len(fake.prompts) == 2
+    assert "'두 번째 회의'" in fake.prompts[1]
+
+
 def test_human_edit_meanwhile_is_kept(client, project, people, ai, db, monkeypatch):
     """AI가 답하는 사이 사람이 메모를 고쳐도 사람 글은 남고, AI 수정은 줄 단위로 더해짐."""
     s = people["seoyeon"]
