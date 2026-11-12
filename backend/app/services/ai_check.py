@@ -67,7 +67,6 @@ items는 조건 개수와 같고, index 순서대로다."""
 # 화면에 보여 줄 "AI 확인을 못 하는 이유"
 UNAVAILABLE_MESSAGES = {
     "AI_OFF": "AI 확인이 꺼져 있어요.",
-    "NOT_TEXT": "결과물 형태가 글이나 파일일 때만 AI로 확인할 수 있어요.",
     "NO_CRITERIA": "완료 조건이 있어야 AI로 확인할 수 있어요.",
     "NO_CONSENT": "담당자 모두가 외부 AI 전송에 동의해야 확인할 수 있어요.",
     "NO_TEXT": "본문에 글이 있거나 AI가 읽을 수 있는 파일(PPT·Word·PDF·텍스트)이 있어야 확인할 수 있어요. 링크와 사진은 아직 읽지 못해요.",
@@ -201,8 +200,8 @@ def unavailable_reason(db: Session, task: Task, assignee_ids: list[int], content
     """AI 확인을 못 하는 이유 코드. 할 수 있으면 None."""
     if get_client() is None:
         return "AI_OFF"
-    if task.deliverable_type not in ("TEXT", "FILE"):
-        return "NOT_TEXT"
+    # 결과물 형태(deliverable_type)는 보지 않음: 작업 폼에서 빠졌고(#25), 링크·사진 형태로 저장된 예전 작업이
+    # 영영 AI 확인을 못 받게 되기 때문. 읽을 글이 없으면 아래 NO_TEXT가 막음 (11/11 결정, open-questions 1번)
     if not task.completion_criteria:
         return "NO_CRITERIA"
     if assignee_ids:

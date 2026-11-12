@@ -269,17 +269,18 @@ def test_links_only_is_not_sent_to_ai(client, project, people, ai_task, use_clie
     assert body["status"] == "SUBMITTED" and ai.calls == []
 
 
-def test_non_text_deliverable_skips_ai(client, project, people, use_client):
+def test_deliverable_type_no_longer_blocks_ai(client, project, people, use_client):
+    """결과물 형태는 폼에서 빠졌음(#25). 예전에 '사진'으로 저장된 작업도 글이 있으면 AI로 확인 (11/11)."""
     ai = use_client(ScriptedClient(["MET"]))
     _consent(client, people["seoyeon"])
     t = _create(
         client, project, people["minjun"], assignee_ids=[people["seoyeon"].id],
-        completion_criteria=["사진 3장"], deliverable_type="PHOTO",
+        completion_criteria=["사진마다 한 줄 설명"], deliverable_type="PHOTO",
     ).json()
-    assert t["ai"]["reason"] == "NOT_TEXT"
-    _write(client, project, t, people["seoyeon"], "사진 첨부")
-    assert _submit(client, project, t, people["seoyeon"])["status"] == "SUBMITTED"
-    assert ai.calls == []
+    assert t["ai"]["reason"] in (None, "NO_TEXT")  # 아직 본문이 없을 뿐, 형태 때문에 막히지 않음
+    _write(client, project, t, people["seoyeon"], "사진 1: 회의 칠판, 사진 2: 설문 결과")
+    assert _submit(client, project, t, people["seoyeon"])["status"] == "COMPLETED"
+    assert len(ai.calls) == 1
 
 
 # ---------- 미리 확인 ----------
