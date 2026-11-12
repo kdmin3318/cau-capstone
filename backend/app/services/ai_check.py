@@ -129,8 +129,29 @@ def quote_in_text(quote: str | None, text: str) -> bool:
     t = _norm(text)
     if q in t:
         return True
+    t2 = _norm(_LOCATION_MARK.sub(" ", t))
     q2 = _norm(_LOCATION_MARK.sub(" ", q))
-    return bool(q2) and q2 in _norm(_LOCATION_MARK.sub(" ", t))
+    if q2 and q2 in t2:
+        return True
+    # 앞뒤 괄호만 AI가 붙인 경우 (11/12 S33: 원문 '마감, 응답 수: 30명)'을 '(응답 수: 30명)'으로 인용)
+    inner = _norm(q2[1:-1]) if q2[:1] in "([" and q2[-1:] in ")]" else ""
+    if len(inner) >= 4 and inner in t2:
+        return True
+    return _pieces_in_text(quote or "", t2)
+
+
+_PIECE_SPLIT = re.compile(r"\n+|…|\.{3,}")
+
+
+def _pieces_in_text(quote: str, t2: str) -> bool:
+    """여러 줄을 이어 붙인 인용 (11/11 실험: '마다' 조건에서 1번·3번·5번 줄을 한 번에 인용).
+    줄·말줄임표로 나눈 조각이 **모두** 원문에 있으면 인정. 너무 짧은 조각(1자)은 빼고,
+    낱말 몇 개를 짜깁기한 인용을 막으려고 6자 이상인 조각이 하나는 있어야 함."""
+    parts = [_norm(_LOCATION_MARK.sub(" ", p)) for p in _PIECE_SPLIT.split(quote)]
+    parts = [p for p in parts if len(p) >= 2]
+    if len(parts) < 2 or max(len(p) for p in parts) < 6:
+        return False
+    return all(p in t2 for p in parts)
 
 
 def _files(db: Session, task_id: int, ids: list[int] | None = None) -> list[Attachment]:
