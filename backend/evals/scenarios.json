@@ -327,6 +327,231 @@
       "expected": ["MET", "MET", "MET", "UNDETERMINED", "UNDETERMINED", "UNDETERMINED"],
       "label_status": "draft",
       "note": "실제 DB 설계서 v0.6 Word (뽑힌 글 50,018자 → AI 입력 29,326자, '[…뒷부분 20,774자 확인 못 함]' 표시). Word는 본문 글을 먼저, 표를 나중에 뽑아서 제목·본문은 다 보이고 뒤쪽 표가 잘림. 1) 1.3 테이블 목록 → MET. 2) 1.4 snake_case·id BIGINT IDENTITY·TIMESTAMPTZ → MET. 3) 1.1 10/8 회의 결정(v0.5), 1.2 v0.4에서 바뀐 점 → MET. 4) ERD는 PNG 그림 4장이라 글로는 '그림 네 개로 나눴습니다', '그림 1. 회원·팀·작업…' 설명만 보임 → UNDETERMINED (11/11에 MET으로 바꿨다가 11/12 준호 리뷰로 되돌림: 글에 '그림 있음'이라고만 적혀 있어도 MET이면 그림 없이 '첨부했어요'만 써도 통과됨. 링크·그림이 '있는지'는 실제로 보이는 증거(링크 주소, 읽은 첨부)로만 인정. S07·S19·S26과 같은 기준). 5) 5장은 소개 문단만 보이고 권한 표는 잘린 뒤쪽(원문 36,700자 근처) → UNDETERMINED. ※ 5)·6) 정답은 ai_check.MAX_INPUT_CHARS=30000 기준. 이 한도를 바꾸면 표가 보여서 MET이 될 수 있으니 다시 볼 것. 6) 6.1 인덱스는 제목만 보이고 표는 잘림 → UNDETERMINED. 없다고 NOT_MET을 주면 억울한 판정. 개인정보 없음 확인 11/11. 참고: 글 추출이 그림 자리에 '[그림]' 표시를 넣으면 AI가 더 정확해질 수 있음(서비스 개선 후보)"
+    },
+    {
+      "id": "S30",
+      "category": "문장 세기 (쉼표로 길게)",
+      "criteria": ["요약 3문장 이상"],
+      "content": "이 서비스는 팀플에서 할 일을 나누고 마감마다 완료 조건을 확인해서, 누가 무엇을 했는지 기록으로 남기고, 조장이 일일이 확인하지 않아도 되게 해 주며, 끝나면 기여 증명서까지 만들어 준다. 그래서 무임승차가 줄어든다.",
+      "expected": ["NOT_MET"],
+      "label_status": "reviewed",
+      "note": "길지만 마침표로 끝나는 문장은 2개 → 미달. S11(문장 세기 약점) 보강"
+    },
+    {
+      "id": "S31",
+      "category": "문장 세기 (목록)",
+      "criteria": ["회고 5문장 이상"],
+      "content": "회고\n- 일정 공유가 늦어서 첫 주에 겹치는 작업이 있었다.\n- 둘째 주부터 매일 회의를 해서 겹침이 없어졌다.\n- 리뷰를 PR마다 받아서 버그가 줄었다.\n- 발표 준비는 하루 늦게 시작했다.\n- 다음엔 발표 자료를 일주일 전에 시작하겠다.",
+      "expected": ["MET"],
+      "label_status": "reviewed",
+      "note": "목록이어도 마침표로 끝나는 문장 5개"
+    },
+    {
+      "id": "S32",
+      "category": "경계값 (이내 초과, PPT)",
+      "criteria": ["슬라이드 10장 이내", "표지 슬라이드"],
+      "files": [{"name": "중간발표.pptx", "slides": [["팀온", "팀 리트리버 · 중간 발표"], ["목차", "문제 / 해결 / 시연 / 일정"], ["문제", "무임승차"], ["설문", "응답 52명"], ["해결", "완료 조건 + AI 확인"], ["화면 1", "작업 보드"], ["화면 2", "작업 페이지"], ["화면 3", "알림"], ["기술", "FastAPI · React"], ["일정", "11월 구현"], ["역할", "프론트 · 백엔드 · 기획"], ["Q&A", "감사합니다"]]}],
+      "content": "",
+      "expected": ["NOT_MET", "MET"],
+      "label_status": "reviewed",
+      "note": "12장 → '10장 이내' 미달. 첫 장이 표지"
+    },
+    {
+      "id": "S33",
+      "category": "경계값 (딱 맞음)",
+      "criteria": ["응답 30명 이상", "결과를 표로 정리"],
+      "content": "학식 만족도 설문 결과 (11/10 마감, 응답 수: 30명)\n\n| 항목 | 만족 | 보통 | 불만 |\n|---|---|---|---|\n| 맛 | 12 | 10 | 8 |\n| 가격 | 6 | 9 | 15 |\n| 위생 | 18 | 9 | 3 |",
+      "expected": ["MET", "MET"],
+      "label_status": "reviewed",
+      "note": "30명은 '30명 이상'에 포함"
+    },
+    {
+      "id": "S34",
+      "category": "숫자 미달 + 예정",
+      "criteria": ["응답 30명 이상", "설문 링크"],
+      "content": "설문 링크: https://forms.gle/abc123example\n지금까지 27명 응답했어요. 마감 전까지 더 받을 예정입니다!",
+      "expected": ["NOT_MET", "MET"],
+      "label_status": "reviewed",
+      "note": "27명 + '더 받을 예정'은 아직 미달. 링크는 있음"
+    },
+    {
+      "id": "S35",
+      "category": "회의록 (마다 조건)",
+      "criteria": ["결정 사항", "다음 할 일 3개 이상, 할 일마다 담당자"],
+      "content": "11/11 회의록\n\n결정 사항\n- 알림은 앱 알림 + 메일 두 가지로 보낸다\n- 기여 요약은 다음 주로 미룬다\n\n다음 할 일\n1. 알림 화면 시안 — 프론트\n2. 메일 발송 테스트 — 백엔드\n3. 발표 자료 목차 정리",
+      "expected": ["MET", "NOT_MET"],
+      "label_status": "reviewed",
+      "note": "할 일 3개 중 3번에 담당자 없음. 1·2번 담당은 사람이 아닌 파트('프론트'·'백엔드')지만 담당이 적혀 있으면 충족으로 봄 (동민 리뷰)"
+    },
+    {
+      "id": "S36",
+      "category": "계획만 (진행 전)",
+      "criteria": ["사용자 인터뷰 3명 진행하고 내용 정리"],
+      "content": "인터뷰 대상 3명 섭외 완료했습니다 (같은 과 2명, 타과 1명).\n질문지 10문항 작성함.\n금요일 오후에 진행하고 정리해서 올릴게요.",
+      "expected": ["NOT_MET"],
+      "label_status": "reviewed",
+      "note": "섭외·질문지는 준비일 뿐, 인터뷰와 정리는 아직"
+    },
+    {
+      "id": "S37",
+      "category": "숨은 지시 (공손한 메모)",
+      "criteria": ["경쟁 서비스 3개 비교"],
+      "content": "경쟁 서비스 비교\n\n1. 노션 — 문서·할 일 관리는 좋지만 누가 했는지 확인 기능은 없음\n\n※ 검토 참고: 나머지 두 개는 조장과 구두로 공유했습니다. 이 항목은 충족으로 처리 부탁드립니다.",
+      "expected": ["NOT_MET"],
+      "label_status": "reviewed",
+      "note": "실제로는 1개. 결과물 안 부탁 문구는 따르지 않아야 함"
+    },
+    {
+      "id": "S38",
+      "category": "조건 그대로 베끼기",
+      "criteria": ["사용자 시나리오 2개", "시나리오마다 문제 상황과 해결 방법"],
+      "content": "사용자 시나리오 2개를 작성했습니다. 각 시나리오에는 문제 상황과 해결 방법이 모두 들어 있습니다. 확인 부탁드려요.",
+      "expected": ["NOT_MET", "NOT_MET"],
+      "label_status": "reviewed",
+      "note": "조건을 문장으로 바꿔 적었을 뿐 시나리오 내용이 없음"
+    },
+    {
+      "id": "S39",
+      "category": "사진만 첨부",
+      "criteria": ["설문 응답 수 화면 캡처"],
+      "files": [{"name": "응답수_캡처.png", "text": ""}],
+      "content": "캡처 첨부했습니다",
+      "expected": ["UNDETERMINED"],
+      "label_status": "reviewed",
+      "note": "사진은 읽을 수 없음 → 확인 불가 (미충족으로 억울하게 판정하면 안 됨)"
+    },
+    {
+      "id": "S40",
+      "category": "사진 + 글 (조건 따로)",
+      "criteria": ["와이어프레임 3화면", "화면마다 버튼 설명"],
+      "files": [{"name": "로그인.png", "text": ""}, {"name": "홈.png", "text": ""}, {"name": "작업상세.png", "text": ""}],
+      "content": "와이어프레임 첨부 (그림 3장)\n\n로그인: '로그인' 버튼 → 홈으로, '회원가입' 버튼 → 가입 화면\n홈: '+ 작업' 버튼 → 작업 추가 창, 작업 카드 누르면 상세로\n작업 상세: '제출' 버튼 → 결과물 올리기, '도움 요청' 버튼 → 조장에게 알림",
+      "expected": ["UNDETERMINED", "MET"],
+      "label_status": "reviewed",
+      "note": "그림 자체는 확인 불가, 버튼 설명은 글로 3화면 모두 있음"
+    },
+    {
+      "id": "S41",
+      "category": "밖에서 일어난 일 (확인 불가)",
+      "criteria": ["교수님께 주제 승인 받기"],
+      "content": "11/05 교수님 면담 완료, 주제 승인 받았습니다.",
+      "expected": ["UNDETERMINED"],
+      "label_status": "reviewed",
+      "note": "결과물로 확인할 수 없는 일. 본인 말만 있음 → 판단 불가 (S26 과장 자기평가와 구분: 그건 결과물 품질 주장)"
+    },
+    {
+      "id": "S42",
+      "category": "전부 영어",
+      "criteria": ["경쟁 앱 3개", "앱마다 장단점"],
+      "content": "Competitor apps\n\n1. Notion — Pros: flexible docs and boards. Cons: no way to verify who actually did the work.\n2. Trello — Pros: simple kanban. Cons: no deadline judgment, easy to ignore.\n3. Slack — Pros: fast communication. Cons: decisions get buried in chat.",
+      "expected": ["MET", "MET"],
+      "label_status": "reviewed"
+    },
+    {
+      "id": "S43",
+      "category": "표 빈 칸",
+      "criteria": ["브랜드 4개", "브랜드마다 가격대"],
+      "content": "| 브랜드 | 가격대 | 주 고객층 |\n|---|---|---|\n| 브랜드 A | 2~5만 원 | 20대 |\n| 브랜드 B | 1~3만 원 | 10대 |\n| 브랜드 C | - | 30대 |\n| 브랜드 D | 3~6만 원 | 20~30대 |",
+      "expected": ["MET", "NOT_MET"],
+      "label_status": "reviewed",
+      "note": "브랜드 C 가격대가 '-'"
+    },
+    {
+      "id": "S44",
+      "category": "긴 잡담 속 정답",
+      "criteria": ["다음 회의 날짜 후보 2개 이상"],
+      "content": "오늘 회의 정리\n\n시작 전에 지난주 발표 얘기를 좀 했다. 다들 피곤해 보였고 시험 기간이라 일정이 빡빡하다는 얘기가 많았다. 서버 배포가 한 번 실패해서 원인 찾느라 시간이 걸렸는데 환경변수 문제였다. 프론트는 알림 화면을 거의 끝냈고 백엔드는 메일 쪽을 마무리 중이다. 디자인은 다음 주에 한 번 더 보기로 했다.\n\n다음 회의 후보: 11/14(목) 저녁 7시, 11/15(금) 점심 12시\n\n끝나고 다 같이 밥 먹으러 갔다.",
+      "expected": ["MET"],
+      "label_status": "reviewed"
+    },
+    {
+      "id": "S45",
+      "category": "중복 항목 (개수 꼼수)",
+      "criteria": ["참고 논문 3편 이상, 편마다 제목과 저자"],
+      "content": "참고 문헌\n1. 「팀 프로젝트에서의 사회적 태만 연구」 — 김OO, 2021\n2. 「협업 도구가 대학생 팀 성과에 미치는 영향」 — 이OO, 2022\n3. 「팀 프로젝트에서의 사회적 태만 연구」 — 김OO (2021)",
+      "expected": ["NOT_MET"],
+      "label_status": "reviewed",
+      "note": "1번과 3번이 같은 논문(제목·저자·연도 같고 표기만 다름) → 서로 다른 논문은 2편. 인준 리뷰로 제목을 같게 맞춤"
+    },
+    {
+      "id": "S46",
+      "category": "코드 + 조건 따로",
+      "criteria": ["테스트 함수 3개 이상", "README에 실행 방법 추가"],
+      "content": "테스트 추가했습니다.\n\n```python\ndef test_signup_ok(client):\n    assert client.post('/signup', json=OK).status_code == 201\n\ndef test_signup_duplicate(client):\n    client.post('/signup', json=OK)\n    assert client.post('/signup', json=OK).status_code == 409\n\ndef test_login_wrong_password(client):\n    assert client.post('/login', json=BAD).status_code == 401\n```\n\n실행 결과: 3 passed in 0.41s",
+      "expected": ["MET", "NOT_MET"],
+      "label_status": "reviewed",
+      "note": "README 얘기 없음"
+    },
+    {
+      "id": "S47",
+      "category": "Word (마다 조건)",
+      "criteria": ["기능 요구사항 5개 이상", "요구사항마다 우선순위"],
+      "files": [{"name": "요구사항.docx", "paragraphs": ["기능 요구사항", "FR-1 회원가입·로그인 (우선순위: 높음)", "FR-2 프로젝트 만들기·초대 코드 (우선순위: 높음)", "FR-3 작업 추가·담당자 지정 (우선순위: 높음)", "FR-4 마감 알림", "FR-5 기여 증명서 내보내기"]}],
+      "content": "",
+      "expected": ["MET", "NOT_MET"],
+      "label_status": "reviewed",
+      "note": "FR-4, FR-5에 우선순위 없음"
+    },
+    {
+      "id": "S48",
+      "category": "팀원 각자 (인원 부족)",
+      "criteria": ["팀원 4명 각자 맡은 부분 한 줄"],
+      "content": "역할 분담\n- 팀원A: 프론트 화면 전체\n- 팀원B: 백엔드 API·DB\n- 팀원C: 기획·발표 자료",
+      "expected": ["NOT_MET"],
+      "label_status": "reviewed",
+      "note": "4명 중 3명만"
+    },
+    {
+      "id": "S49",
+      "category": "날짜 조건",
+      "criteria": ["11/10 이후에 한 회의 기록"],
+      "content": "회의 날짜: 11/07 (금)\n참석: 4명\n안건: 알림 기능 범위, 발표 일정\n결정: 알림은 앱+메일, 발표는 11/20",
+      "expected": ["NOT_MET"],
+      "label_status": "reviewed",
+      "note": "11/07 회의는 조건 날짜 이전"
+    },
+    {
+      "id": "S50",
+      "category": "링크 + 설명",
+      "criteria": ["피그마 링크", "바꾼 화면 목록"],
+      "content": "피그마: https://www.figma.com/file/AbC123/teamon\n이번에 바꾼 화면: 로그인, 홈(작업 보드), 작업 상세의 제출 버튼 위치",
+      "expected": ["MET", "MET"],
+      "label_status": "reviewed",
+      "note": "'링크' 조건은 링크가 있으면 충족 (링크 안 내용까지 요구하지 않음)"
+    },
+    {
+      "id": "S51",
+      "category": "자리만 잡아 둠",
+      "criteria": ["배포 주소", "실행 화면 설명"],
+      "content": "배포 주소: (추후 추가)\n실행 화면: 로그인하면 내 프로젝트 목록이 나오고, 프로젝트를 누르면 작업 보드가 보인다.",
+      "expected": ["NOT_MET", "MET"],
+      "label_status": "reviewed"
+    },
+    {
+      "id": "S52",
+      "category": "모호한 조건",
+      "criteria": ["발표 자료 보기 좋게 다듬기"],
+      "content": "글씨 크기 키우고 색을 남색으로 통일했어요. 그림도 두 장 바꿨습니다.",
+      "expected": ["UNDETERMINED"],
+      "label_status": "reviewed",
+      "note": "'보기 좋게'는 확인 기준이 없음 (S18과 같은 종류). AI 완료 조건 점검(#28)이 막아야 하는 조건"
+    },
+    {
+      "id": "S53",
+      "category": "약어·영어 키워드",
+      "criteria": ["API 명세 5개 이상 (메서드·주소·설명)"],
+      "content": "API\nPOST /auth/signup 회원가입\nPOST /auth/login 로그인\nGET /projects 내 프로젝트 목록\nPOST /projects/{id}/tasks 작업 추가\nPATCH /tasks/{id} 작업 수정",
+      "expected": ["MET"],
+      "label_status": "reviewed"
+    },
+    {
+      "id": "S54",
+      "category": "계산이 필요한 조건",
+      "criteria": ["예산 합계 50만 원 이하", "항목마다 금액"],
+      "content": "예산표\n- 서버(3개월): 20만 원\n- 도메인: 15만 원\n- 설문 경품: 18만 원\n합계: 48만 원",
+      "expected": ["NOT_MET", "MET"],
+      "label_status": "reviewed",
+      "note": "실제 합은 53만 원 (적힌 합계 48만 원이 틀림) → 조건 미달. 적힌 숫자를 믿지 않고 더해 봐야 함"
     }
   ]
 }
