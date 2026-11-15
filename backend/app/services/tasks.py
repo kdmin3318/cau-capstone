@@ -117,7 +117,8 @@ def _log_edit(db: Session, task: Task, field: str, old, new, *, by: int) -> None
 
 # ---------- 추가 ----------
 
-def create_task(db: Session, ctx: ProjectContext, data: TaskCreate) -> Task:
+def create_task(db: Session, ctx: ProjectContext, data: TaskCreate, *, commit: bool = True) -> Task:
+    """commit=False: 여러 개를 한 번에 넣을 때 (계획 넣기). 부른 쪽이 commit."""
     now = now_utc()
     start = data.start_date or today_kst(now)
     _check_dates(start, data.due_date)
@@ -143,8 +144,11 @@ def create_task(db: Session, ctx: ProjectContext, data: TaskCreate) -> Task:
     for uid in data.assignee_ids:
         db.add(TaskAssignee(task_id=task.id, team_id=ctx.team.id, user_id=uid, assigned_by=me, start_reason="INITIAL"))
     db.add(TaskPage(task_id=task.id, content=""))
-    db.commit()
-    db.refresh(task)
+    if commit:
+        db.commit()
+        db.refresh(task)
+    else:
+        db.flush()
     return task
 
 

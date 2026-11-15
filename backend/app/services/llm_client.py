@@ -255,6 +255,8 @@ class FakeClient:
     def chat_json(self, system: str, user: str, *, schema: dict) -> LlmReply:
         if "suggestions" in schema.get("properties", {}):
             return LlmReply(_fake_criteria(user), self.model)
+        if "phases" in schema.get("properties", {}):
+            return LlmReply(_fake_plan(user), self.model)
         return self._fake_answer(user)
 
     def _fake_answer(self, user: str) -> LlmReply:
@@ -305,6 +307,32 @@ def _fake_criteria(user: str) -> dict:
         reviews.append({"index": int(i), "checkable": not vague, "reason": "했다/안 했다로 확인하기 어려워요." if vague else "",
                         "rewrite": pick if vague else []})
     return {"suggestions": [], "reviews": reviews, "note": "가짜 AI 예시예요."}
+
+
+def _fake_plan(user: str) -> dict:
+    """계획 초안 가짜 답 (키 없이 화면 붙일 때): 오늘~최종 마감을 넷으로 나누고 첫 주 작업 3개."""
+    from datetime import date, timedelta
+
+    found = re.findall(r"(?:오늘|최종 마감): (\d{4}-\d{2}-\d{2})", user)
+    today = date.fromisoformat(found[0]) if found else date.today()
+    due = date.fromisoformat(found[1]) if len(found) > 1 else today + timedelta(days=28)
+    span = max((due - today).days, 3)
+    names = ["자료 조사·기획", "설계", "만들기", "발표 준비"]
+    cut = [today + timedelta(days=span * i // 4) for i in range(5)]
+    phases = [{"title": n, "start_date": cut[i].isoformat(),
+               "end_date": (cut[i + 1] - timedelta(days=1) if i < 3 else due).isoformat()} for i, n in enumerate(names)]
+    first = min(today + timedelta(days=6), due)
+    tasks = [
+        {"title": "비슷한 서비스 3곳 조사", "description": "가짜 AI 예시예요.", "start_date": today.isoformat(),
+         "due_date": min(today + timedelta(days=3), due).isoformat(),
+         "criteria": ["서비스 3곳", "서비스마다 출처 링크", "우리와 다른 점 3줄 이상"], "phase": names[0]},
+        {"title": "아이디어 각자 3개 써 오기", "description": "가짜 AI 예시예요.", "start_date": today.isoformat(),
+         "due_date": min(today + timedelta(days=2), due).isoformat(),
+         "criteria": ["아이디어 3개 이상", "아이디어마다 대상 사용자 한 줄"], "phase": names[0]},
+        {"title": "기획 회의록", "description": "가짜 AI 예시예요.", "start_date": min(today + timedelta(days=3), due).isoformat(),
+         "due_date": first.isoformat(), "criteria": ["정한 아이디어 1개", "다음 할 일 3개 이상"], "phase": names[0]},
+    ]
+    return {"phases": phases, "tasks": tasks, "note": "가짜 AI 예시예요. 날짜와 작업은 고칠 수 있어요."}
 
 
 def get_client() -> LlmClient | None:
