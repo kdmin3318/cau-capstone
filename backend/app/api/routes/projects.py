@@ -2,8 +2,11 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy import select
 
 from app.api.deps import CurrentUser, DbSession, get_project
+from app.core.errors import AppError
+from app.models import Task
 from app.schemas.project import (
     ActivityOut,
     InviteCodeOut,
@@ -212,16 +215,25 @@ def list_team_files(ctx: Project, db: DbSession) -> list[TeamFileOut]:
     response_model=list[ActivityOut],
     summary="최근 활동 (최신순)",
     description="작업 추가·상태 변경·수정·삭제, 댓글, 파일·링크, 멤버 들어옴·나감을 시간순으로. "
-    "더 보기는 마지막 항목의 `at`을 `before`로 보내기.",
-    responses=_member_errors,
+    "더 보기는 마지막 항목의 `at`을 `before`로 보내기. "
+    "`task_id`면 그 작업 활동만(작업 페이지 '최근 활동'), `type`은 여러 번 보내면 그 종류들만 (예: `?type=COMMENT_ADDED&type=FILE_UPLOADED`).",
+    responses={**_member_errors, 404: {"description": "TASK_NOT_FOUND (task_id가 이 프로젝트 작업이 아님)"},
+               422: {"description": "모르는 type"}},
 )
 def recent_activity(
     ctx: Project,
     db: DbSession,
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
     before: Annotated[datetime | None, Query(description="이 시각보다 이전 활동만 (더 보기)")] = None,
+    task_id: Annotated[int | None, Query(description="이 작업의 활동만 (지운 작업도 가능)")] = None,
+    type: Annotated[list[str] | None, Query(description="이 종류만 (여러 번 가능)")] = None,
 ) -> list[ActivityOut]:
-    items = team_feed.recent_activity(db, ctx, limit=limit, before=before)
+    if task_id is not None and db.scalar(select(Task.id).where(Task.id == task_id, Task.team_id == ctx.team.id)) is None:
+        raise AppError(404, "TASK_NOT_FOUND", "작업을 찾을 수 없어요.")
+    types = set(type) if type else None
+    if types and not types <= set(team_feed.ACTIVITY_TYPES):
+        raise AppError(422, "INVALID_ACTIVITY_TYPE", f"type은 {', '.join(team_feed.ACTIVITY_TYPES)} 중에서 골라 주세요.")
+    items = team_feed.recent_activity(db, ctx, limit=limit, before=before, task_id=task_id, types=types)
     people = _people(db, {a.actor_id for a in items if a.actor_id is not None})
     return [
         ActivityOut(
