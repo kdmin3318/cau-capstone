@@ -1,3 +1,5 @@
+import AssistantChat from "./AssistantChat"
+import TeamKnowledge from "./TeamKnowledge"
 import { ConsentSettings } from "./AiPanel"
 import { request as accountRequest } from "./api"
 import { demoMode, demoEmail } from "./demoApi"
@@ -18,7 +20,7 @@ import { ApiError, changePassword, deleteProject, dismissAttention, listAttentio
 import { navigate, useRoute, returnPath } from "./router"
 
 
-type Screen = "dashboard" | "plan" | "files" | "profile"
+type Screen = "dashboard" | "plan" | "files" | "profile" | "records" | "memory"
 
 type AuthView = "login" | "signup" | "forgot"
 
@@ -233,6 +235,8 @@ function Sidebar({
     { label: "팀 홈", icon: "calendar", screen: "plan" },
     { label: "팀원·활동", icon: "users", screen: "dashboard" },
     { label: "파일함", icon: "folder", screen: "files" },
+    { label: "기록", icon: "file", screen: "records" },
+    { label: "팀 메모", icon: "sparkle", screen: "memory" },
     { label: "내 프로필", icon: "user", screen: "profile" },
 
   ]
@@ -1440,6 +1444,8 @@ function ProjectWorkspace({
         {screen === "files" && (
           <FilesPage projectId={project.id} onOpenTask={openTask} onCount={setFileCount} />
         )}
+        {(screen === "records" || screen === "memory") && <TeamKnowledge projectId={project.id} mode={screen}/>}
+        <AssistantChat key={project.id} projectId={project.id}/>
         {screen === "profile" && <ProfilePage onNameChange={onNameChange} onWithdrawn={onLogout} />}
       </main>
     </div>
@@ -1613,12 +1619,12 @@ function App() {
   if(path==="/profile")return <main><button onClick={home} className="m-5 text-sm font-bold text-brand">← 전체 프로젝트</button><ProfilePage onNameChange={setUserName} onWithdrawn={clearSession}/></main>
   if (loading || error) return <main className="min-h-screen bg-canvas p-8 text-ink"><div className="mx-auto max-w-lg rounded-card border border-line bg-white p-8"><p role={error ? "alert" : "status"}>{error || "프로젝트를 불러오는 중이에요…"}</p>{error && <button onClick={() => setRetry(value => value + 1)} className="mt-4 rounded-xl bg-brand px-5 py-3 text-white">다시 시도</button>}<button onClick={logout} className="ml-4 text-sm text-muted">로그아웃</button></div></main>
   if (path === "/projects") return <ProjectHome onProfile={()=>navigate("/profile")} email={email} projects={projects} onCreated={project => setProjects(current => [...current.filter(p => p.id !== project.id), project])} onOpen={open} onLogout={logout} />
-  const match = path.match(/^\/projects\/([^/]+)(?:\/(tasks|files|team|profile)(?:\/([^/]+))?)?$/)
+  const match = path.match(/^\/projects\/([^/]+)(?:\/(tasks|files|team|profile|records|memory)(?:\/([^/]+))?)?$/)
   let id = ""
   try { id = match ? decodeURIComponent(match[1]) : "" } catch { /* Invalid URL. */ }
   const project = projects.find(p => p.id === id)
   if (!match || !project || (match[3] && match[2] !== "tasks")) return <main className="min-h-screen bg-canvas p-8"><h1 className="text-xl font-bold">페이지를 찾을 수 없거나 접근 권한이 없어요.</h1><button onClick={home} className="mt-5 rounded-xl bg-brand px-5 py-3 text-white">내 프로젝트로 돌아가기</button></main>
-  const screen: Screen = match[2] === "profile" ? "profile" : match[2] === "files" ? "files" : match[2] === "team" ? "dashboard" : "plan"
+  const screen: Screen = match[2] === "records" ? "records" : match[2] === "memory" ? "memory" : match[2] === "profile" ? "profile" : match[2] === "files" ? "files" : match[2] === "team" ? "dashboard" : "plan"
   const detail = detailStatus?.id === project.id ? detailStatus : null
   // Show "loading" only before members are known, so moving between screens doesn't flash it
   const detailNotice = detail && (detail.state === "error" || !project.people.length) && (
