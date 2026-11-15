@@ -35,7 +35,7 @@ export async function demoRequest(path:string, init:RequestInit={}):Promise<unkn
   const id=path.split("/")[2];const input=JSON.parse(String(init.body));const list=input.phases.flatMap((p:any)=>p.tasks)
   if(!tasks[id])throw new Error("프로젝트를 찾을 수 없어요.")
   if(!list.length||list.some((t:any)=>!t.title?.trim()||!t.due||t.due<dateKey(new Date())))throw new Error("작업명과 오늘 이후 마감일을 확인해 주세요.")
-  const created=list.map((t:any)=>({id:crypto.randomUUID(),title:t.title.trim(),start_date:dateKey(new Date()),due_at:t.due,status:"NOT_STARTED",assignees:t.owner?people.filter(p=>p.id===t.owner):[],created_by:demoEmail,completion_criteria:t.conditions.trim()?[t.conditions.trim()]:[]}))
+  const created=list.map((t:any)=>({id:crypto.randomUUID(),title:t.title.trim(),start_date:t.start||dateKey(new Date()),due_at:t.due,status:"NOT_STARTED",assignees:t.owner?people.filter(p=>p.id===t.owner):[people[0]],created_by:demoEmail,completion_criteria:t.conditions.split("\n").map((v:string)=>v.trim()).filter(Boolean)}))
   tasks[id].push(...created);return {created:created.length}
  }
  if(init.body instanceof FormData && init.method==="POST"){
