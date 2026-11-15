@@ -1,15 +1,14 @@
 """완료 조건 'AI 팀원에게 받기': 추천·점검·동의·횟수·실패, 비워 둔 조건 자동 채우기 + 알림."""
 
-from datetime import timedelta
 
 import pytest
 from sqlalchemy import select
 
 from app.core.time import now_utc
-from app.models import AssistantMessage, Notification, Task, TaskEditLog
+from app.models import AssistantMessage, Task
 from app.services import criteria_ai
 from app.services.llm_client import FakeClient, LlmError, LlmReply
-from tests.test_tasks import _base, _create
+from tests.test_tasks import _create
 
 
 class Recorder:
@@ -173,70 +172,15 @@ def test_fake_provider_gives_usable_answer(client, project, people, monkeypatch,
     assert r["reviews"][0]["rewrite"]
 
 
-# ---------- 비워 둔 조건 자동 채우기 ----------
-
-def test_autofill_empty_criteria_and_notify(client, project, people, ai, db):
-    lead, s = people["minjun"], people["seoyeon"]
-    _consent(client, lead)
-    ai(Recorder({"suggestions": ["설문 문항 10개 이상", "응답 30명 이상", "결과 요약 1쪽"]}))
-    t = _create(client, project, lead, title="설문 조사 진행", assignee_ids=[s.id]).json()
-    assert t["completion_criteria"] == []
-    assert criteria_ai.fill_empty_criteria_cycle(now_utc()) == 1
-    assert criteria_ai.fill_empty_criteria_cycle(now_utc()) == 0  # 한 번만
-
-    task = db.get(Task, t["id"])
-    assert task.completion_criteria == ["설문 문항 10개 이상", "응답 30명 이상", "결과 요약 1쪽"]
-    log = db.scalar(select(TaskEditLog).where(TaskEditLog.task_id == t["id"], TaskEditLog.field == "COMPLETION_CRITERIA"))
-    assert log.old_value == [] and log.edited_by == lead.id
-    notes = db.scalars(select(Notification).where(Notification.type == "CRITERIA_FILLED")).all()
-    assert {n.user_id for n in notes} == {lead.id, s.id}
-    assert "AI 팀원이 '설문 조사 진행' 완료 조건 3개를 채웠어요" in notes[0].message
-    # 화면 알림 목록에도 보임
-    items = client.get("/api/notifications", headers=s.headers).json()
-    assert any(i["type"] == "CRITERIA_FILLED" for i in items)
-
-
-def test_autofill_rechecks_after_ai_answers(client, project, people, ai, db):
-    """인준 #28 리뷰: AI 답을 기다리는 사이 제출됐거나, 사람이 조건을 적었다가 다 지운 작업은 채우지 않음."""
-    from app.db.session import SessionLocal
+def test_empty_criteria_are_not_filled_on_the_cycle(client, project, people, ai, db):
+    """11/15 회의: 1분 주기 자동 채우기는 뺌 (호출이 계속 늘어서). 사람이 '받기'를 누를 때만 AI를 부름."""
+    from app.services.judgment import run_judgment_cycle
 
     lead = people["minjun"]
     _consent(client, lead)
-    submitted = _create(client, project, lead, title="기다리는 사이 제출").json()
-    cleared = _create(client, project, lead, title="기다리는 사이 적었다 지움").json()
-
-    class Meanwhile(Recorder):
-        def chat_json(self, system, user, *, schema):
-            if "작업명: 기다리는 사이 제출" in user:
-                with SessionLocal() as other:
-                    other.get(Task, submitted["id"]).status = "SUBMITTED"
-                    other.commit()
-            else:
-                url = f"{_base(project)}/{cleared['id']}"
-                client.patch(url, json={"completion_criteria": ["x"]}, headers=lead.headers)
-                client.patch(url, json={"completion_criteria": []}, headers=lead.headers)
-            return super().chat_json(system, user, schema=schema)
-
-    ai(Meanwhile({"suggestions": ["a 1개"]}))
-    assert criteria_ai.fill_empty_criteria_cycle(now_utc()) == 0
-    db.expire_all()
-    assert db.get(Task, submitted["id"]).completion_criteria == []
-    assert db.get(Task, cleared["id"]).completion_criteria == []
-    assert db.scalars(select(Notification).where(Notification.type == "CRITERIA_FILLED")).all() == []
-
-
-def test_autofill_skips(client, project, people, ai, db):
-    lead = people["minjun"]
     fake = ai(Recorder({"suggestions": ["a 1개"]}))
-    _consent(client, lead)
-    no_consent = _create(client, project, people["seoyeon"], title="동의 안 한 서연이 만든 작업").json()
-    has = _create(client, project, lead, title="조건 있는 작업", completion_criteria=["슬라이드 10장"]).json()
-    cleared = _create(client, project, lead, title="조건을 지운 작업", completion_criteria=["x"]).json()
-    client.patch(f"{_base(project)}/{cleared['id']}", json={"completion_criteria": []}, headers=lead.headers)
-    old = _create(client, project, lead, title="오래된 작업").json()
-    db.get(Task, old["id"]).created_at = now_utc() - timedelta(hours=7)
-    db.commit()
-    assert criteria_ai.fill_empty_criteria_cycle(now_utc()) == 0
+    t = _create(client, project, lead, title="조건 없는 작업").json()
+    run_judgment_cycle(now_utc())
+    db.expire_all()
+    assert db.get(Task, t["id"]).completion_criteria == []
     assert fake.prompts == []
-    for t in (no_consent, has, cleared, old):
-        assert db.get(Task, t["id"]).completion_criteria == ([] if t is not has else ["슬라이드 10장"])
