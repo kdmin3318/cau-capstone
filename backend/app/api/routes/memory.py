@@ -85,9 +85,10 @@ def revert_memory(project_id: int, body: MemoryRevert, ctx: Project, db: DbSessi
 @router.post(
     "/refresh",
     response_model=RefreshOut,
-    summary="'지금 반영': 5분 기다리지 않고 AI 팀원이 바로 기록을 읽고 메모를 고침",
-    description="AI가 안 읽은 기록이 없으면 그대로 돌려줘요 (changed=false).",
-    responses={503: {"description": "MEMORY_AI_OFF"}},
+    summary="'지금 반영': AI 팀원이 새 기록을 읽고 메모를 고침 (자동으로는 안 고침, 11/15 회의)",
+    description="AI가 안 읽은 기록이 없으면 그대로 돌려줘요 (changed=false). 기록이 많으면 3번까지 이어서 읽고, "
+    "그래도 남으면 ai_pending=true. AI는 자기가 넣은 줄만 바꾸고, 사람 줄과 다르면 '(확인 필요)' 줄을 붙여요.",
+    responses={502: {"description": "MEMORY_AI_FAILED (AI가 실패. 다시 누르면 됨)"}, 503: {"description": "MEMORY_AI_OFF"}},
 )
 def refresh_memory(project_id: int, ctx: Project, db: DbSession) -> RefreshOut:
     m, changed = svc.refresh_now(db, ctx)

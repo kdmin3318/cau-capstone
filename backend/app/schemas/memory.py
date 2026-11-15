@@ -13,7 +13,7 @@ class MemoryOut(BaseModel):
     version: int
     updated_by: PersonBrief | None = Field(description="마지막으로 고친 사람. null이면 AI 팀원")
     updated_at: datetime
-    ai_pending: bool = Field(description="AI가 아직 안 읽은 기록이 있음 → 'AI 팀원이 곧 메모에 반영해요'")
+    ai_pending: bool = Field(description="AI가 아직 안 읽은 기록이 있음 → '새 기록이 있어요 · 지금 반영' 버튼")
     ai_available: bool = Field(description="false면 '지금 반영' 버튼 숨기기 (서버 AI 설정 없음)")
 
 

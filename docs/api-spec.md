@@ -449,7 +449,6 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 | `MISSED`에 **24시간** 답이 없고 아직 미제출 | 조장 + 작업에 `NO_RESPONSE` 표시 | `LEADER_ALERT` |
 | 담당자가 도움 요청 / 연장 요청으로 답함 | 조장 | `HELP_REQUESTED` / `EXTENSION_REQUESTED` |
 | 조장이 재배정 | 새 담당자 / 원래 담당자 | `REASSIGNED` / `REASSIGNED_AWAY` |
-| 조건을 비워 둔 채 저장한 작업을 AI 팀원이 채움 (4-3) | 만든 사람 + 담당자 | `CRITERIA_FILLED` |
 
 - 같은 작업·사람·종류의 `CHECKIN`·`MISSED`·`LEADER_ALERT`는 한 번만
 - 메일도 같이 보냄 (서버 메일 설정이 있을 때). 메일이 실패해도 앱 알림은 남음
@@ -528,7 +527,7 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
     "tasks": [] } }
 ```
 "다음 주 마감인 작업 뭐 있어?"처럼 목록으로 답하면 `tasks`에 카드가 와요 (`sources`에는 `{type: "CALENDAR", label: "팀 달력"}`)
-팀 메모(4-5)를 근거로 답하면 `sources`에 `{type: "MEMORY", label: "팀 메모"}` (누르면 메모 탭). AI 팀원은 답할 때 팀 메모를 항상 먼저 읽고, 댓글과 다르면 메모를 따라요
+팀 메모(4-5)를 근거로 답하면 `sources`에 `{type: "MEMORY", label: "팀 메모"}` (누르면 메모 탭). AI 팀원은 답할 때 팀 메모를 항상 **통째로**(10,000자까지) 먼저 읽고, 댓글과 다르면 메모를 따라요
 ```json
 "tasks": [ { "id": 3, "title": "경쟁 브랜드 자료조사", "assignees": [{ "user_id": 3, "name": "현우" }, { "user_id": 2, "name": "서연" }],
              "due_at": "...", "due_label": "10/20", "status": "DRAFTING" } ]
@@ -591,11 +590,9 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 | 502 `CRITERIA_AI_FAILED` | AI가 답하지 못함. 횟수 안 깎임 |
 | 503 `CRITERIA_AI_OFF` | 서버에 AI 설정이 없음 |
 
-### 조건을 비워 둔 채 저장하면 (서버가 1분마다, 마감 판정 바로 뒤)
-"조건을 비워둔 채 저장하면 AI 팀원이 알아서 채우고 알려드려요"
-- 대상: 만든 지 **6시간 안**, 조건이 비어 있고, 아직 끝나거나 판정되지 않았고, **사람이 조건을 한 번도 손대지 않은** 작업 (지웠다가 비운 것도 손댄 것으로 봐요)
-- **만든 사람이 외부 AI 전송에 동의했을 때만**. 채우면 수정 기록(`COMPLETION_CRITERIA`, 한 사람 = 만든 사람)에 남기고 만든 사람·담당자에게 `CRITERIA_FILLED` 알림
-- AI 답을 기다리는 사이 사람이 조건을 적었거나(적었다 지운 것 포함), 제출·판정됐으면 덮어쓰지 않아요 (저장 직전에 작업을 잠그고 다시 확인). 한 작업에 한 번만
+### 조건을 비워 둔 채 저장하면
+아무 일도 안 일어나요. 1분 주기에 AI가 채우던 기능은 **11/15 회의에서 뺐어요** (작업마다 호출이 계속 늘고 배포 비용이 커서).
+AI는 사람이 'AI 팀원에게 받기'를 누를 때만 불러요.
 
 ### 보내는 것
 작업 이름·설명·지금 조건, 팀 인원 수, 같은 프로젝트의 다른 작업 이름(겹치지 않게). 이메일·전화번호·학번은 가림. 팀원 이름·결과물 본문·댓글은 보내지 않아요.
@@ -630,6 +627,7 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 - 결과 `body`는 날짜별로 `### 11/17 (화)` + `- 15:12 현우: 메시지` 줄. 여러 줄 메시지는 이어 붙임
 - 들어옴·나감·초대·내보냄·'채팅방 관리자가 메시지를 가렸습니다' 알림은 **줄 전체가 그 형식일 때만** 뺌 (대화 속 "채팅방 관리자가 …"는 남김)
 - 새 기록 창(종류 `CHAT`)에 채워 넣고 필요 없는 부분을 지운 뒤 저장하는 흐름
+- **카톡 속 다른 사람 말과 AI 전송 (11/15 팀 결정, 동민 #31 리뷰)**: 줄마다 동의를 따로 보지 않고 **가입 때 받는 외부 AI 전송 동의 하나**로 처리해요 (가입 화면에서 동의 필수, #33). 팀 밖 사람 이름을 따로 가리지도 않아요 → 카톡을 가져올 때 화면에 "AI 팀원이 이 대화를 읽을 수 있어요. 필요 없는 부분은 지우고 저장하세요" 안내 권장
 - 2MB까지 (413 `KAKAO_TOO_LARGE`). 본문이 20,000자를 넘으면 **최근 대화를 남기고** 앞부분을 뺌 (`omitted_count`)
   - 메시지 하나가 혼자 20,000자를 넘으면 작성자·시각은 두고 그 메시지 앞부분만 뺌 (`message_trimmed: true`, 본문에 "(이 메시지의 앞부분은 길어서 뺐어요)")
 - 400 `KAKAO_NO_MESSAGES`(대화 형식이 아님) · `KAKAO_UNREADABLE`(글자를 못 읽음)
@@ -640,21 +638,22 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문서 하나**. AI 팀원은 답할 때 항상 이걸 먼저 읽어요.
 - 처음 열면 빈 칸 4개: `## 정한 것` · `## 일정` · `## 피드백` · `## 역할`
 - **팀원 누구나 바로 고침** (확인 단계 없음). 바뀔 때마다 버전이 남고 **되돌리기** 한 번으로 원래대로
-- **AI가 알아서 고침**: 기록(4-4)을 만들거나 고치거나 지우고 **5분 동안 더 안 바뀌면** (회의록 쓰는 중엔 기다림) AI가 새 기록을 읽고 메모를 고쳐요
-  - 문서를 통째로 다시 쓰지 않고 **줄 단위로만** (추가·바꾸기·지우기) → 사람이 쓴 줄이 사라지지 않음. 지우기는 한 번에 3줄까지
+- **'지금 반영'을 누르면 AI가 고침**: 새 기록(4-4)을 읽고 메모를 고쳐요. **자동으로는 안 고쳐요** (11/15 회의: 1분 주기 자동 반영은 배포 때 호출이 많아서 뺌)
+  - 문서를 통째로 다시 쓰지 않고 **줄 단위로만** (추가·바꾸기·지우기). 지우기는 한 번에 3줄까지
+  - **사람이 고친 게 이겨요** (동민 #32 리뷰): AI는 **자기가 넣고 아직 사람이 손대지 않은 줄만** 바꾸거나 지워요. 사람이 쓴(또는 고친) 줄과 내용이 다르면 그 줄은 두고 바로 아래에 `- (확인 필요) 새 내용` 줄을 붙여요. 사람 줄은 지우지 않아요
+  - **기록을 지우면** 그 기록에서만 나온 AI 줄도 메모에서 빠져요 (버전 기록에 "지운 기록 'x'에서 나온 줄 N개를 뺐어요"). 다른 기록에서도 나온 줄, 사람이 손댄 줄은 남아요
   - 잡담·감정·정하지 않은 의견은 안 넣음. 일정이 바뀌면 그 줄을 바꿈 (예: 11/20 → 11/27)
   - 보내는 기록: **쓴 사람과 마지막으로 고친 사람이 모두 외부 AI 전송에 동의한 기록만**. 이름은 '팀원N'으로 바꿔 보내고 되돌림, 이메일·전화·학번 가림
-  - 안 읽은 기록은 **오래된 것부터** 한 번에 20개·16,000자까지 읽음. 남으면 `ai_pending`이 그대로이고 다음 주기(1분)에 이어서 ('지금 반영'은 3번까지 이어서)
-  - AI가 **실패했을 때만** 30분 뒤 다시 (성공 직후 쓴 기록은 그대로 5분 뒤)
+  - 안 읽은 기록은 **오래된 것부터** 한 번에 20개·16,000자까지 읽고, '지금 반영' 한 번에 3번까지 이어서 읽어요. 그래도 남으면 `ai_pending: true`
 
 | 요청 | 설명 |
 |---|---|
-| GET `/api/projects/{id}/memory` | `{body, version, updated_by, updated_at, ai_pending, ai_available}`. `updated_by: null` = AI 팀원이 고침. `ai_pending: true`면 "AI 팀원이 곧 메모에 반영해요" |
+| GET `/api/projects/{id}/memory` | `{body, version, updated_by, updated_at, ai_pending, ai_available}`. `updated_by: null` = AI 팀원이 고침. `ai_pending: true`면 "새 기록이 있어요 · 지금 반영" 버튼 |
 | PUT `/api/projects/{id}/memory` | 저장 `{body, base_version}` (10,000자까지). 바뀌었을 때만 version +1. 그사이 다른 사람·AI가 고쳤으면 409 `VERSION_CONFLICT` |
 | GET `/api/projects/{id}/memory/revisions?limit=30` | 버전 기록 (최신부터) `{version, source, edited_by, summary, record_ids, created_at}` |
 | GET `/api/projects/{id}/memory/revisions/{version}` | 그 버전 전체 글 (되돌리기 전에 보기) |
 | POST `/api/projects/{id}/memory/revert` | `{version, base_version}` → 그 글로 **새 버전**을 만듦 (기록은 안 지워짐) |
-| POST `/api/projects/{id}/memory/refresh` | **지금 반영**: 5분 기다리지 않고 바로. 안 읽은 기록이 없으면 `changed: false` · 503 `MEMORY_AI_OFF` |
+| POST `/api/projects/{id}/memory/refresh` | **지금 반영**. 안 읽은 기록이 없으면 `changed: false` · 502 `MEMORY_AI_FAILED`(다시 누르면 됨) · 503 `MEMORY_AI_OFF` |
 
 버전 기록 한 줄
 ```json

@@ -83,20 +83,6 @@ def run_judgment_cycle(now: datetime | None = None, session_factory: Callable[[]
         run_alert_cycle(now, session_factory)
     except Exception:
         logger.exception("알림 단계 실패 (다음 주기에 다시 시도)")
-    # 완료 조건을 비워 두고 저장한 작업: AI 팀원이 채우고 알림
-    try:
-        from app.services.criteria_ai import fill_empty_criteria_cycle
-
-        fill_empty_criteria_cycle(now, session_factory)
-    except Exception:
-        logger.exception("완료 조건 자동 채우기 실패 (다음 주기에 다시 시도)")
-    # 기록이 바뀌고 5분 조용한 팀: AI 팀원이 기록을 읽고 팀 메모를 고침
-    try:
-        from app.services.memory import run_memory_cycle
-
-        run_memory_cycle(now, session_factory)
-    except Exception:
-        logger.exception("팀 메모 고치기 실패 (다음 주기에 다시 시도)")
     return result
 
 

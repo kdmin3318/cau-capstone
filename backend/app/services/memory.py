@@ -2,9 +2,12 @@
 
 규칙
 - 프로젝트마다 마크다운 문서 하나. 처음 열면 빈 칸 4개(정한 것·일정·피드백·역할)로 만들어 둠
-- 사람: 누구나 바로 고침 (base_version이 다르면 409). AI: 기록이 바뀌고 5분 조용하면 기록을 읽고 고침
-- AI는 문서를 통째로 다시 쓰지 않고 **줄 단위로만** 고침 (추가·바꾸기·지우기). 사람이 쓴 글이 사라지지 않게
-  지우기는 한 번에 3줄까지, 바꾸기·지우기는 메모에 그대로 있는 줄만
+- 사람: 누구나 바로 고침 (base_version이 다르면 409). AI: 팀원이 '지금 반영'을 누를 때 새 기록을 읽고 고침
+  (1분 주기 자동 반영은 11/15 회의에서 뺌: 배포 때 호출이 많아짐)
+- AI는 문서를 통째로 다시 쓰지 않고 **줄 단위로만** 고침 (추가·바꾸기·지우기). 지우기는 한 번에 3줄까지
+- **사람이 고친 게 이긴다** (동민 #32 리뷰): AI는 자기가 넣고 아직 사람이 손대지 않은 줄(ai_lines)만 바꾸거나 지움.
+  사람이 쓴 줄을 바꾸려 하면 그 줄은 두고 아래에 '(확인 필요) …' 줄을 붙임. 사람 줄은 지우지 않음
+- 기록을 지우면 그 기록에서만 나온 AI 줄도 메모에서 뺌 (동민 #32 리뷰). 사람이 손댄 줄은 남김
 - 바뀔 때마다 버전이 남음 (누가, 무엇을, AI면 어느 기록을 읽고). 되돌리기는 예전 버전 글로 새 버전을 만듦
 - AI에 보내는 기록: 쓴 사람과 마지막으로 고친 사람이 모두 외부 AI 전송에 동의한 기록만.
   이름은 '팀원N'으로 바꿔 보내고 되돌림. 이메일·전화·학번 가림
@@ -13,9 +16,9 @@
 import difflib
 import logging
 import re
-from datetime import datetime, timedelta
+from datetime import datetime
 
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -32,9 +35,8 @@ logger = logging.getLogger(__name__)
 MEMORY_MAX = 10_000
 SECTIONS = ("정한 것", "일정", "피드백", "역할")
 TEMPLATE = "\n\n".join(f"## {s}" for s in SECTIONS) + "\n"
-QUIET = timedelta(minutes=5)  # 기록이 이만큼 안 바뀌면 AI가 메모를 고침 (회의록을 쓰는 중에는 기다림)
-RETRY_AFTER = timedelta(minutes=30)  # AI가 실패하면 이만큼 뒤에 다시 (성공했으면 기다리지 않음)
-BATCH = 20  # 한 번에 읽는 기록 수 (남으면 다음 주기에 이어서)
+BATCH = 20  # 한 번에 읽는 기록 수 (남으면 '지금 반영'이 이어서 읽음)
+CHECK_MARK = "(확인 필요) "
 MAX_EDITS = 10
 MAX_REMOVES = 3
 LINE_MAX = 200
@@ -58,7 +60,7 @@ def get_or_create(db: Session, team_id: int, *, lock: bool = False) -> TeamMemor
 
 
 def ai_pending(m: TeamMemory) -> bool:
-    """AI가 아직 안 읽은 기록이 있음 (화면: 'AI 팀원이 곧 메모에 반영해요')."""
+    """AI가 아직 안 읽은 기록이 있음 (화면: '새 기록 N개 · 지금 반영' 버튼)."""
     return m.records_changed_at is not None and (m.ai_synced_at is None or m.records_changed_at > m.ai_synced_at)
 
 
@@ -82,8 +84,15 @@ def _diff_summary(old: str, new: str) -> str:
     return ", ".join(p for p in parts if p) or "띄어쓰기·줄바꿈 정리"
 
 
+def _keep_present(ai_lines: dict, body: str) -> dict:
+    """글에 그대로 남아 있는 AI 줄만 (사람이 고치거나 지운 줄은 이제 사람 줄)."""
+    present = {_bare(x) for x in body.split("\n")}
+    return {k: v for k, v in (ai_lines or {}).items() if k in present}
+
+
 def _bump(db: Session, m: TeamMemory, body: str, *, source: str, by: int | None, summary: str,
-          record_ids: list[int] | None = None) -> None:
+          record_ids: list[int] | None = None, ai_lines: dict | None = None) -> None:
+    m.ai_lines = _keep_present(m.ai_lines if ai_lines is None else ai_lines, body)
     m.body = body
     m.version += 1
     m.updated_by = by
@@ -189,11 +198,19 @@ def _clean_text(s: object) -> str:
     return t[:LINE_MAX]
 
 
-def apply_edits(body: str, edits: list) -> tuple[str, int]:
-    """AI가 준 줄 단위 수정을 적용. (새 글, 적용한 수). 맞지 않는 수정은 건너뜀."""
+def apply_edits(body: str, edits: list, ai_lines: dict | None = None, record_ids: list[int] | None = None,
+                ) -> tuple[str, int, dict]:
+    """AI가 준 줄 단위 수정을 적용. (새 글, 적용한 수, 새 ai_lines). 맞지 않는 수정은 건너뜀.
+
+    바꾸기·지우기는 ai_lines에 있는 줄(AI가 넣고 사람이 손대지 않은 줄)에만. 사람 줄을 바꾸려 하면
+    그 줄 바로 아래에 '(확인 필요) 새 내용'을 붙이고, 사람 줄을 지우려 하면 건너뜀."""
     lines = body.split("\n")
+    ai = {k: list(v) for k, v in (ai_lines or {}).items()}
+    ids = sorted(set(record_ids or []))
     applied = removes = 0
-    existing = lambda: {_bare(x) for x in lines if _bare(x)}
+
+    def existing() -> set[str]:
+        return {_bare(x) for x in lines if _bare(x)}
 
     def find(old: str) -> int | None:
         key = _bare(old)
@@ -203,6 +220,9 @@ def apply_edits(body: str, edits: list) -> tuple[str, int]:
             if not x.lstrip().startswith("#") and _bare(x) == key:
                 return i
         return None
+
+    def mark(text: str, extra: list | None = None) -> None:
+        ai[text] = sorted(set(ids) | set(extra or []))
 
     for e in edits[:MAX_EDITS]:
         if not isinstance(e, dict):
@@ -224,43 +244,66 @@ def apply_edits(body: str, edits: list) -> tuple[str, int]:
                 while at > head + 1 and not lines[at - 1].strip():
                     at -= 1
                 lines.insert(at, f"- {text}")
+            mark(text)
             applied += 1
         elif op == "replace":
             i = find(e.get("old", ""))
             if i is None or not text or text in existing():
                 continue
+            old_key = _bare(lines[i])
             prefix = re.match(r"^\s*(?:[-*+]|\d+\.)\s+", lines[i])
-            lines[i] = (prefix.group(0) if prefix else "- ") + text
+            lead = prefix.group(0) if prefix else "- "
+            if old_key in ai:  # AI가 넣은 줄 → 바꿈
+                lines[i] = lead + text
+                mark(text, ai.pop(old_key))
+            else:  # 사람 줄 → 그대로 두고 아래에 확인 필요 줄
+                flagged = _clean_text(CHECK_MARK + text)
+                if flagged in existing():
+                    continue
+                lines.insert(i + 1, lead + flagged)
+                mark(flagged)
             applied += 1
         elif op == "remove":
             i = find(e.get("old", ""))
-            if i is None or removes >= MAX_REMOVES:
-                continue
+            if i is None or removes >= MAX_REMOVES or _bare(lines[i]) not in ai:
+                continue  # 사람 줄은 지우지 않음
+            ai.pop(_bare(lines[i]), None)
             del lines[i]
             removes += 1
             applied += 1
     out = "\n".join(lines)
     if len(out) > MEMORY_MAX:
-        return body, 0
-    return out, applied
+        return body, 0, dict(ai_lines or {})
+    return out, applied, _keep_present(ai, out)
 
 
-def _due_teams(db: Session, now: datetime) -> list[int]:
-    return list(db.scalars(
-        select(TeamMemory.team_id).where(
-            TeamMemory.records_changed_at.is_not(None),
-            or_(TeamMemory.ai_synced_at.is_(None), TeamMemory.records_changed_at > TeamMemory.ai_synced_at),
-            TeamMemory.records_changed_at <= now - QUIET,
-            or_(TeamMemory.ai_failed_at.is_(None), TeamMemory.ai_failed_at <= now - RETRY_AFTER),
-        )
-    ))
+def forget_record(db: Session, team_id: int, record_id: int, title: str) -> None:
+    """기록을 지울 때 (같은 트랜잭션에서): 그 기록에서만 나온 AI 줄을 메모에서 뺌. 다른 기록에서도 나온 줄·사람 줄은 남김."""
+    m = db.scalar(select(TeamMemory).where(TeamMemory.team_id == team_id).with_for_update())
+    if m is None or not m.ai_lines:
+        return
+    ai = {k: [i for i in v if i != record_id] for k, v in m.ai_lines.items()}
+    gone = {k for k, v in ai.items() if not v and record_id in (m.ai_lines.get(k) or [])}
+    if not gone:
+        if ai != m.ai_lines:
+            m.ai_lines = ai
+        return
+    lines = [x for x in m.body.split("\n") if x.lstrip().startswith("#") or _bare(x) not in gone]
+    for k in gone:
+        ai.pop(k, None)
+    body = "\n".join(lines)
+    if body != m.body:
+        _bump(db, m, body, source="AI", by=None, summary=f"지운 기록 '{title[:60]}'에서 나온 줄 {len(gone)}개를 뺐어요",
+              record_ids=[record_id], ai_lines=ai)
+    else:
+        m.ai_lines = ai
 
 
 def _build_prompt(db: Session, m: TeamMemory) -> tuple[str | None, list[int], dict[str, str], datetime | None]:
     """(보낼 글, 읽은 기록 id, 팀원N → 실제 이름, 남은 기록이 있으면 이번에 본 마지막 기록 시각).
 
     안 읽은 기록을 **오래된 것부터** 나눠 읽음 (한 번에 20개·16,000자까지). 다 못 읽었으면 마지막 시각을 돌려줘서
-    거기까지만 반영 완료로 두고, 남은 기록은 다음 주기에 이어서 읽음 (인준 #32 리뷰). 보낼 기록이 없으면 글은 None."""
+    거기까지만 반영 완료로 두고, 남은 기록은 이어서 읽음 (인준 #32 리뷰). 보낼 기록이 없으면 글은 None."""
     members = db.execute(
         select(User).join(TeamMember, TeamMember.user_id == User.id).where(TeamMember.team_id == m.team_id)
         .order_by(TeamMember.joined_at, User.id)
@@ -313,7 +356,7 @@ def _restore(text: str, back: dict[str, str]) -> str:
 
 
 def sync_team(team_id: int, now: datetime, session_factory=SessionLocal) -> bool:
-    """AI가 한 팀의 메모를 고침. 고쳤으면 True."""
+    """AI가 한 팀의 메모를 고침. 고쳤으면 True. AI가 실패하면 LlmError (부른 쪽이 알림)."""
     client = get_client()
     if client is None:
         return False
@@ -326,49 +369,25 @@ def sync_team(team_id: int, now: datetime, session_factory=SessionLocal) -> bool
             db.commit()
             return False
         db.commit()
-        try:
-            reply = client.chat_json(SYSTEM_PROMPT, prompt, schema=RESPONSE_SCHEMA)
-        except LlmError as e:
-            logger.warning("메모 고치기 실패 team=%s: %s", team_id, e)
-            m = get_or_create(db, team_id)
-            m.ai_failed_at = now  # 실패했을 때만 30분 기다림 (인준 #32 리뷰)
-            db.commit()
-            return False
+        reply = client.chat_json(SYSTEM_PROMPT, prompt, schema=RESPONSE_SCHEMA)
         data = reply.data if isinstance(reply.data, dict) else {}
         edits = [
             {k: _restore(str(v), back) if isinstance(v, str) else v for k, v in e.items()}
             for e in (data.get("edits") or []) if isinstance(e, dict)
         ]
         m = get_or_create(db, team_id, lock=True)  # 그사이 사람이 고쳤어도 지금 글에 줄 단위로 적용
-        new_body, n = apply_edits(m.body, edits)
+        new_body, n, ai_lines = apply_edits(m.body, edits, m.ai_lines, used)
         changed = n > 0 and new_body != m.body
         if changed:
             summary = _restore(str(data.get("summary") or "").strip(), back)[:200] or _diff_summary(m.body, new_body)
-            _bump(db, m, new_body, source="AI", by=None, summary=summary, record_ids=used)
-        m.ai_synced_at = upto or seen  # 남은 기록이 있으면 거기까지만 → ai_pending 유지, 다음 주기에 이어서
-        m.ai_failed_at = None
+            _bump(db, m, new_body, source="AI", by=None, summary=summary, record_ids=used, ai_lines=ai_lines)
+        m.ai_synced_at = upto or seen  # 남은 기록이 있으면 거기까지만 → ai_pending 유지
         db.commit()
         return changed
 
 
-def run_memory_cycle(now: datetime | None = None, session_factory=SessionLocal) -> int:
-    """서버가 1분마다 (마감 판정 뒤). 고친 팀 수."""
-    now = now or now_utc()
-    if get_client() is None:
-        return 0
-    with session_factory() as db:
-        teams = _due_teams(db, now)
-    done = 0
-    for team_id in teams:
-        try:
-            done += sync_team(team_id, now, session_factory)
-        except Exception:  # 한 팀이 실패해도 다른 팀은 계속
-            logger.exception("메모 고치기 오류 team=%s", team_id)
-    return done
-
-
 def refresh_now(db: Session, ctx: ProjectContext) -> tuple[TeamMemory, bool]:
-    """'지금 반영' 버튼: 5분 기다리지 않고 바로."""
+    """'지금 반영' 버튼. 안 읽은 기록이 많으면 3번까지 이어서 읽음."""
     if get_client() is None:
         raise AppError(503, "MEMORY_AI_OFF", "지금은 AI 팀원이 메모를 고칠 수 없어요.")
     m = get_or_create(db, ctx.team.id)
@@ -376,13 +395,20 @@ def refresh_now(db: Session, ctx: ProjectContext) -> tuple[TeamMemory, bool]:
     if not ai_pending(m):
         return m, False
     changed = False
-    for _ in range(3):  # 기록이 많으면 몇 번 이어서 (남으면 ai_pending이 그대로라 화면이 알 수 있음)
-        changed |= sync_team(ctx.team.id, now_utc())
+    for _ in range(3):
+        try:
+            changed |= sync_team(ctx.team.id, now_utc())
+        except LlmError as e:
+            logger.warning("메모 고치기 실패 team=%s: %s", ctx.team.id, e)
+            if not changed:
+                raise AppError(502, "MEMORY_AI_FAILED", "AI 팀원이 지금 메모를 고치지 못했어요. 잠시 뒤 다시 눌러 주세요.") from e
+            break
         db.expire_all()
         m = get_or_create(db, ctx.team.id)
-        if not ai_pending(m) or m.ai_failed_at is not None:
+        if not ai_pending(m):
             break
-    return m, changed
+    db.expire_all()
+    return get_or_create(db, ctx.team.id), changed
 
 
 def memory_for_prompt(db: Session, team_id: int) -> str:

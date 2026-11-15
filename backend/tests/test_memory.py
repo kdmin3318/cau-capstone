@@ -89,7 +89,8 @@ def test_revert(client, project, people):
 
 def test_apply_edits_rules():
     body = "## 정한 것\n- 가격은 공식 홈페이지 기준\n\n## 일정\n- 11/20 중간 발표\n\n## 피드백\n\n## 역할\n"
-    out, n = memory.apply_edits(body, [
+    ai_lines = {"11/20 중간 발표": [1]}  # AI가 넣은 줄
+    out, n, ai = memory.apply_edits(body, [
         {"op": "add", "section": "일정", "text": "11/18 설문 마감"},
         {"op": "add", "section": "정한 것", "text": "- 가격은  공식 홈페이지 기준"},  # 이미 있음
         {"op": "replace", "old": "11/20 중간 발표", "text": "11/27 중간 발표 (1주 미뤄짐)"},
@@ -97,23 +98,45 @@ def test_apply_edits_rules():
         {"op": "add", "section": "참고", "text": "새 칸도 만듦"},
         {"op": "remove", "old": "## 역할"},  # 칸 제목은 못 지움
         "이상한 값",
-    ])
+    ], ai_lines, [7])
     assert n == 3
     assert out == ("## 정한 것\n- 가격은 공식 홈페이지 기준\n\n## 일정\n- 11/27 중간 발표 (1주 미뤄짐)\n- 11/18 설문 마감\n\n"
                    "## 피드백\n\n## 역할\n\n## 참고\n- 새 칸도 만듦\n")
-    # 빈 칸에 넣기 + 지우기는 한 번에 3줄까지
+    # 바꾼 줄은 원래 기록 + 이번 기록, 새 줄은 이번 기록
+    assert ai == {"11/27 중간 발표 (1주 미뤄짐)": [1, 7], "11/18 설문 마감": [7], "새 칸도 만듦": [7]}
+    # AI 줄 지우기는 한 번에 3줄까지
     many = "## 정한 것\n" + "".join(f"- 결정 {i}\n" for i in range(5))
-    out, n = memory.apply_edits(many, [{"op": "remove", "old": f"결정 {i}"} for i in range(5)])
-    assert n == 3 and out == "## 정한 것\n- 결정 3\n- 결정 4\n"
-    out, _ = memory.apply_edits(memory.TEMPLATE, [{"op": "add", "section": "피드백", "text": "교수님: 표본 늘리기"}])
+    out, n, ai = memory.apply_edits(many, [{"op": "remove", "old": f"결정 {i}"} for i in range(5)],
+                                    {f"결정 {i}": [1] for i in range(5)})
+    assert n == 3 and out == "## 정한 것\n- 결정 3\n- 결정 4\n" and set(ai) == {"결정 3", "결정 4"}
+    out, _, _ = memory.apply_edits(memory.TEMPLATE, [{"op": "add", "section": "피드백", "text": "교수님: 표본 늘리기"}])
     assert "## 피드백\n- 교수님: 표본 늘리기\n\n## 역할" in out
     # 너무 길어지면 아무것도 안 바꿈
-    assert memory.apply_edits("a" * 9990, [{"op": "add", "section": "x", "text": "b" * 100}]) == ("a" * 9990, 0)
+    assert memory.apply_edits("a" * 9990, [{"op": "add", "section": "x", "text": "b" * 100}])[:2] == ("a" * 9990, 0)
 
 
-# ---------- AI 팀원이 고치기 ----------
+def test_ai_never_changes_human_lines():
+    """동민 #32 리뷰: 사람이 고친 게 이긴다. 사람 줄은 바꾸지도 지우지도 않고 '(확인 필요)' 줄을 붙임."""
+    body = "## 일정\n- 11/20 중간 발표\n- 11/18 설문 마감\n"
+    out, n, ai = memory.apply_edits(body, [
+        {"op": "replace", "old": "11/20 중간 발표", "text": "11/27 중간 발표"},
+        {"op": "remove", "old": "11/18 설문 마감"},
+    ], {}, [3])
+    assert n == 1
+    assert out == "## 일정\n- 11/20 중간 발표\n- (확인 필요) 11/27 중간 발표\n- 11/18 설문 마감\n"
+    assert ai == {"(확인 필요) 11/27 중간 발표": [3]}
+    # 같은 확인 필요 줄을 또 붙이지 않음
+    again, n, _ = memory.apply_edits(out, [{"op": "replace", "old": "11/20 중간 발표", "text": "11/27 중간 발표"}], ai, [4])
+    assert n == 0 and again == out
 
-def test_ai_updates_memory_after_quiet_period(client, project, people, ai, db):
+
+# ---------- AI 팀원이 고치기 ('지금 반영') ----------
+
+def _refresh(client, project, who):
+    return client.post(_url(project, "/refresh"), headers=who.headers)
+
+
+def test_ai_updates_memory_on_refresh(client, project, people, ai, db):
     s, lead = people["seoyeon"], people["minjun"]
     _consent(client, s)
     r = _new(client, project, s, kind="FEEDBACK", title="중간 발표 피드백", source="교수님",
@@ -124,20 +147,31 @@ def test_ai_updates_memory_after_quiet_period(client, project, people, ai, db):
         {"op": "add", "section": "일정", "text": "", "old": ""},
     ], "summary": "교수님 피드백(설문 표본)을 넣음"}))
 
-    assert memory.run_memory_cycle(now_utc()) == 0  # 5분 안 지남 (쓰는 중일 수 있음)
-    assert fake.prompts == []
-    assert memory.run_memory_cycle(_later(6)) == 1
+    m = _refresh(client, project, lead).json()
     prompt = fake.prompts[0]
     assert "팀원2" in prompt and "서연" not in prompt and "seo@example.com" not in prompt  # 이름·이메일 가림
     assert "[기록] 피드백 · " in prompt and "교수님" in prompt and "<memory>" in prompt
-
-    m = client.get(_url(project), headers=lead.headers).json()
+    assert m["changed"] is True and m["ai_pending"] is False and m["version"] == 2 and m["updated_by"] is None
     assert "## 피드백\n- 교수님: 설문 표본 30명 이상 (서연 담당)\n" in m["body"]  # 이름 되돌림
-    assert m["updated_by"] is None and m["ai_pending"] is False and m["version"] == 2
     rev = client.get(_url(project, "/revisions"), headers=lead.headers).json()[0]
     assert rev["source"] == "AI" and rev["record_ids"] == [r["id"]] and rev["summary"] == "교수님 피드백(설문 표본)을 넣음"
+    assert db.scalar(select(TeamMemory.ai_lines).where(TeamMemory.team_id == project["id"])) == {
+        "교수님: 설문 표본 30명 이상 (서연 담당)": [r["id"]]}
     # 새 기록이 없으면 다시 안 부름
-    assert memory.run_memory_cycle(_later(20)) == 0 and len(fake.prompts) == 1
+    assert _refresh(client, project, lead).json()["changed"] is False and len(fake.prompts) == 1
+
+
+def test_cycle_no_longer_touches_memory(client, project, people, ai):
+    """11/15 회의: 1분 주기 메모 고치기는 뺌 (배포 때 호출이 많아짐). '지금 반영'을 눌러야만."""
+    from app.services.judgment import run_judgment_cycle
+
+    s = people["seoyeon"]
+    _consent(client, s)
+    _new(client, project, s, body="11/20 발표")
+    fake = ai(Recorder())
+    run_judgment_cycle(_later(60))
+    assert fake.prompts == []
+    assert client.get(_url(project), headers=s.headers).json()["ai_pending"] is True
 
 
 def test_only_consented_records_are_sent(client, project, people, ai, db):
@@ -145,23 +179,24 @@ def test_only_consented_records_are_sent(client, project, people, ai, db):
     _consent(client, s)
     fake = ai(Recorder())
     _new(client, project, h, title="현우 회의록", body="비밀 내용")  # 현우 미동의
-    assert memory.run_memory_cycle(_later(6)) == 0 and fake.prompts == []
+    assert _refresh(client, project, s).json()["changed"] is False and fake.prompts == []
     assert client.get(_url(project), headers=s.headers).json()["ai_pending"] is False  # 보낼 게 없어서 끝난 것으로
     mine = _new(client, project, s, title="서연 회의록", body="11/18까지 설문 마감하기로 함").json()
     client.patch(f"/api/projects/{project['id']}/records/{mine['id']}", json={"body": "현우가 고침"}, headers=h.headers)
-    assert memory.run_memory_cycle(_later(12)) == 0 and fake.prompts == []  # 마지막으로 고친 현우가 미동의
+    _refresh(client, project, s)
+    assert fake.prompts == []  # 마지막으로 고친 현우가 미동의
 
 
-def test_failure_retries_later(client, project, people, ai, db):
+def test_refresh_failure_tells_the_screen(client, project, people, ai, db):
     s = people["seoyeon"]
     _consent(client, s)
     _new(client, project, s, body="11/20 발표")
     fake = ai(Recorder(error="HTTP 503"))
-    assert memory.run_memory_cycle(_later(6)) == 0 and len(fake.prompts) == 1
-    assert memory.run_memory_cycle(_later(10)) == 0 and len(fake.prompts) == 1  # 30분 기다림
+    res = _refresh(client, project, s)
+    assert res.status_code == 502 and res.json()["code"] == "MEMORY_AI_FAILED"
+    assert client.get(_url(project), headers=s.headers).json()["ai_pending"] is True  # 다시 누를 수 있음
     fake.error = None
-    assert memory.run_memory_cycle(_later(40)) == 0 and len(fake.prompts) == 2  # 다시 시도 (고칠 게 없다고 답함)
-    assert db.scalar(select(TeamMemory.version).where(TeamMemory.team_id == project["id"])) == 1
+    assert _refresh(client, project, s).status_code == 200 and len(fake.prompts) == 2
 
 
 def test_many_records_are_read_in_batches(client, project, people, ai, db):
@@ -171,15 +206,17 @@ def test_many_records_are_read_in_batches(client, project, people, ai, db):
     for i in range(21):
         _new(client, project, s, title=f"회의 {i:02d}", body=f"내용 {i:02d}")
     fake = ai(Recorder())
-    assert memory.run_memory_cycle(_later(6)) == 0
+    memory.sync_team(project["id"], now_utc())
     first = fake.prompts[0]
     assert "'회의 00'" in first and "'회의 19'" in first and "'회의 20'" not in first
     assert client.get(_url(project), headers=s.headers).json()["ai_pending"] is True  # 남은 1개
-    memory.run_memory_cycle(_later(7))
+    memory.sync_team(project["id"], now_utc())
     assert "'회의 20'" in fake.prompts[1] and "'회의 00'" not in fake.prompts[1]
     assert client.get(_url(project), headers=s.headers).json()["ai_pending"] is False
-    memory.run_memory_cycle(_later(8))
-    assert len(fake.prompts) == 2
+    # '지금 반영'은 남은 기록을 이어서 읽음
+    for i in range(25):
+        _new(client, project, s, title=f"두 번째 {i:02d}", body="x")
+    assert _refresh(client, project, s).json()["ai_pending"] is False and len(fake.prompts) == 4
 
 
 def test_budget_split_also_keeps_pending(client, project, people, ai, monkeypatch):
@@ -189,24 +226,54 @@ def test_budget_split_also_keeps_pending(client, project, people, ai, monkeypatc
     for i in range(3):
         _new(client, project, s, title=f"긴 회의 {i}", body="가" * 250)
     fake = ai(Recorder())
-    memory.run_memory_cycle(_later(6))
+    memory.sync_team(project["id"], now_utc())
     assert fake.prompts[0].count("[기록]") == 2
     assert client.get(_url(project), headers=s.headers).json()["ai_pending"] is True
-    memory.run_memory_cycle(_later(7))
+    memory.sync_team(project["id"], now_utc())
     assert fake.prompts[1].count("[기록]") == 1 and "'긴 회의 2'" in fake.prompts[1]
 
 
-def test_new_record_right_after_success_is_not_delayed(client, project, people, ai):
-    """인준 #32 리뷰: 정상 반영 직후 쓴 기록은 30분이 아니라 5분 뒤 반영."""
+def test_human_edit_makes_ai_line_human(client, project, people, ai, db):
+    """AI가 넣은 줄도 사람이 고치면 사람 줄 → 그 뒤 AI는 못 바꿈."""
     s = people["seoyeon"]
     _consent(client, s)
-    _new(client, project, s, title="첫 회의")
-    fake = ai(Recorder())
-    memory.run_memory_cycle(_later(6))
-    _new(client, project, s, title="두 번째 회의")
-    # 기록이 지금 바뀌었으니 '지금 + 6분'이면 조용한 5분이 지남
-    assert memory.run_memory_cycle(_later(7)) == 0 and len(fake.prompts) == 2
-    assert "'두 번째 회의'" in fake.prompts[1]
+    _new(client, project, s, body="11/20 발표")
+    fake = ai(Recorder({"edits": [{"op": "add", "section": "일정", "text": "11/20 중간 발표", "old": ""}], "summary": "일정"}))
+    m = _refresh(client, project, s).json()
+    edited = m["body"].replace("- 11/20 중간 발표", "- 11/20 중간 발표 (강의실 310)")
+    client.put(_url(project), json={"body": edited, "base_version": m["version"]}, headers=s.headers)
+    assert db.scalar(select(TeamMemory.ai_lines).where(TeamMemory.team_id == project["id"])) == {}
+    _new(client, project, s, body="발표 11/27로 미뤄짐")
+    fake.reply = {"edits": [{"op": "replace", "old": "- 11/20 중간 발표 (강의실 310)", "text": "11/27 중간 발표", "section": ""}],
+                  "summary": "발표 미뤄짐"}
+    body = _refresh(client, project, s).json()["body"]
+    assert "- 11/20 중간 발표 (강의실 310)\n- (확인 필요) 11/27 중간 발표" in body
+
+
+def test_deleting_record_removes_its_ai_lines(client, project, people, ai, db):
+    """동민 #32 리뷰: 지운 기록에서 나온 메모 줄이 남던 것. 그 기록에서만 나온 AI 줄을 뺌 (사람 줄·다른 기록 줄은 남김)."""
+    s = people["seoyeon"]
+    _consent(client, s)
+    fake = ai(Recorder({"edits": [{"op": "add", "section": "일정", "text": "11/20 중간 발표", "old": ""},
+                                  {"op": "add", "section": "정한 것", "text": "로고는 초록", "old": ""}], "summary": "a"}))
+    r1 = _new(client, project, s, title="잘못 올린 회의록", body="11/20 발표, 로고 초록").json()
+    _refresh(client, project, s)
+    fake.reply = {"edits": [{"op": "add", "section": "정한 것", "text": "로고는 초록", "old": ""},
+                            {"op": "add", "section": "역할", "text": "서연: 프론트", "old": ""}], "summary": "b"}
+    _new(client, project, s, title="디자인 회의", body="로고 초록, 서연 프론트")
+    m = _refresh(client, project, s).json()
+    assert "- 로고는 초록" in m["body"]
+    # '로고는 초록'은 두 기록 모두에서 나옴 → 이미 있어서 두 번째엔 추가 안 됐으니 첫 기록 것만 기억함
+    client.put(_url(project), json={"body": m["body"] + "- 사람이 쓴 줄\n", "base_version": m["version"]}, headers=s.headers)
+    assert client.delete(f"/api/projects/{project['id']}/records/{r1['id']}", headers=s.headers).status_code == 204
+    after = client.get(_url(project), headers=s.headers).json()
+    assert "11/20 중간 발표" not in after["body"] and "로고는 초록" not in after["body"]
+    assert "- 서연: 프론트" in after["body"] and "- 사람이 쓴 줄" in after["body"]
+    rev = client.get(_url(project, "/revisions"), headers=s.headers).json()[0]
+    assert rev["source"] == "AI" and rev["summary"] == "지운 기록 '잘못 올린 회의록'에서 나온 줄 2개를 뺐어요"
+    # 사람이 손댄 AI 줄은 기록을 지워도 남음
+    ai_left = db.scalar(select(TeamMemory.ai_lines).where(TeamMemory.team_id == project["id"]))
+    assert set(ai_left) == {"서연: 프론트"}
 
 
 def test_human_edit_meanwhile_is_kept(client, project, people, ai, db, monkeypatch):
@@ -223,7 +290,7 @@ def test_human_edit_meanwhile_is_kept(client, project, people, ai, db, monkeypat
             return super().chat_json(system, user, schema=schema)
 
     ai(Slow({"edits": [{"op": "add", "section": "일정", "text": "11/20 중간 발표", "old": ""}], "summary": "일정 추가"}))
-    assert memory.run_memory_cycle(_later(6)) == 1
+    assert memory.sync_team(project["id"], now_utc()) is True
     body = client.get(_url(project), headers=s.headers).json()["body"]
     assert "- 서연: 설문" in body and "- 11/20 중간 발표" in body
 
@@ -234,11 +301,11 @@ def test_refresh_now_with_fake_provider(client, project, people, ai):
     ai(FakeClient())
     _new(client, project, s, kind="MEETING", title="11/12 회의",
          body="- 15:12 서연: 가격은 공식 홈페이지 기준으로 맞추기로 함\n- 15:13 현우: 11/18까지 설문 마감\n- 15:14 서연: 배고프다")
-    res = client.post(_url(project, "/refresh"), headers=s.headers).json()
+    res = _refresh(client, project, s).json()
     assert res["changed"] is True and res["ai_pending"] is False and res["ai_available"] is True
     assert "## 정한 것\n- 가격은 공식 홈페이지 기준으로 맞추기로 함" in res["body"]
     assert "- 11/18까지 설문 마감" in res["body"] and "배고프다" not in res["body"]
-    assert client.post(_url(project, "/refresh"), headers=s.headers).json()["changed"] is False
+    assert _refresh(client, project, s).json()["changed"] is False
 
 
 def test_refresh_when_ai_off(client, project, people, monkeypatch):

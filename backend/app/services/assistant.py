@@ -47,7 +47,6 @@ COMMENTS_PER_TASK = 15
 HISTORY_TURNS = 3  # 이어서 묻기용으로 함께 보내는 내 지난 질문·답
 QUESTION_MAX = 300
 PRIVATE = "(내용 비공개: 외부 AI 전송 미동의)"
-MEMO_MAX = 4_000
 
 STATUS_KO = {
     "NOT_STARTED": "시작 전", "DRAFTING": "작성 중", "NEEDS_REVISION": "보완 필요", "COMPLETED": "완료",
@@ -161,7 +160,7 @@ def build_context(db: Session, ctx: ProjectContext) -> Context:
     leaders = set(db.scalars(select(TeamMember.user_id).where(TeamMember.team_id == team_id, TeamMember.role == "LEADER", TeamMember.left_at.is_(None))))
     lines.append("팀원: " + ", ".join(alias[u.id] + (" (조장)" if u.id in leaders else "") for u in members))
     memo = memory_for_prompt(db, team_id)
-    memo_text = scrub(memo.strip())[:MEMO_MAX] if memo else ""
+    memo_text = scrub(memo.strip()) if memo else ""  # 메모는 최대 10,000자라 통째로 (동민 #32 리뷰: 4,000자에서 잘리던 것)
     sources: dict[str, Source] = {}
     if memo_text:
         sources["M"] = Source("M", None, memo_text)
@@ -362,6 +361,8 @@ def ask(db: Session, ctx: ProjectContext, user: User, question: str) -> Assistan
     c = build_context(db, ctx)
     turns = [m for m in history(db, ctx, user.id, HISTORY_TURNS) if m.status == "DONE" and m.answer]
     past = "\n".join(f"- 질문: {m.question}\n  답: {m.answer.get('answer', '')}" for m in turns)
+    # 지난 질문·답도 지금 질문과 똑같이 가림 (동민 #23 리뷰: 이메일이 <previous>로 그대로 나가던 것)
+    past, _ = ai_check.redact(past, [])
     scrub_q, _ = ai_check.redact(question, [])
     for uid, name in sorted(c.names.items(), key=lambda x: len(x[1]), reverse=True):
         if len(name) >= 2:

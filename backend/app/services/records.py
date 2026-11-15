@@ -167,6 +167,7 @@ def delete_record(db: Session, ctx: ProjectContext, record_id: int) -> None:
         raise AppError(403, "FORBIDDEN", "기록은 쓴 사람이나 조장만 지울 수 있어요.")
     r.deleted_at = now_utc()
     memory.mark_records_changed(db, ctx.team.id)
+    memory.forget_record(db, ctx.team.id, r.id, r.title)  # 그 기록에서만 나온 AI 메모 줄도 뺌 (동민 #32 리뷰)
     db.commit()
 
 

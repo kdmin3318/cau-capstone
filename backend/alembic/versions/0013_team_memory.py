@@ -1,7 +1,7 @@
 """팀 메모 (AI 팀원의 기억) + 버전 기록
 
-Revision ID: 0012
-Revises: 0011
+Revision ID: 0013
+Revises: 0012
 Create Date: 2026-11-12 17:00:00
 """
 
@@ -12,9 +12,8 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-
-revision: str = '0012'
-down_revision: str | None = '0011'
+revision: str = '0013'
+down_revision: str | None = '0012'
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -29,7 +28,7 @@ def upgrade() -> None:
         sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column('records_changed_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('ai_synced_at', sa.DateTime(timezone=True), nullable=True),
-        sa.Column('ai_failed_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('ai_lines', postgresql.JSONB(), server_default='{}', nullable=False),
         sa.CheckConstraint('char_length(body) <= 10000', name='ck_team_memories_body_length'),
     )
     op.create_table(
