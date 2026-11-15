@@ -351,6 +351,8 @@ def ask(db: Session, ctx: ProjectContext, user: User, question: str) -> Assistan
     c = build_context(db, ctx)
     turns = [m for m in history(db, ctx, user.id, HISTORY_TURNS) if m.status == "DONE" and m.answer]
     past = "\n".join(f"- 질문: {m.question}\n  답: {m.answer.get('answer', '')}" for m in turns)
+    # 지난 질문·답도 지금 질문과 똑같이 가림 (동민 #23 리뷰: 이메일이 <previous>로 그대로 나가던 것)
+    past, _ = ai_check.redact(past, [])
     scrub_q, _ = ai_check.redact(question, [])
     for uid, name in sorted(c.names.items(), key=lambda x: len(x[1]), reverse=True):
         if len(name) >= 2:
