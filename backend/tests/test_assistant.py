@@ -187,6 +187,20 @@ def test_history_and_followup_context(client, project, people, team_data, ai):
     assert client.get(_url(project, "/messages"), headers=people["seoyeon"].headers).json() == []  # 내 것만
 
 
+def test_previous_turns_are_redacted_too(client, project, people, team_data, ai):
+    """동민 #23 리뷰: 첫 질문의 이메일은 가려졌는데, 다음 질문의 <previous>로는 그대로 나가던 것."""
+    me = people["minjun"]
+    _consent(client, me)
+    fake = ai(Recorder({"answer": "kim@test.com 으로 보낸 자료는 없어요. 010-1234-5678도요."}))
+    _ask(client, project, me, "kim@test.com 이 메일로 자료 보낸 거 정리돼 있어?")
+    _ask(client, project, me, "그럼 출처는?")
+    for prompt in fake.prompts:
+        assert "kim@test.com" not in prompt and "010-1234-5678" not in prompt
+    assert "<previous>" in fake.prompts[1] and "[이메일]" in fake.prompts[1]
+    # 화면에 보이는 내 질문 기록은 원래대로
+    assert client.get(_url(project, "/messages"), headers=me.headers).json()[0]["question"].startswith("kim@test.com")
+
+
 def test_overview_and_suggestions(client, project, people, team_data, ai):
     ai(Recorder({}))
     _consent(client, people["minjun"])

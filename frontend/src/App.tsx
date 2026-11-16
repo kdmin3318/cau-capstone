@@ -1,3 +1,7 @@
+import AssistantChat from "./AssistantChat"
+import TeamKnowledge from "./TeamKnowledge"
+import { ConsentSettings } from "./AiPanel"
+import { request as accountRequest } from "./api"
 import { demoMode, demoEmail } from "./demoApi"
 import {
   useEffect,
@@ -16,7 +20,7 @@ import { ApiError, changePassword, deleteProject, dismissAttention, listAttentio
 import { navigate, useRoute, returnPath } from "./router"
 
 
-type Screen = "dashboard" | "plan" | "files" | "profile"
+type Screen = "dashboard" | "plan" | "files" | "profile" | "records" | "memory"
 
 type AuthView = "login" | "signup" | "forgot"
 
@@ -180,6 +184,7 @@ function Icon({
 }
 
 function Sidebar({
+  onCollapse,
   collapsed,
   open,
 
@@ -196,6 +201,7 @@ function Sidebar({
   onSelect,
   onHome,
 }: {
+  onCollapse: () => void
   collapsed: boolean
   open: boolean
 
@@ -229,6 +235,8 @@ function Sidebar({
     { label: "팀 홈", icon: "calendar", screen: "plan" },
     { label: "팀원·활동", icon: "users", screen: "dashboard" },
     { label: "파일함", icon: "folder", screen: "files" },
+    { label: "기록", icon: "file", screen: "records" },
+    { label: "팀 메모", icon: "sparkle", screen: "memory" },
     { label: "내 프로필", icon: "user", screen: "profile" },
 
   ]
@@ -247,7 +255,8 @@ function Sidebar({
           open ? "translate-x-0 visible" : "-translate-x-full invisible lg:visible"
         }`}
       >
-        <button onClick={onClose} aria-label="사이드바 접기" className="mb-3 self-end rounded-lg px-3 py-2 text-muted hover:bg-surface">←</button>
+        <button onClick={onClose} aria-label="메뉴 닫기" className="lg:hidden self-end p-2">✕</button>
+        <button onClick={onCollapse} aria-label="사이드바 접기" title="사이드바 접기" className="hidden lg:block self-end rounded-lg p-2 hover:bg-surface"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M8 3v14m6-10-3 3 3 3"/></svg></button>
         <div className="flex items-center gap-3 px-2">
           <div className="grid size-10 place-items-center rounded-logo bg-brand text-white shadow-brand">
             <Icon name="pulse" className="size-6" />
@@ -427,6 +436,13 @@ function AuthPage({
       const user = isLogin
         ? await login(email, password)
         : await signup(String(data.get("name")).trim(), email, password)
+      if (!isLogin && data.get("aiConsent")==="on") {
+        try {
+          await accountRequest("/users/me/llm-consent",{method:"PUT",body:JSON.stringify({agree:true})})
+        } catch {
+          window.alert("가입은 완료됐어요. AI 동의 저장에 실패했어요. 내 프로필에서 다시 설정해 주세요.")
+        }
+      }
       onSuccess(user)
     } catch (error) {
       // 422 has per-field messages in body.errors; show the first one
@@ -572,6 +588,7 @@ function AuthPage({
                   />
                 </div>
               </label>
+              {!isLogin && <label className="flex items-start gap-2 text-sm"><input required name="aiConsent" type="checkbox" className="mt-1 accent-brand"/><span>외부 AI 전송에 동의해요 (필수)<small className="mt-1 block text-muted">작업 내용을 외부 AI로 보내 완료 조건을 확인해요. 동의는 내 프로필에서 변경할 수 있어요.</small></span></label>}
               {isLogin && (
                 <div className="flex items-center justify-end text-xs">
                   <button type="button" onClick={() => changeView("forgot")} className="font-bold text-brand">
@@ -1149,6 +1166,7 @@ function ProfilePage({ onNameChange, onWithdrawn }: { onNameChange: (name: strin
               </div>
             </form>
           </section>
+          <ConsentSettings />
           <PasswordSection />
           <WithdrawSection onWithdrawn={onWithdrawn} />
         </div>
@@ -1247,6 +1265,16 @@ function ProjectWorkspace({
   onProjectGone: () => void
 }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [panelWidth,setPanelWidth]=useState(()=>{
+    try {
+      const width=Number(localStorage.getItem("teamon.sidebar.width"))
+      return Number.isFinite(width) && width>=180 && width<=400 ? width : 220
+    } catch { return 220 }
+  })
+  useEffect(()=>{
+    try { localStorage.setItem("teamon.sidebar.width",String(panelWidth)) } catch { /* Storage can be disabled. */ }
+  },[panelWidth])
+  const resizePanel=(width:number)=>setPanelWidth(Math.min(400,Math.max(180,width)))
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [inviteOpen, setInviteOpen] = useState(false)
 
@@ -1267,8 +1295,12 @@ function ProjectWorkspace({
   const openTask = (id: number) => navigate(`/projects/${encodeURIComponent(project.id)}/tasks/${encodeURIComponent(String(id))}`)
 
   return (
-    <div className={`workspace-with-sidebar flex min-h-screen bg-canvas text-ink ${sidebarCollapsed ? "sidebar-is-collapsed" : ""}`}>
-      <Sidebar collapsed={sidebarCollapsed} open={sidebarOpen} onClose={() => { setSidebarOpen(false); setSidebarCollapsed(true) }} active={screen} onNavigate={setScreen} onLogout={onLogout} project={project} projects={projects} onSelect={onSelect} onHome={onHome}/>
+    <div style={{"--workspace-sidebar-width":panelWidth+"px"} as React.CSSProperties} className={`workspace-with-sidebar flex min-h-screen bg-canvas text-ink ${sidebarCollapsed ? "sidebar-is-collapsed" : ""}`}>
+      <Sidebar collapsed={sidebarCollapsed} open={sidebarOpen} onClose={() => setSidebarOpen(false)} onCollapse={()=>setSidebarCollapsed(true)} active={screen} onNavigate={setScreen} onLogout={onLogout} project={project} projects={projects} onSelect={onSelect} onHome={onHome}/>
+      {!sidebarCollapsed&&<div role="separator" aria-label="사이드바 너비" aria-orientation="vertical" aria-controls="project-sidebar" aria-valuemin={180} aria-valuemax={400} aria-valuenow={panelWidth} tabIndex={0} className="sidebar-resizer"
+        onPointerDown={e=>{e.preventDefault();e.currentTarget.focus();e.currentTarget.setPointerCapture(e.pointerId)}}
+        onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId)){const left=e.currentTarget.parentElement!.getBoundingClientRect().left;resizePanel(e.clientX-left)}}}
+        onKeyDown={e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();resizePanel(panelWidth+(e.key==="ArrowRight"?10:-10))}}}/>}
       <main className="workspace-main min-w-0 flex-1">
         <header className="document-nav">
           <button className="sidebar-toggle desktop-sidebar-toggle" aria-label={sidebarCollapsed ? "사이드바 펼치기" : "사이드바 접기"} aria-expanded={!sidebarCollapsed} aria-controls="project-sidebar" onClick={() => setSidebarCollapsed(value => !value)}><Icon name="menu"/></button>
@@ -1412,6 +1444,8 @@ function ProjectWorkspace({
         {screen === "files" && (
           <FilesPage projectId={project.id} onOpenTask={openTask} onCount={setFileCount} />
         )}
+        {(screen === "records" || screen === "memory") && <TeamKnowledge projectId={project.id} mode={screen}/>}
+        <AssistantChat key={project.id} projectId={project.id}/>
         {screen === "profile" && <ProfilePage onNameChange={onNameChange} onWithdrawn={onLogout} />}
       </main>
     </div>
@@ -1582,14 +1616,15 @@ function App() {
   if (!verified) return <VerifyEmailPage email={email} onVerified={() => setVerified(true)} onLogout={logout} />
   const open = (project: Project) => navigate(`/projects/${encodeURIComponent(project.id)}`)
   const home = () => navigate("/projects")
+  if(path==="/profile")return <main><button onClick={home} className="m-5 text-sm font-bold text-brand">← 전체 프로젝트</button><ProfilePage onNameChange={setUserName} onWithdrawn={clearSession}/></main>
   if (loading || error) return <main className="min-h-screen bg-canvas p-8 text-ink"><div className="mx-auto max-w-lg rounded-card border border-line bg-white p-8"><p role={error ? "alert" : "status"}>{error || "프로젝트를 불러오는 중이에요…"}</p>{error && <button onClick={() => setRetry(value => value + 1)} className="mt-4 rounded-xl bg-brand px-5 py-3 text-white">다시 시도</button>}<button onClick={logout} className="ml-4 text-sm text-muted">로그아웃</button></div></main>
-  if (path === "/projects") return <ProjectHome email={email} projects={projects} onCreated={project => setProjects(current => [...current.filter(p => p.id !== project.id), project])} onOpen={open} onLogout={logout} />
-  const match = path.match(/^\/projects\/([^/]+)(?:\/(tasks|files|team|profile)(?:\/([^/]+))?)?$/)
+  if (path === "/projects") return <ProjectHome onProfile={()=>navigate("/profile")} email={email} projects={projects} onCreated={project => setProjects(current => [...current.filter(p => p.id !== project.id), project])} onOpen={open} onLogout={logout} />
+  const match = path.match(/^\/projects\/([^/]+)(?:\/(tasks|files|team|profile|records|memory)(?:\/([^/]+))?)?$/)
   let id = ""
   try { id = match ? decodeURIComponent(match[1]) : "" } catch { /* Invalid URL. */ }
   const project = projects.find(p => p.id === id)
   if (!match || !project || (match[3] && match[2] !== "tasks")) return <main className="min-h-screen bg-canvas p-8"><h1 className="text-xl font-bold">페이지를 찾을 수 없거나 접근 권한이 없어요.</h1><button onClick={home} className="mt-5 rounded-xl bg-brand px-5 py-3 text-white">내 프로젝트로 돌아가기</button></main>
-  const screen: Screen = match[2] === "profile" ? "profile" : match[2] === "files" ? "files" : match[2] === "team" ? "dashboard" : "plan"
+  const screen: Screen = match[2] === "records" ? "records" : match[2] === "memory" ? "memory" : match[2] === "profile" ? "profile" : match[2] === "files" ? "files" : match[2] === "team" ? "dashboard" : "plan"
   const detail = detailStatus?.id === project.id ? detailStatus : null
   // Show "loading" only before members are known, so moving between screens doesn't flash it
   const detailNotice = detail && (detail.state === "error" || !project.people.length) && (

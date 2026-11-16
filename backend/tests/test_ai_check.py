@@ -269,17 +269,18 @@ def test_links_only_is_not_sent_to_ai(client, project, people, ai_task, use_clie
     assert body["status"] == "SUBMITTED" and ai.calls == []
 
 
-def test_non_text_deliverable_skips_ai(client, project, people, use_client):
+def test_deliverable_type_no_longer_blocks_ai(client, project, people, use_client):
+    """결과물 형태는 폼에서 빠졌음(#25). 예전에 '사진'으로 저장된 작업도 글이 있으면 AI로 확인 (11/11)."""
     ai = use_client(ScriptedClient(["MET"]))
     _consent(client, people["seoyeon"])
     t = _create(
         client, project, people["minjun"], assignee_ids=[people["seoyeon"].id],
-        completion_criteria=["사진 3장"], deliverable_type="PHOTO",
+        completion_criteria=["사진마다 한 줄 설명"], deliverable_type="PHOTO",
     ).json()
-    assert t["ai"]["reason"] == "NOT_TEXT"
-    _write(client, project, t, people["seoyeon"], "사진 첨부")
-    assert _submit(client, project, t, people["seoyeon"])["status"] == "SUBMITTED"
-    assert ai.calls == []
+    assert t["ai"]["reason"] in (None, "NO_TEXT")  # 아직 본문이 없을 뿐, 형태 때문에 막히지 않음
+    _write(client, project, t, people["seoyeon"], "사진 1: 회의 칠판, 사진 2: 설문 결과")
+    assert _submit(client, project, t, people["seoyeon"])["status"] == "COMPLETED"
+    assert len(ai.calls) == 1
 
 
 # ---------- 미리 확인 ----------
@@ -376,6 +377,23 @@ def test_quote_matching_ignores_spacing_and_quotes():
     assert not ai_check.quote_in_text("[슬라이드 9]", text)
     assert not ai_check.quote_in_text("(슬라이드 7장)", "[첨부 파일: a.pptx]\n(슬라이드 5장)")
     assert not ai_check.quote_in_text("[페이지 1] 지어낸 문장", text)
+
+
+def test_quote_with_several_lines_checked_line_by_line():
+    """11/11 실험(--checklist): '마다' 조건 근거로 떨어진 줄 여러 개를 이어 붙인 인용이 판단 불가로 바뀌던 문제."""
+    text = ("1. 브랜드 A — 2~5만 원대, 20대 남녀\n2. 브랜드 B — 1~4만 원대, 10~30대\n"
+            "3. 브랜드 C — 2~5만 원대, 10~20대\n\n[슬라이드 4]\n출처: https://example.com/r")
+    assert ai_check.quote_in_text("1. 브랜드 A — 2~5만 원대, 20대 남녀\n3. 브랜드 C — 2~5만 원대, 10~20대", text)
+    assert ai_check.quote_in_text("브랜드 A — 2~5만 원대 … 브랜드 C — 2~5만 원대", text)
+    assert ai_check.quote_in_text("1. 브랜드 A — 2~5만 원대, 20대 남녀\n[슬라이드 4] 출처: https://example.com/r", text)
+    # 한 줄이라도 지어냈으면 불인정
+    assert not ai_check.quote_in_text("1. 브랜드 A — 2~5만 원대, 20대 남녀\n4. 브랜드 D — 2~6만 원대, 20대", text)
+    # 앞뒤 괄호만 붙인 인용은 인정 (11/12 S33), 괄호 안이 지어낸 글이면 불인정
+    survey = "학식 만족도 설문 결과 (11/10 마감, 응답 수: 30명)"
+    assert ai_check.quote_in_text("(응답 수: 30명)", survey)
+    assert not ai_check.quote_in_text("(응답 수: 40명)", survey)
+    # 짧은 낱말 짜깁기는 불인정
+    assert not ai_check.quote_in_text("브랜드\n원대\n20대", text)
 
 
 def test_parse_json_accepts_code_fence():

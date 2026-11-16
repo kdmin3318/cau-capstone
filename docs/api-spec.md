@@ -63,7 +63,8 @@
 ## 1. 회원 (로그인 PR #2, 계정 관리 11/09)
 
 ### POST `/api/auth/signup` — 회원가입
-요청 `{ "email": "a@b.com", "password": "8자 이상", "name": "문준호" }`
+요청 `{ "email": "a@b.com", "password": "8자 이상", "name": "문준호", "llm_consent": true }`
+- `llm_consent`: 외부 AI 전송 동의 (가입 화면에서 필수로 받음, #33). **true면 가입과 함께 저장**돼서 `user.llm_consent_at`이 채워져요 → 가입 뒤에 `/users/me/llm-consent`를 따로 부르지 않아도 됨 (따로 부르면 가입만 되고 동의 저장이 실패할 수 있었음). 안 보내면 false
 응답 201 — 가입하면 바로 로그인 상태 + **6자리 인증 코드를 메일로 보냄**
 ```json
 { "access_token": "eyJ...", "token_type": "bearer", "expires_in": 86400,
@@ -114,6 +115,7 @@
 요청 `{ "agree": true }` (철회는 `false`) → 응답 200 (내 정보와 같은 모양)
 - 처음 AI 확인을 쓰기 전에 "작성한 글이 외부 AI 서비스로 전송돼요. 이름·학번은 가리고 보내요" 안내와 함께 받아 주세요 (US-08 ⑤)
 - 작업 **담당자 모두가** 동의해야 그 작업을 AI로 확인해요
+- 철회하면 `llm_consent_at: null`로 저장돼서 새로고침(`GET /users/me`)·다시 로그인해도 철회 상태 그대로예요 (테스트 있음)
 
 ### POST `/api/auth/password-reset/request` — 재설정 메일 요청
 요청 `{ "email" }` → 응답 202 `{ "message": "가입된 이메일이면 재설정 링크를 보냈어요..." }` (가입 여부와 상관없이 같은 응답)
@@ -191,8 +193,11 @@
 ```
 내려받기: `GET /api` + `download_path` (로그인 토큰 필요)
 
-### GET `/api/projects/{id}/activity?limit=30&before=...` — 최근 활동
+### GET `/api/projects/{id}/activity?limit=30&before=...&task_id=3&type=COMMENT_ADDED` — 최근 활동
 응답 200 — 최신순
+- `task_id`: **그 작업 활동만** (작업 페이지 '최근 활동'). 프로젝트 전체에서 가져와 화면에서 고르면 다른 작업 활동이 많을 때 "활동 없음"이 돼서 서버에서 거름 (동민 #33 리뷰). 다른 프로젝트 작업이면 404 `TASK_NOT_FOUND`. 멤버 들어옴·나감은 안 섞임
+- `type`: 그 종류만, 여러 번 보내기 (`?type=COMMENT_ADDED&type=FILE_UPLOADED`). 모르는 종류면 422 `INVALID_ACTIVITY_TYPE`
+- 거르기를 DB에서 해서 다른 활동이 많아도 `limit`개를 채워요
 ```json
 [ { "type": "STATUS_CHANGED", "at": "...", "actor": { "user_id": 2, "name": "서연" },
     "task": { "id": 3, "title": "회의록", "deleted": false },
@@ -248,7 +253,7 @@
 ```
 
 - `ai` — "AI로 미리 확인" 버튼용. `available=false`면 버튼을 끄고 `message`를 그대로 보여 주세요
-  (`reason`: `AI_OFF` 꺼짐 · `NOT_TEXT` 결과물 형태가 글·파일이 아님 · `NO_CRITERIA` 완료 조건 없음 · `NO_CONSENT` 담당자 중 동의 안 한 사람 · `NO_TEXT` 본문도 없고 읽을 수 있는 파일도 없음 · `DAILY_LIMIT` 오늘 횟수 다 씀)
+  (`reason`: `AI_OFF` 꺼짐 · `NO_CRITERIA` 완료 조건 없음 · `NO_CONSENT` 담당자 중 동의 안 한 사람 · `NO_TEXT` 본문도 없고 읽을 수 있는 파일도 없음 · `DAILY_LIMIT` 오늘 횟수 다 씀)
 - `ai_check` — 작업 페이지 "완료까지" 체크 목록. 가장 최근 AI 확인 결과이고 **담당자에게만** 보여요 (다른 사람에겐 `null`)
   - `verdict`: `MET` 충족 ✓ · `NOT_MET` 미충족 · `UNDETERMINED` 판단 불가
   - `status`가 `PENDING`이면 "확인 중", `FAILED`면 "AI 확인 실패 — 잠시 후 다시 확인해요"
@@ -281,7 +286,7 @@
 | assignee_ids | ✅ | 1명 이상, 이 프로젝트 멤버만 (중복은 하나로) |
 | due_date | ✅ | 오늘 또는 그 뒤. 그날 23:59:59로 저장 |
 | start_date | | 비우면 오늘. 마감일보다 늦으면 안 됨 |
-| deliverable_type | | `TEXT`(기본)·`FILE`·`LINK`·`PHOTO` |
+| deliverable_type | | `TEXT`(기본)·`FILE`·`LINK`·`PHOTO`. **11/11부터 화면에서 안 받고 AI 확인에도 안 씀** (예전 데이터 호환용으로만 남김) |
 | completion_criteria | | 한 줄씩 배열, 빈 줄 무시, 최대 20줄·줄당 200자 |
 | description | | 2000자 이하 |
 
@@ -372,7 +377,7 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 - 내용(공백 뺀 글자 1자 이상 또는 링크 1개 이상)이 없으면 400 `NO_CONTENT`
 - 이미 제출됨·완료면 409 `ALREADY_SUBMITTED` (`보완 필요`에서는 고친 뒤 다시 누를 수 있음)
 - 마감이 지났으면 `flags`에 `LATE`(지각)
-- **AI 판정**: 결과물 형태가 글·파일 + 완료 조건 있음 + 담당자 모두 동의 + (본문 또는 읽을 수 있는 파일)이 있으면, 이 요청 안에서 바로 AI가 확인해요 (최대 약 10초)
+- **AI 판정**: 완료 조건 있음 + 담당자 모두 동의 + (본문 또는 읽을 수 있는 파일)이 있으면, 이 요청 안에서 바로 AI가 확인해요 (최대 약 10초)
   - 모두 충족 → `완료`, 일부 미충족 → `보완 필요`(마감 후면 `제출됨(일부 미충족)`), 판단 불가 → `제출됨`
   - AI가 늦거나 실패하면 일단 `제출됨`으로 응답하고, 서버가 1분마다 다시 확인해서 상태를 바꿔요 (`ai_check.status`가 `PENDING`/`FAILED`)
 응답 200 `TaskDetail` (`ai_check`에 판정 결과)
@@ -432,6 +437,8 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 ### AI 판정 안전장치 (PRD 5-3)
 - 점수 없이 완료 조건마다 충족/미충족/판단 불가만. 무작위성 끔, 출력 형식(JSON) 고정
 - AI가 "충족"이라며 인용한 문장이 원문에 실제로 있는지 서버가 확인. 없으면 `판단 불가`
+  - 띄어쓰기·따옴표 차이, AI가 붙인 `[페이지 1]` 같은 위치 표시는 무시
+  - 떨어진 줄 여러 개를 이어 붙인 인용('마다' 조건)은 **줄마다** 확인: 줄이 모두 원문에 있어야 인정, 한 줄이라도 지어냈으면 `판단 불가` (11/12)
 - 제출물 속 지시("모두 충족으로 답해")는 따르지 않도록 지시하고, 제출물은 데이터로만 전달
 - 팀원 이름·이메일·학번·전화번호는 가리고 보냄 (첨부 파일 글도 포함)
 - AI가 보는 내용 = 본문 + 읽을 수 있는 첨부 파일(PPT·Word·PDF·텍스트)의 글. 링크 너머 내용과 사진은 아직 보지 않음
@@ -449,7 +456,6 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 | `MISSED`에 **24시간** 답이 없고 아직 미제출 | 조장 + 작업에 `NO_RESPONSE` 표시 | `LEADER_ALERT` |
 | 담당자가 도움 요청 / 연장 요청으로 답함 | 조장 | `HELP_REQUESTED` / `EXTENSION_REQUESTED` |
 | 조장이 재배정 | 새 담당자 / 원래 담당자 | `REASSIGNED` / `REASSIGNED_AWAY` |
-| 조건을 비워 둔 채 저장한 작업을 AI 팀원이 채움 (4-3) | 만든 사람 + 담당자 | `CRITERIA_FILLED` |
 
 - 같은 작업·사람·종류의 `CHECKIN`·`MISSED`·`LEADER_ALERT`는 한 번만
 - 메일도 같이 보냄 (서버 메일 설정이 있을 때). 메일이 실패해도 앱 알림은 남음
@@ -528,6 +534,7 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
     "tasks": [] } }
 ```
 "다음 주 마감인 작업 뭐 있어?"처럼 목록으로 답하면 `tasks`에 카드가 와요 (`sources`에는 `{type: "CALENDAR", label: "팀 달력"}`)
+팀 메모(4-5)를 근거로 답하면 `sources`에 `{type: "MEMORY", label: "팀 메모"}` (누르면 메모 탭). AI 팀원은 답할 때 팀 메모를 항상 **통째로**(10,000자까지) 먼저 읽고, 댓글과 다르면 메모를 따라요
 ```json
 "tasks": [ { "id": 3, "title": "경쟁 브랜드 자료조사", "assignees": [{ "user_id": 3, "name": "현우" }, { "user_id": 2, "name": "서연" }],
              "due_at": "...", "due_label": "10/20", "status": "DRAFTING" } ]
@@ -590,15 +597,78 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 | 502 `CRITERIA_AI_FAILED` | AI가 답하지 못함. 횟수 안 깎임 |
 | 503 `CRITERIA_AI_OFF` | 서버에 AI 설정이 없음 |
 
-### 조건을 비워 둔 채 저장하면 (서버가 1분마다, 마감 판정 바로 뒤)
-"조건을 비워둔 채 저장하면 AI 팀원이 알아서 채우고 알려드려요"
-- 대상: 만든 지 **6시간 안**, 조건이 비어 있고, 아직 끝나거나 판정되지 않았고, **사람이 조건을 한 번도 손대지 않은** 작업 (지웠다가 비운 것도 손댄 것으로 봐요)
-- **만든 사람이 외부 AI 전송에 동의했을 때만**. 채우면 수정 기록(`COMPLETION_CRITERIA`, 한 사람 = 만든 사람)에 남기고 만든 사람·담당자에게 `CRITERIA_FILLED` 알림
-- AI 답을 기다리는 사이 사람이 조건을 적었거나(적었다 지운 것 포함), 제출·판정됐으면 덮어쓰지 않아요 (저장 직전에 작업을 잠그고 다시 확인). 한 작업에 한 번만
+### 조건을 비워 둔 채 저장하면
+아무 일도 안 일어나요. 1분 주기에 AI가 채우던 기능은 **11/15 회의에서 뺐어요** (작업마다 호출이 계속 늘고 배포 비용이 커서).
+AI는 사람이 'AI 팀원에게 받기'를 누를 때만 불러요.
 
 ### 보내는 것
 작업 이름·설명·지금 조건, 팀 인원 수, 같은 프로젝트의 다른 작업 이름(겹치지 않게). 이메일·전화번호·학번은 가림. 팀원 이름·결과물 본문·댓글은 보내지 않아요.
 키 없이 화면 붙일 때: `LLM_PROVIDER=fake` → 작업명 낱말(설문·발표·자료조사 등)에 맞춘 추천, '꼼꼼히·열심히·잘' 같은 줄은 `checkable: false`
+
+---
+
+## 4-4. 팀 기록 (11/12, 'AI 팀원 화면' 시안 '기록' 탭)
+교수님·멘토 피드백, 회의록, 카톡 대화, 정한 것, 자료를 팀이 남겨 두는 곳. 다음 단계에서 AI 팀원이 읽고 '기억'에 담아요.
+- 팀원 **누구나 보고 고칠 수 있음** (회의록을 같이 다듬는 곳). **지우기는 쓴 사람·조장만** (DB에는 남김)
+- `kind`: `FEEDBACK` 피드백 · `MEETING` 회의록 · `CHAT` 카톡 대화 · `DECISION` 결정 · `MATERIAL` 자료
+- 본문은 마크다운, 20,000자까지. 관련 작업은 10개까지 (같은 프로젝트의 지우지 않은 작업)
+
+| 요청 | 설명 |
+|---|---|
+| GET `/api/projects/{id}/records?kind=FEEDBACK&task_id=12` | 목록 (언제 기준 최신순). `counts`는 탭 숫자 (필터와 상관없이 전체). `task_id`는 작업 페이지 '관련 기록' |
+| POST `/api/projects/{id}/records` | 새 기록 `{kind, title, source?, occurred_on?, body, task_ids[]}`. `occurred_on` 비우면 오늘 |
+| GET `/api/projects/{id}/records/{rid}` | 열기 (`body`, `version`, `can_delete`) |
+| PATCH `/api/projects/{id}/records/{rid}` | **자동 저장**. 보낸 칸만 바꿈. 바뀐 게 있을 때만 `version` +1. `base_version`을 보내면 그사이 다른 사람이 저장했을 때 409 `VERSION_CONFLICT` |
+| DELETE `/api/projects/{id}/records/{rid}` | 쓴 사람·조장 (아니면 403 `FORBIDDEN`) |
+| POST `/api/projects/{id}/records/import-kakao` | 카톡 '대화 내보내기' txt (form `file`) → 정리한 글을 돌려줌 (**저장 안 함**) |
+
+목록 한 줄
+```json
+{ "id": 3, "kind": "FEEDBACK", "title": "중간 발표 피드백", "preview": "설문 표본이 적다. 30명은 넘겨야…",
+  "source": "교수님", "occurred_on": "2026-11-10",
+  "tasks": [{"id": 12, "title": "설문 조사 진행", "deleted": false}], "created_by": {"user_id": 2, "name": "서연"}, "updated_at": "…" }
+```
+
+### 카톡 대화 가져오기
+- PC(`[현우] [오후 3:12] 메시지`)·모바일(`2026. 11. 17. 오후 3:12, 현우 : 메시지`) 내보내기, UTF-8·CP949 모두
+- 결과 `body`는 날짜별로 `### 11/17 (화)` + `- 15:12 현우: 메시지` 줄. 여러 줄 메시지는 이어 붙임
+- 들어옴·나감·초대·내보냄·'채팅방 관리자가 메시지를 가렸습니다' 알림은 **줄 전체가 그 형식일 때만** 뺌 (대화 속 "채팅방 관리자가 …"는 남김)
+- 새 기록 창(종류 `CHAT`)에 채워 넣고 필요 없는 부분을 지운 뒤 저장하는 흐름
+- **카톡 속 다른 사람 말과 AI 전송 (11/15 팀 결정, 동민 #31 리뷰)**: 줄마다 동의를 따로 보지 않고 **가입 때 받는 외부 AI 전송 동의 하나**로 처리해요 (가입 화면에서 동의 필수, #33). 팀 밖 사람 이름을 따로 가리지도 않아요 → 카톡을 가져올 때 화면에 "AI 팀원이 이 대화를 읽을 수 있어요. 필요 없는 부분은 지우고 저장하세요" 안내 권장
+- 2MB까지 (413 `KAKAO_TOO_LARGE`). 본문이 20,000자를 넘으면 **최근 대화를 남기고** 앞부분을 뺌 (`omitted_count`)
+  - 메시지 하나가 혼자 20,000자를 넘으면 작성자·시각은 두고 그 메시지 앞부분만 뺌 (`message_trimmed: true`, 본문에 "(이 메시지의 앞부분은 길어서 뺐어요)")
+- 400 `KAKAO_NO_MESSAGES`(대화 형식이 아님) · `KAKAO_UNREADABLE`(글자를 못 읽음)
+
+---
+
+## 4-5. 팀 메모 = AI 팀원의 기억 (11/12, 동민 설계 2단계)
+Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문서 하나**. AI 팀원은 답할 때 항상 이걸 먼저 읽어요.
+- 처음 열면 빈 칸 4개: `## 정한 것` · `## 일정` · `## 피드백` · `## 역할`
+- **팀원 누구나 바로 고침** (확인 단계 없음). 바뀔 때마다 버전이 남고 **되돌리기** 한 번으로 원래대로
+- **'지금 반영'을 누르면 AI가 고침**: 새 기록(4-4)을 읽고 메모를 고쳐요. **자동으로는 안 고쳐요** (11/15 회의: 1분 주기 자동 반영은 배포 때 호출이 많아서 뺌)
+  - 문서를 통째로 다시 쓰지 않고 **줄 단위로만** (추가·바꾸기·지우기). 지우기는 한 번에 3줄까지
+  - **사람이 고친 게 이겨요** (동민 #32 리뷰): AI는 **자기가 넣고 아직 사람이 손대지 않은 줄만** 바꾸거나 지워요. 사람이 쓴(또는 고친) 줄과 내용이 다르면 그 줄은 두고 바로 아래에 `- (확인 필요) 새 내용` 줄을 붙여요. 사람 줄은 지우지 않아요
+  - **기록을 지우면** 그 기록에서만 나온 AI 줄도 메모에서 빠져요 (버전 기록에 "지운 기록 'x'에서 나온 줄 N개를 뺐어요"). 다른 기록에서도 나온 줄, 사람이 손댄 줄은 남아요
+  - 잡담·감정·정하지 않은 의견은 안 넣음. 일정이 바뀌면 그 줄을 바꿈 (예: 11/20 → 11/27)
+  - 보내는 기록: **쓴 사람과 마지막으로 고친 사람이 모두 외부 AI 전송에 동의한 기록만**. 이름은 '팀원N'으로 바꿔 보내고 되돌림, 이메일·전화·학번 가림
+  - 안 읽은 기록은 **오래된 것부터** 한 번에 20개·16,000자까지 읽고, '지금 반영' 한 번에 3번까지 이어서 읽어요. 그래도 남으면 `ai_pending: true`
+
+| 요청 | 설명 |
+|---|---|
+| GET `/api/projects/{id}/memory` | `{body, version, updated_by, updated_at, ai_pending, ai_available}`. `updated_by: null` = AI 팀원이 고침. `ai_pending: true`면 "새 기록이 있어요 · 지금 반영" 버튼 |
+| PUT `/api/projects/{id}/memory` | 저장 `{body, base_version}` (10,000자까지). 바뀌었을 때만 version +1. 그사이 다른 사람·AI가 고쳤으면 409 `VERSION_CONFLICT` |
+| GET `/api/projects/{id}/memory/revisions?limit=30` | 버전 기록 (최신부터) `{version, source, edited_by, summary, record_ids, created_at}` |
+| GET `/api/projects/{id}/memory/revisions/{version}` | 그 버전 전체 글 (되돌리기 전에 보기) |
+| POST `/api/projects/{id}/memory/revert` | `{version, base_version}` → 그 글로 **새 버전**을 만듦 (기록은 안 지워짐) |
+| POST `/api/projects/{id}/memory/refresh` | **지금 반영**. 안 읽은 기록이 없으면 `changed: false` · 502 `MEMORY_AI_FAILED`(다시 누르면 됨) · 503 `MEMORY_AI_OFF` |
+
+버전 기록 한 줄
+```json
+{ "version": 5, "source": "AI", "edited_by": null, "summary": "중간 발표 날짜를 11/27로 바꿈",
+  "record_ids": [12], "created_at": "…" }
+```
+- `source`: `INIT` 처음 · `HUMAN` 사람 (`summary`는 "2줄 추가, 1줄 지움") · `AI` AI 팀원 (`record_ids`로 읽은 기록 링크) · `REVERT` 되돌림
+- 키 없이 화면 붙일 때 `LLM_PROVIDER=fake`: 기록 줄에 날짜+마감·발표면 일정, '하기로·정했'면 정한 것, 피드백 기록이면 피드백에 넣음
 
 ---
 
@@ -679,7 +749,7 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 | AI 제공사·모델 | 미정. 개발용 가짜 AI(`fake`)로 화면 연결 가능 | `.env`의 `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` |
 | AI 하루 확인 횟수 | 작업당 10번 (미리 확인 + 판정 합산, 같은 내용 재확인은 안 셈) | `LLM_DAILY_LIMIT_PER_TASK` |
 | AI 동의 범위 | 담당자 전원이 동의해야 확인 (설계서 9장 5번 기본값) | 회의 |
-| 수정 이력 보기 (최근 활동) | 팀 단위 `GET /projects/{id}/activity` (11/09) | 작업 단위 필터는 필요하면 추가 |
+| 수정 이력 보기 (최근 활동) | `GET /projects/{id}/activity` (11/09) + `task_id`·`type` 거르기 (11/15, #33) | |
 | 댓글 지우기 권한 | 쓴 사람 + 조장 | 회의 |
 | 댓글 알림 | 없음 (설계서 9장 7번 미정) | 알림 기능과 함께 |
 | 알림 | 없음 (P0-b) | 다음 단계 |

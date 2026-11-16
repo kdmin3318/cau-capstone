@@ -41,7 +41,7 @@ def get_active_user_by_email(db: Session, email: str) -> User | None:
     )
 
 
-def signup(db: Session, *, email: str, password: str, name: str) -> User:
+def signup(db: Session, *, email: str, password: str, name: str, llm_consent: bool = False) -> User:
     settings = get_settings()
     email = normalize_email(email)
     now = datetime.now(UTC)
@@ -60,6 +60,9 @@ def signup(db: Session, *, email: str, password: str, name: str) -> User:
         db.flush()
 
     user = User(email=email, password_hash=hash_password(password), name=name)
+    # 가입과 동의를 한 요청에서 저장 (인준 #33: 따로 부르면 가입만 되고 동의 저장은 실패할 수 있음)
+    if llm_consent:
+        user.llm_consent_at = now
     if not settings.REQUIRE_EMAIL_VERIFICATION:
         user.email_verified_at = now
     db.add(user)
