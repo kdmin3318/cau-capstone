@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.routes import assistant, auth, health, notifications, projects, tasks, users
+from app.api.routes import assistant, auth, criteria, health, notifications, projects, tasks, users
 
 api_router = APIRouter(prefix="/api")
 api_router.include_router(health.router)
@@ -10,3 +10,4 @@ api_router.include_router(projects.router)
 api_router.include_router(tasks.router)
 api_router.include_router(notifications.router)
 api_router.include_router(assistant.router)
+api_router.include_router(criteria.router)

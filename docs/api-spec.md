@@ -551,6 +551,56 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 
 ---
 
+## 4-3. 완료 조건 'AI 팀원에게 받기' (11/12, 'AI 팀원 화면' 시안 2·3쪽)
+조건을 처음부터 **했다 / 안 했다로 확인할 수 있게** 만들면 마감 판정이 정확해지고 억울한 판정이 줄어요.
+작업은 바꾸지 않고 **제안만** 돌려줘요. 고르는 건 사람 (작업 추가·수정 창에 넣고 저장).
+
+### POST `/api/projects/{id}/criteria/assist`
+```json
+{ "title": "설문 조사 진행", "description": "학식 만족도", "criteria": [], "task_id": null }
+```
+- `title` 필수(1~100자). 아직 저장 안 한 작업 추가 창에서도 써요
+- `criteria`가 **비어 있으면 추천**(`mode: "suggest"`), **있으면 한 줄씩 점검**(`mode: "review"`)
+- `task_id`: 이미 있는 작업을 고칠 때. 다른 작업과 겹치는지 볼 때 자기 자신은 빼요 (다른 팀 작업이면 404 `TASK_NOT_FOUND`)
+
+응답 (추천)
+```json
+{ "mode": "suggest",
+  "suggestions": ["설문 문항 10개 이상", "응답 30명 이상 모으기", "결과 요약 1쪽"],
+  "reviews": [], "note": "응답 30명은 비슷한 수업 설문 기준이에요. 숫자는 고칠 수 있어요.", "remaining_today": 49 }
+```
+응답 (점검) — `checkable: false`인 줄에 "이 조건은 했다 / 안 했다로 확인하기 어려워요" 상자 + **바꾸기 / 그대로 두기**
+```json
+{ "mode": "review", "suggestions": [],
+  "reviews": [
+    { "index": 0, "text": "출처 링크 첨부", "checked": true, "checkable": true, "reason": "", "rewrite": [] },
+    { "index": 1, "text": "꼼꼼하게 조사하기", "checked": true, "checkable": false,
+      "reason": "무엇을 보면 '꼼꼼하다'인지 정해져 있지 않아요.",
+      "rewrite": ["경쟁 브랜드 3곳 이상", "브랜드마다 가격대·주 고객층 적기"] } ],
+  "note": "", "remaining_today": 48 }
+```
+- '바꾸기' = `index` 줄을 `rewrite` 줄들로 바꿔 넣기 (한 줄이 여러 줄이 될 수 있어요. 합쳐서 20개까지)
+- 줄마다 `checked`: `false`면 AI가 그 줄을 점검하지 못한 것 → "점검하지 못했어요. 다시 받아 보세요" (확인 가능으로 보이면 안 돼요)
+- `checkable: false`인데 `rewrite`가 비어 있을 수 있어요 → 이유만 보여 주고 '바꾸기' 버튼은 숨기기
+- 추천은 3~5개, 한 줄 100자 이내, 겹치는 줄은 빼고 줘요
+
+| 오류 | 언제 |
+|---|---|
+| 403 `CRITERIA_CONSENT_REQUIRED` | 외부 AI 전송 동의 전 (`PUT /api/users/me/llm-consent`) |
+| 429 `CRITERIA_DAILY_LIMIT` | 하루 50번 (사람·프로젝트마다, `CRITERIA_DAILY_LIMIT`). **질문 횟수(30번)와 따로** 셈 |
+| 502 `CRITERIA_AI_FAILED` | AI가 답하지 못함. 횟수 안 깎임 |
+| 503 `CRITERIA_AI_OFF` | 서버에 AI 설정이 없음 |
+
+### 조건을 비워 둔 채 저장하면
+아무 일도 안 일어나요. 1분 주기에 AI가 채우던 기능은 **11/15 회의에서 뺐어요** (작업마다 호출이 계속 늘고 배포 비용이 커서).
+AI는 사람이 'AI 팀원에게 받기'를 누를 때만 불러요.
+
+### 보내는 것
+작업 이름·설명·지금 조건, 팀 인원 수, 같은 프로젝트의 다른 작업 이름(겹치지 않게). 이메일·전화번호·학번은 가림. 팀원 이름·결과물 본문·댓글은 보내지 않아요.
+키 없이 화면 붙일 때: `LLM_PROVIDER=fake` → 작업명 낱말(설문·발표·자료조사 등)에 맞춘 추천, '꼼꼼히·열심히·잘' 같은 줄은 `checkable: false`
+
+---
+
 ## 5. 아직 정하지 않은 것 (기본값으로 구현해 둠)
 
 | 항목 | 지금 구현 | 바꾸려면 |
