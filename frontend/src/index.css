@@ -297,3 +297,27 @@ body{font-size:14px;color:var(--color-ink)}button:disabled{cursor:not-allowed}bu
 .choice-pill:focus-within,.choice-type:focus-within { outline:2px solid #2452d4; outline-offset:2px }
 .attachment-drop { margin:12px 0; padding:20px; border:1px dashed #aebbd4; border-radius:8px; text-align:center }
 .attachment-drop.is-over { border-color:#2452d4; background:#edf2ff }
+
+.task-property dd { position:relative; flex:1 }
+.property-value { display:inline-flex; align-items:center; flex-wrap:wrap; gap:6px; padding:4px 8px; margin-left:-8px; border-radius:5px; text-align:left }
+.property-value:hover,.property-value[aria-expanded=true] { background:#f1f2f5 }
+.property-value::after { content:"⌄"; color:#687180; opacity:0 }
+.property-value:hover::after,.property-value:focus-visible::after,.property-value[aria-expanded=true]::after { opacity:1 }
+.property-value .person-initial { width:19px; height:19px }
+.property-popover { position:absolute; z-index:12; top:100%; left:0; width:min(270px,100%); padding:12px; background:white; border:1px solid #dedfe4; border-radius:9px; box-shadow:0 6px 22px #19243b1a }
+.property-popover label { display:flex; align-items:center; gap:8px; padding:5px; border-radius:4px }
+.property-popover label:hover { background:#f5f6f8 }
+.property-popover input[type=date] { margin-left:auto; min-width:0 }
+.property-popover fieldset>div { border-top:1px solid #eceef3; padding:8px 4px 0 }
+
+.compact-conditions .condition-progress {margin:8px 0}
+.compact-conditions .condition-list {gap:6px}
+.compact-preview {margin-top:10px;gap:6px}
+.task-document-aside .compact-preview>div:first-child>button {min-height:32px;border:1px solid var(--color-brand);background:white;color:var(--color-brand)}
+.task-document-aside .compact-preview>div:first-child>button:disabled {border-color:#d3d7e2;color:#60687b;background:#f6f7fa}
+
+.compact-conditions form,
+.compact-conditions form > fieldset {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
