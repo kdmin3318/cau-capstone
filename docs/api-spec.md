@@ -503,6 +503,54 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 
 ---
 
+## 4-2. AI 팀원에게 물어보기 (11/10, 'AI 팀원 화면' 시안 6쪽)
+
+팀 작업(이름·담당·상태·일정·완료 조건·본문 앞부분)과 댓글을 모아 AI에게 주고, **답 + 인용 + 출처**를 돌려줘요.
+
+### GET `/api/projects/{id}/assistant` — 채팅 창 열 때
+```json
+{ "available": true, "unavailable_code": null, "unavailable_message": null,
+  "task_count": 10, "subtitle": "팀 작업 10개와 댓글·일정을 보고 답해요", "remaining_today": 30,
+  "suggestions": ["화면 흐름도 어디까지 됐어?", "다음 주 마감인 작업 뭐 있어?", "최근에 팀에서 정한 거 알려줘"],
+  "notice": "작업 내용·댓글·일정은 누구 것이든 답해요 · AI 팀원 확인 피드백은 담당자에게만 보여서 답하지 않아요" }
+```
+`unavailable_code`: `AI_OFF`(서버 AI 설정 없음) · `CONSENT_REQUIRED`(외부 AI 전송 동의 필요 → `PUT /users/me/llm-consent`) · `DAILY_LIMIT`
+
+### POST `/api/projects/{id}/assistant/ask` — 묻기
+요청 `{ "question": "경쟁 브랜드 가격대는 무슨 기준으로 적기로 했지?" }` (300자) → 200
+```json
+{ "id": 5, "question": "...", "created_at": "...",
+  "answer": {
+    "answer": "공식 홈페이지 가격을 기준으로 맞추기로 했어요.",
+    "quote": { "text": "가격대는 공식 홈페이지 기준으로 맞추자",
+               "source": { "type": "COMMENT", "label": "경쟁 브랜드 자료조사 · 서연 댓글 10/16", "task_id": 3,
+                           "task_title": "경쟁 브랜드 자료조사", "author": { "user_id": 2, "name": "서연" }, "at": "..." } },
+    "sources": [ { "type": "COMMENT", "label": "경쟁 브랜드 자료조사 · 서연 댓글 10/16", "...": "..." } ],
+    "tasks": [] } }
+```
+"다음 주 마감인 작업 뭐 있어?"처럼 목록으로 답하면 `tasks`에 카드가 와요 (`sources`에는 `{type: "CALENDAR", label: "팀 달력"}`)
+```json
+"tasks": [ { "id": 3, "title": "경쟁 브랜드 자료조사", "assignees": [{ "user_id": 3, "name": "현우" }, { "user_id": 2, "name": "서연" }],
+             "due_at": "...", "due_label": "10/20", "status": "DRAFTING" } ]
+```
+화면: `answer` 문장 → `quote`가 있으면 인용 상자 → `tasks` 카드 → 맨 아래 `sources[].label`을 "출처 · …"로
+
+에러: 403 `ASSISTANT_CONSENT_REQUIRED`, 429 `ASSISTANT_DAILY_LIMIT`(한 사람·한 프로젝트 하루 30번, `ASSISTANT_DAILY_LIMIT`), 502 `ASSISTANT_FAILED`(AI 호출 실패, 횟수 안 깎임), 503 `ASSISTANT_AI_OFF`, 422(빈 질문)
+
+### GET `/api/projects/{id}/assistant/messages?limit=20` — 내 대화 기록
+오래된 것부터 (창을 다시 열 때 그대로 그리기). 내 질문만 보여요.
+
+### 믿을 수 있게 · 개인정보
+- 기록마다 `[T3]`(작업), `[C15]`(댓글) 번호를 붙여 보내고 AI는 쓴 번호만 돌려줌. **출처·작업 카드(이름·담당자·마감)는 DB 값으로 다시 만듦** → 날짜·담당자를 지어내지 않음
+- `quote`는 그 출처 원문에 실제로 있을 때만 (판정의 인용 확인과 같은 규칙). 없으면 `null`
+- 외부 AI 전송에 **동의한 사람의 글만** 보냄: 작업 본문은 담당자 모두 동의, 댓글은 쓴 사람 동의. 나머지는 "(내용 비공개)"로. 작업 이름·담당·일정은 팀 공용 정보라 보냄
+- 팀원 이름은 '팀원1'처럼 바꿔 보내고 답에서 되돌림. 이메일·전화번호·학번은 가림
+- AI 확인 결과(피드백)는 담당자에게만 보이는 정보라 **보내지 않음**
+- 같은 사람의 지난 질문 3개를 함께 보내서 "그럼 출처는?" 같은 이어서 묻기가 됨
+- 키 없이 화면 붙일 때: `LLM_PROVIDER=fake` → 질문 낱말이 겹치는 댓글·본문을 인용해서 답함
+
+---
+
 ## 5. 아직 정하지 않은 것 (기본값으로 구현해 둠)
 
 | 항목 | 지금 구현 | 바꾸려면 |

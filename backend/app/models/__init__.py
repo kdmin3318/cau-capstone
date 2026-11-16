@@ -1,6 +1,7 @@
 """Alembic이 모든 모델을 찾을 수 있도록 여기서 한 번에 불러옵니다."""
 
 from app.models.llm import LlmEvaluation, LlmEvaluationItem
+from app.models.assistant import AssistantMessage
 from app.models.notification import AttentionDismissal, Notification
 from app.models.password_reset_token import PasswordResetToken
 from app.models.project import Team, TeamMember
@@ -18,6 +19,7 @@ from app.models.task import (
 from app.models.user import EmailVerificationCode, User
 
 __all__ = [
+    "AssistantMessage",
     "AttentionDismissal",
     "Notification",
     "User",
