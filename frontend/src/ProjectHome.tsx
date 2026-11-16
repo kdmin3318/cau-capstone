@@ -1,3 +1,4 @@
+import ProjectOnboarding from "./ProjectOnboarding"
 import { useEffect, useRef, useState, type FormEvent } from "react"
 
 import { createProject, joinProject } from "./api"
@@ -41,7 +42,7 @@ export default function ProjectHome({
   const dialog = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
-    if (mode) dialog.current?.showModal()
+    if (mode === "join") dialog.current?.showModal()
     else dialog.current?.close()
   }, [mode])
 
@@ -190,6 +191,7 @@ export default function ProjectHome({
           )}
         </section>
       </main>
+      {mode === "create" && <ProjectOnboarding onClose={()=>setMode(null)} onCreated={project=>{onCreated(project);setMode(null);onOpen(project)}}/>}
       <dialog
         aria-labelledby="project-dialog-title"
         ref={dialog}
@@ -199,11 +201,11 @@ export default function ProjectHome({
         }}
         className="m-auto w-[calc(100%_-_2rem)] max-w-lg rounded-card border border-line bg-white p-7 text-ink shadow-auth backdrop:bg-ink/30"
       >
-        {mode && (
+        {mode === "join" && (
           <form key={mode} onSubmit={submit} aria-busy={pending}><fieldset disabled={pending}>
             <div className="flex items-center justify-between">
               <h2 id="project-dialog-title" className="text-xl font-extrabold">
-                {mode === "create" ? "프로젝트 만들기" : "초대 코드로 참여"}
+                초대 코드로 참여
               </h2>
               <button
                 type="button"
@@ -215,36 +217,9 @@ export default function ProjectHome({
               </button>
             </div>
             <p className="mt-2 text-sm text-muted">
-              {mode === "create"
-                ? "프로젝트를 만든 후 팀원을 초대할 수 있어요."
-                : "팀원에게 전달받은 초대 코드를 입력해 주세요."}
+              팀원에게 전달받은 초대 코드를 입력해 주세요.
             </p>
-            {mode === "create" ? (
-              <>
-                <label className="mt-6 block text-sm font-bold">
-                  프로젝트 이름 <span className="text-brand">*</span>
-                  <input
-                    autoFocus
-                    name="name"
-                    required
-                    maxLength={60}
-                    placeholder="예: 캡스톤 디자인 프로젝트"
-                    className={input}
-                  />
-                </label>
-                <label className="mt-4 block text-sm font-bold">
-                  프로젝트 소개{" "}
-                  <span className="font-normal text-muted">(선택)</span>
-                  <textarea
-                    name="description"
-                    maxLength={300}
-                    rows={3}
-                    placeholder="함께 이루고 싶은 목표를 적어 주세요."
-                    className={input}
-                  />
-                </label>
-              </>
-            ) : (
+
               <>
                 <label className="mt-6 block text-sm font-bold">
                   초대 코드
@@ -261,7 +236,6 @@ export default function ProjectHome({
                   프로젝트에서 공유받은 초대 코드를 입력해 주세요.
                 </p>
               </>
-            )}
             {error && (
               <p role="alert" className="mt-4 text-sm text-danger">
                 {error}
@@ -276,7 +250,7 @@ export default function ProjectHome({
                 취소
               </button>
               <button className={primary}>
-                {pending ? "처리 중…" : mode === "create" ? "만들고 시작하기" : "프로젝트 참여"}
+                {pending ? "처리 중…" : "프로젝트 참여"}
               </button>
             </div>
           </fieldset></form>

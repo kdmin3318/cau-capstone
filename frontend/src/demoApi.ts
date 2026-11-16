@@ -1,3 +1,4 @@
+import { demoAssistant } from "./demoAssistant"
 import { dateKey, getWeek } from "./schedule"
 export const demoMode = import.meta.env.DEV && new URLSearchParams(location.search).get("demo") === "1"
 export const demoEmail = "minjun@example.com"
@@ -8,7 +9,7 @@ const projects = [
 ]
 const monday=getWeek(dateKey(new Date()))[0]
 const day=(offset:number)=>{const value=new Date(monday);value.setDate(value.getDate()+offset);return dateKey(value)}
-type DemoTask = {id:string;title:string;start_date:string;due_at:string;status:string;assignees:typeof people;created_by:string;completion_criteria:string[];deliverable_type?:string}
+type DemoTask = {ai_assignment?:{formats:string[];instructions:string}|null;id:string;title:string;start_date:string;due_at:string;status:string;assignees:typeof people;created_by:string;completion_criteria:string[];deliverable_type?:string}
 const tasks:Record<string,DemoTask[]> = {demo:[
  {id:"1",title:"프로젝트 목표 정리",start_date:day(0),due_at:day(2),status:"SUBMITTED",assignees:[people[0]],created_by:demoEmail,completion_criteria:["목표 3개 정리","역할 분담 확인"]},
  {id:"2",title:"메인화면 UI 검토",start_date:day(1),due_at:day(4),status:"DRAFTING",assignees:[people[0],people[1]],created_by:demoEmail,completion_criteria:["화면 흐름 확인","모바일 화면 검토"]},
@@ -29,6 +30,14 @@ const uploads=new Map<string,{id:number;name:string;size_bytes:number;task:{id:s
 export function demoBlob(path:string){const item=uploads.get(path);if(!item)throw new Error("파일을 찾을 수 없어요.");return item.file}
 export async function demoRequest(path:string, init:RequestInit={}):Promise<unknown>{
  if(init.signal?.aborted)throw new DOMException("Aborted","AbortError")
+ if(/^\/projects\/[^/]+\/(assistant|criteria|records|memory)(?:[/?]|$)/.test(path))return demoAssistant(path,init,tasks[path.split("/")[2]]??[])
+ if(/^\/projects\/[^/]+\/initial-plan$/.test(path)&&init.method==="POST"){
+  const id=path.split("/")[2];const input=JSON.parse(String(init.body));const list=input.phases.flatMap((p:any)=>p.tasks)
+  if(!tasks[id])throw new Error("프로젝트를 찾을 수 없어요.")
+  if(!list.length||list.some((t:any)=>!t.title?.trim()||!t.due||t.due<dateKey(new Date())))throw new Error("작업명과 오늘 이후 마감일을 확인해 주세요.")
+  const created=list.map((t:any)=>({id:crypto.randomUUID(),title:t.title.trim(),start_date:t.start||dateKey(new Date()),due_at:t.due,status:"NOT_STARTED",assignees:t.owner?people.filter(p=>p.id===t.owner):[people[0]],created_by:demoEmail,completion_criteria:t.conditions.split("\n").map((v:string)=>v.trim()).filter(Boolean)}))
+  tasks[id].push(...created);return {created:created.length}
+ }
  if(init.body instanceof FormData && init.method==="POST"){
   const route=path.match(/^\/projects\/([^/]+)\/tasks\/([^/]+)\/files$/)
   const task=route&&tasks[route[1]]?.find(t=>t.id===route[2])
@@ -119,12 +128,12 @@ export async function demoRequest(path:string, init:RequestInit={}):Promise<unkn
    if(existing&&body.due_date!==undefined&&!permissions(existing).can_edit_due)throw new Error("마감일은 조장만 수정할 수 있어요.")
    const due=body.due_date??existing?.due_at
    if(!body.title?.trim())throw new Error("작업명을 입력해 주세요.")
-   if(!Array.isArray(body.assignee_ids)||!body.assignee_ids.length)throw new Error("담당자는 최소 한 명이어야 해요.")
+   if(!Array.isArray(body.assignee_ids)||(!body.assignee_ids.length&&!body.ai_assignment))throw new Error("담당자는 최소 한 명이어야 해요.")
    const assignees=project.members.filter(p=>body.assignee_ids.map(String).includes(p.id))
    if(assignees.length!==new Set(body.assignee_ids).size)throw new Error("프로젝트 멤버만 담당자로 선택할 수 있어요.")
    if(body.start_date>due)throw new Error("시작일은 마감일보다 늦을 수 없어요.")
-   if(existing){Object.assign(existing,{title:body.title,start_date:body.start_date,due_at:due,assignees,deliverable_type:body.deliverable_type,completion_criteria:body.completion_criteria});return response(existing)}
-   const task:DemoTask={id:crypto.randomUUID(),title:body.title,start_date:body.start_date,due_at:due,status:"NOT_STARTED",assignees,created_by:demoEmail,completion_criteria:body.completion_criteria,deliverable_type:body.deliverable_type}
+   if(existing){Object.assign(existing,{...(body.ai_assignment!==undefined?{ai_assignment:body.ai_assignment}:{}),title:body.title,start_date:body.start_date,due_at:due,assignees,deliverable_type:body.deliverable_type,completion_criteria:body.completion_criteria});return response(existing)}
+   const task:DemoTask={ai_assignment:body.ai_assignment,id:crypto.randomUUID(),title:body.title,start_date:body.start_date,due_at:due,status:"NOT_STARTED",assignees,created_by:demoEmail,completion_criteria:body.completion_criteria,deliverable_type:body.deliverable_type}
    tasks[id].push(task);return response(task)
   }
  }
