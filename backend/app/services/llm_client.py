@@ -255,6 +255,8 @@ class FakeClient:
     def chat_json(self, system: str, user: str, *, schema: dict) -> LlmReply:
         if "suggestions" in schema.get("properties", {}):
             return LlmReply(_fake_criteria(user), self.model)
+        if "edits" in schema.get("properties", {}):
+            return LlmReply(_fake_memory(user), self.model)
         return self._fake_answer(user)
 
     def _fake_answer(self, user: str) -> LlmReply:
@@ -319,3 +321,31 @@ def get_client() -> LlmClient | None:
     if s.LLM_PROVIDER == "gemini":
         return GeminiClient(s)
     return None
+
+
+_FAKE_DATE = re.compile(r"\d{1,2}/\d{1,2}")
+
+
+def _fake_memory(user: str) -> dict:
+    """팀 메모용 가짜 AI: 기록 줄 중 날짜가 있으면 일정, '하기로·정했'이면 정한 것, 교수님·멘토 기록이면 피드백."""
+    memory = user.split("<memory>")[-1].split("</memory>")[0]
+    records = user.split("<records>")[-1].split("</records>")[0]
+    edits: list[dict] = []
+    feedback_source = ""
+    for raw in records.split("\n"):
+        line = raw.strip().lstrip("-*• ").strip()
+        if line.startswith("[기록]"):
+            feedback_source = line.split(" · ")[2] if line.count(" · ") >= 3 and "피드백" in line else ""
+            continue
+        if not line or line.startswith("###") or line in memory:
+            continue
+        text = line.split(": ", 1)[-1] if re.match(r"^\d{2}:\d{2} ", line) else line
+        if feedback_source:
+            edits.append({"op": "add", "section": "피드백", "text": f"{feedback_source}: {text}"[:80], "old": ""})
+        elif _FAKE_DATE.search(text) and any(w in text for w in ("까지", "발표", "마감", "회의")):
+            edits.append({"op": "add", "section": "일정", "text": text[:80], "old": ""})
+        elif any(w in text for w in ("하기로", "정했", "으로 맞추", "로 맞추")):
+            edits.append({"op": "add", "section": "정한 것", "text": text[:80], "old": ""})
+    edits = edits[:5]
+    return {"edits": edits, "summary": f"기록에서 {len(edits)}줄을 메모에 넣었어요." if edits else ""}
+

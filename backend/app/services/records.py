@@ -4,6 +4,7 @@
 - 팀원 누구나 쓰고, 보고, 고칠 수 있음 (회의록을 같이 다듬는 곳). 지우기는 쓴 사람·조장만 (기록은 DB에 남김)
 - 자동 저장: 바뀐 게 있을 때만 version +1. base_version을 보내면 그사이 다른 사람 저장과 겹칠 때 409
 - 관련 작업은 같은 프로젝트의 지우지 않은 작업만 새로 연결. 연결된 뒤 지워진 작업은 '지운 작업'으로 보여 줌
+- 만들거나 고치거나 지우면 팀 메모에 '기록 바뀜'을 남김 → 5분 뒤 AI 팀원이 읽고 메모를 고침 (services/memory.py)
 - 카톡 대화 가져오기: 카카오톡 '대화 내보내기' txt를 '- 15:12 이름: 메시지' 줄로 정리해서 돌려줌 (저장은 안 함)
 """
 
@@ -18,6 +19,7 @@ from app.core.time import now_utc, today_kst
 from app.models import RecordTask, Task, TeamRecord, User
 from app.models.record import RECORD_KINDS
 from app.schemas.record import RECORD_BODY_MAX
+from app.services import memory
 from app.services.projects import ProjectContext
 
 KAKAO_MAX_BYTES = 2 * 1024 * 1024
@@ -122,6 +124,7 @@ def create_record(db: Session, ctx: ProjectContext, *, kind: str, title: str, so
     db.add(r)
     db.flush()
     _set_tasks(db, r, task_ids)
+    memory.mark_records_changed(db, ctx.team.id)
     db.commit()
     db.refresh(r)
     return r
@@ -152,6 +155,7 @@ def update_record(db: Session, ctx: ProjectContext, record_id: int, changes: dic
         r.version += 1
         r.updated_at = now_utc()
         r.last_edited_by = ctx.member.user_id
+        memory.mark_records_changed(db, ctx.team.id)
     db.commit()
     db.refresh(r)
     return r
@@ -162,6 +166,8 @@ def delete_record(db: Session, ctx: ProjectContext, record_id: int) -> None:
     if not can_delete(ctx, r):
         raise AppError(403, "FORBIDDEN", "기록은 쓴 사람이나 조장만 지울 수 있어요.")
     r.deleted_at = now_utc()
+    memory.mark_records_changed(db, ctx.team.id)
+    memory.forget_record(db, ctx.team.id, r.id, r.title)  # 그 기록에서만 나온 AI 메모 줄도 뺌 (동민 #32 리뷰)
     db.commit()
 
 
