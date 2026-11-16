@@ -63,7 +63,8 @@
 ## 1. 회원 (로그인 PR #2, 계정 관리 11/09)
 
 ### POST `/api/auth/signup` — 회원가입
-요청 `{ "email": "a@b.com", "password": "8자 이상", "name": "문준호" }`
+요청 `{ "email": "a@b.com", "password": "8자 이상", "name": "문준호", "llm_consent": true }`
+- `llm_consent`: 외부 AI 전송 동의 (가입 화면에서 필수로 받음, #33). **true면 가입과 함께 저장**돼서 `user.llm_consent_at`이 채워져요 → 가입 뒤에 `/users/me/llm-consent`를 따로 부르지 않아도 됨 (따로 부르면 가입만 되고 동의 저장이 실패할 수 있었음). 안 보내면 false
 응답 201 — 가입하면 바로 로그인 상태 + **6자리 인증 코드를 메일로 보냄**
 ```json
 { "access_token": "eyJ...", "token_type": "bearer", "expires_in": 86400,
@@ -114,6 +115,7 @@
 요청 `{ "agree": true }` (철회는 `false`) → 응답 200 (내 정보와 같은 모양)
 - 처음 AI 확인을 쓰기 전에 "작성한 글이 외부 AI 서비스로 전송돼요. 이름·학번은 가리고 보내요" 안내와 함께 받아 주세요 (US-08 ⑤)
 - 작업 **담당자 모두가** 동의해야 그 작업을 AI로 확인해요
+- 철회하면 `llm_consent_at: null`로 저장돼서 새로고침(`GET /users/me`)·다시 로그인해도 철회 상태 그대로예요 (테스트 있음)
 
 ### POST `/api/auth/password-reset/request` — 재설정 메일 요청
 요청 `{ "email" }` → 응답 202 `{ "message": "가입된 이메일이면 재설정 링크를 보냈어요..." }` (가입 여부와 상관없이 같은 응답)
@@ -191,8 +193,11 @@
 ```
 내려받기: `GET /api` + `download_path` (로그인 토큰 필요)
 
-### GET `/api/projects/{id}/activity?limit=30&before=...` — 최근 활동
+### GET `/api/projects/{id}/activity?limit=30&before=...&task_id=3&type=COMMENT_ADDED` — 최근 활동
 응답 200 — 최신순
+- `task_id`: **그 작업 활동만** (작업 페이지 '최근 활동'). 프로젝트 전체에서 가져와 화면에서 고르면 다른 작업 활동이 많을 때 "활동 없음"이 돼서 서버에서 거름 (동민 #33 리뷰). 다른 프로젝트 작업이면 404 `TASK_NOT_FOUND`. 멤버 들어옴·나감은 안 섞임
+- `type`: 그 종류만, 여러 번 보내기 (`?type=COMMENT_ADDED&type=FILE_UPLOADED`). 모르는 종류면 422 `INVALID_ACTIVITY_TYPE`
+- 거르기를 DB에서 해서 다른 활동이 많아도 `limit`개를 채워요
 ```json
 [ { "type": "STATUS_CHANGED", "at": "...", "actor": { "user_id": 2, "name": "서연" },
     "task": { "id": 3, "title": "회의록", "deleted": false },
@@ -677,7 +682,7 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
 | AI 제공사·모델 | 미정. 개발용 가짜 AI(`fake`)로 화면 연결 가능 | `.env`의 `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` |
 | AI 하루 확인 횟수 | 작업당 10번 (미리 확인 + 판정 합산, 같은 내용 재확인은 안 셈) | `LLM_DAILY_LIMIT_PER_TASK` |
 | AI 동의 범위 | 담당자 전원이 동의해야 확인 (설계서 9장 5번 기본값) | 회의 |
-| 수정 이력 보기 (최근 활동) | 팀 단위 `GET /projects/{id}/activity` (11/09) | 작업 단위 필터는 필요하면 추가 |
+| 수정 이력 보기 (최근 활동) | `GET /projects/{id}/activity` (11/09) + `task_id`·`type` 거르기 (11/15, #33) | |
 | 댓글 지우기 권한 | 쓴 사람 + 조장 | 회의 |
 | 댓글 알림 | 없음 (설계서 9장 7번 미정) | 알림 기능과 함께 |
 | 알림 | 없음 (P0-b) | 다음 단계 |
