@@ -117,7 +117,8 @@ def _log_edit(db: Session, task: Task, field: str, old, new, *, by: int) -> None
 
 # ---------- 추가 ----------
 
-def create_task(db: Session, ctx: ProjectContext, data: TaskCreate) -> Task:
+def create_task(db: Session, ctx: ProjectContext, data: TaskCreate, *, commit: bool = True) -> Task:
+    """commit=False: 여러 개를 한 번에 넣을 때 (계획 넣기). 부른 쪽이 commit."""
     now = now_utc()
     start = data.start_date or today_kst(now)
     _check_dates(start, data.due_date)
@@ -143,8 +144,11 @@ def create_task(db: Session, ctx: ProjectContext, data: TaskCreate) -> Task:
     for uid in data.assignee_ids:
         db.add(TaskAssignee(task_id=task.id, team_id=ctx.team.id, user_id=uid, assigned_by=me, start_reason="INITIAL"))
     db.add(TaskPage(task_id=task.id, content=""))
-    db.commit()
-    db.refresh(task)
+    if commit:
+        db.commit()
+        db.refresh(task)
+    else:
+        db.flush()
     return task
 
 
@@ -339,6 +343,10 @@ def submit_task(db: Session, ctx: ProjectContext, task_id: int) -> Task:
         task_state.add_late_flag(db, task, source_id=sub.id, created_by=me)
         if task.judged_at is None:
             task.judged_at = now
+    # 재배정받은 사람이 제출하면 '대신 완료' 기록, 내 도움 요청·응답 없음 표시는 정리
+    from app.services.notifications import mark_covered_on_submit
+
+    mark_covered_on_submit(db, task, me)
     # 조건이 맞으면 AI 판정을 걸어 두고, 이 요청 안에서 바로 확인 (늦거나 실패하면 '제출됨' 그대로)
     ev = ai_check.queue_judgment(db, task, sub, now)
     db.commit()

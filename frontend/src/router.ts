@@ -18,9 +18,10 @@ export function useRoute() {
   return new URL(url, window.location.origin)
 }
 export function returnPath(value: string | null) {
+  if (value === "/profile") return value
   if (!value || !value.startsWith("/projects") || value.startsWith("//")) return "/projects"
   try {
     const url = new URL(value, window.location.origin)
-    return url.origin === window.location.origin && /^\/projects(?:\/[^/]+(?:\/(?:tasks(?:\/[^/]+)?|files|team|profile))?)?\/?$/.test(url.pathname) ? url.pathname + url.search : "/projects"
+    return url.origin === window.location.origin && /^\/projects(?:\/[^/]+(?:\/(?:tasks(?:\/[^/]+)?|files|team|profile|records|memory))?)?\/?$/.test(url.pathname) ? url.pathname + url.search : "/projects"
   } catch { return "/projects" }
 }

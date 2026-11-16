@@ -41,7 +41,7 @@ def get_active_user_by_email(db: Session, email: str) -> User | None:
     )
 
 
-def signup(db: Session, *, email: str, password: str, name: str) -> User:
+def signup(db: Session, *, email: str, password: str, name: str, llm_consent: bool = False) -> User:
     settings = get_settings()
     email = normalize_email(email)
     now = datetime.now(UTC)
@@ -60,6 +60,9 @@ def signup(db: Session, *, email: str, password: str, name: str) -> User:
         db.flush()
 
     user = User(email=email, password_hash=hash_password(password), name=name)
+    # 가입과 동의를 한 요청에서 저장 (인준 #33: 따로 부르면 가입만 되고 동의 저장은 실패할 수 있음)
+    if llm_consent:
+        user.llm_consent_at = now
     if not settings.REQUIRE_EMAIL_VERIFICATION:
         user.email_verified_at = now
     db.add(user)
@@ -262,8 +265,11 @@ def withdraw(db: Session, user: User, *, password: str) -> None:
     # 안 빼면 탈퇴한 사람이 혼자 맡던 작업이 마감 때 미제출이 되고 팀원은 손댈 수 없음 (PR #21 리뷰)
     from app.services.team_admin import end_open_assignments
 
+    from app.services.notifications import notify_unassigned
+
     for team_id in db.scalars(my_teams.where(TeamMember.team_id.in_(others))).all():
-        end_open_assignments(db, team_id, user.id, reason="MEMBER_LEFT", actor_id=user.id)
+        released = end_open_assignments(db, team_id, user.id, reason="MEMBER_LEFT", actor_id=user.id)
+        notify_unassigned(db, released, who_id=user.id, why="탈퇴해서")
     db.execute(
         update(TeamMember)
         .where(TeamMember.user_id == user.id, TeamMember.left_at.is_(None))

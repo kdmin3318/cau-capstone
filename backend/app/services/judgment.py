@@ -76,6 +76,13 @@ def run_judgment_cycle(now: datetime | None = None, session_factory: Callable[[]
         result.ai_applied = ai_check.process_pending(now, session_factory)
     except Exception:
         logger.exception("AI 재판정 단계 실패 (다음 주기에 다시 시도)")
+    # 중간 점검·미제출 알림·24시간 응답 없음 → 조장 알림
+    try:
+        from app.services.notifications import run_alert_cycle
+
+        run_alert_cycle(now, session_factory)
+    except Exception:
+        logger.exception("알림 단계 실패 (다음 주기에 다시 시도)")
     return result
 
 

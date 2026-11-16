@@ -8,3 +8,5 @@ venv/
 .pytest_cache/
 uploads/
 tests/
+# 프롬프트 실험(시험 문제·실제 문서·결과)은 서비스 실행에 필요 없음. 서비스 프롬프트는 app/services/ai_check.py
+evals/

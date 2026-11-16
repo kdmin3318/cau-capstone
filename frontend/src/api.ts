@@ -1,4 +1,4 @@
-import { demoMode, demoRequest } from "./demoApi"
+import { demoMode, demoRequest, demoBlob } from "./demoApi"
 import { parsePeople } from "./people"
 import type { Project } from "./projectStore"
 
@@ -23,7 +23,7 @@ export async function request(path: string, init: RequestInit = {}): Promise<unk
   if (demoMode) return demoRequest(path, init)
   let response: Response
   try {
-    response = await fetch(base + path, { ...init, credentials: "include", headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}), ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}), ...init.headers } })
+    response = await fetch(base + path, { ...init, credentials: "include", headers: { Accept: "application/json", ...(init.body && !(init.body instanceof FormData) ? { "Content-Type": "application/json" } : {}), ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}), ...init.headers } })
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") throw error
     throw new Error("서버에 연결할 수 없어요. 연결 상태를 확인하고 다시 시도해 주세요.")
@@ -201,11 +201,50 @@ export async function listActivity(projectId: string, before?: string, signal?: 
 }
 // Downloads need the login header, so fetch the file and hand it to the browser as a blob
 export async function downloadFile(path: string, filename: string) {
-  if (demoMode) throw new Error("샘플 화면에서는 내려받을 수 없어요.")
+  let blob:Blob
+  if(demoMode) blob=demoBlob(path)
+  else {
   const response = await fetch(base + path, { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} })
   if (!response.ok) throw new Error(response.status === 404 ? "파일을 찾을 수 없어요. 지워졌을 수 있어요." : "파일을 내려받지 못했어요.")
-  const url = URL.createObjectURL(await response.blob())
+  blob=await response.blob()
+  }
+  const url=URL.createObjectURL(blob)
   const a = document.createElement("a")
   a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove()
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
+
+// ---- Notifications & follow-up (check-in, missed, leader alerts, reassign) ----
+export type NotificationItem = { id: number; type: string; message: string; projectName: string; taskTitle: string | null; canRespond: boolean; response: string | null; read: boolean; createdAt: string; linkPath: string | null }
+function parseNotification(raw: unknown): NotificationItem {
+  const n = raw as Record<string, any>
+  return { id: Number(n.id), type: String(n.type), message: String(n.message ?? ""), projectName: String(n.project?.name ?? ""), taskTitle: n.task?.title ?? null, canRespond: n.can_respond === true, response: n.response ?? null, read: n.read === true, createdAt: String(n.created_at ?? ""), linkPath: typeof n.link_path === "string" ? n.link_path : null }
+}
+export async function listNotifications(signal?: AbortSignal) {
+  if (demoMode) return [] as NotificationItem[]
+  const value = unwrap(await request("/notifications?limit=30", { signal }))
+  return Array.isArray(value) ? value.map(parseNotification) : []
+}
+export async function unreadNotificationCount(signal?: AbortSignal) {
+  if (demoMode) return 0
+  const body = unwrap(await request("/notifications/unread-count", { signal })) as Record<string, unknown>
+  return typeof body?.unread === "number" ? body.unread : 0
+}
+export async function markNotificationRead(id: number) { if (!demoMode) await request(`/notifications/${id}/read`, { method: "POST" }) }
+export async function markAllNotificationsRead() { if (!demoMode) await request("/notifications/read-all", { method: "POST" }) }
+export async function respondNotification(id: number, response: "IN_PROGRESS" | "HELP" | "EXTEND", note?: string, requestedDueDate?: string) {
+  return parseNotification(await request(`/notifications/${id}/respond`, { method: "POST", body: JSON.stringify({ response, note: note || null, requested_due_date: requestedDueDate || null }) }))
+}
+export type AttentionItem = { key: string; kind: string; taskId: number; taskTitle: string; userId: string; userName: string; since: string; flagId: number | null; requestedDueDate: string | null; note: string | null }
+export async function listAttention(projectId: string, signal?: AbortSignal): Promise<AttentionItem[]> {
+  if (demoMode) return []
+  const value = unwrap(await request(`/projects/${encodeURIComponent(projectId)}/attention`, { signal }))
+  return Array.isArray(value) ? value.map(raw => { const a = raw as Record<string, any>; return { key: String(a.key ?? (typeof a.flag_id === "number" ? `FLAG:${a.flag_id}` : "")), kind: String(a.kind), taskId: Number(a.task?.id), taskTitle: String(a.task?.title ?? ""), userId: a.user ? String(a.user.user_id) : "", userName: a.user ? String(a.user.name ?? "") : "", since: String(a.since ?? ""), flagId: typeof a.flag_id === "number" ? a.flag_id : null, requestedDueDate: a.requested_due_date ?? null, note: a.note ?? null } }) : []
+}
+// Works for every banner item (no response, help, extension, no assignee) — PR #22 review
+export async function dismissAttention(projectId: string, key: string) {
+  await request(`/projects/${encodeURIComponent(projectId)}/attention/dismiss`, { method: "POST", body: JSON.stringify({ key }) })
+}
+export async function reassignTask(projectId: string, taskId: number, fromUserId: string, toUserId: string) {
+  await request(`/projects/${encodeURIComponent(projectId)}/tasks/${taskId}/reassign`, { method: "POST", body: JSON.stringify({ from_user_id: Number(fromUserId), to_user_id: Number(toUserId) }) })
 }

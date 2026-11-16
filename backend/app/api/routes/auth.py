@@ -32,7 +32,7 @@ def _token_response(user) -> TokenResponse:
     responses={409: {"description": "EMAIL_TAKEN: 이미 가입된 이메일"}},
 )
 def signup(body: SignupRequest, db: DbSession) -> TokenResponse:
-    user = auth_service.signup(db, email=body.email, password=body.password, name=body.name)
+    user = auth_service.signup(db, email=body.email, password=body.password, name=body.name, llm_consent=body.llm_consent)
     return _token_response(user)
 
 
