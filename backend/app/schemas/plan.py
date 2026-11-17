@@ -211,3 +211,58 @@ class SplitOut(BaseModel):
     note: str
     dropped: int
     remaining_today: int
+
+
+# ---------- 대화 후 계획 수정 초안 (11/17) ----------
+
+class RevisionRequest(RequestModel):
+    request: str = Field(min_length=1, max_length=500, description="바뀐 상황 (예: '중간 발표가 12/4로 당겨졌어')")
+    message_id: int | None = Field(default=None, description="이 채팅 대화를 같이 보고 고치기 (내 대화만)")
+
+
+class RevisionChange(BaseModel):
+    key: str = Field(description="화면 목록 key (c1, c2 …)")
+    op: Literal["add", "update", "delete"]
+    target: Literal["task", "phase"]
+    id: int | None = Field(description="update·delete: 작업 또는 단계 id")
+    before: dict | None = Field(description="update·delete: 지금 값 {title, description, start_date, due_date, criteria, phase_id, status} → '전'")
+    after: dict = Field(description="add·update: 바뀌는 칸만 {title, description, start_date, due_date, criteria, phase_id} → '후'. "
+                        "단계는 due_date가 끝나는 날")
+    reason: str
+
+
+class RevisionDraftOut(BaseModel):
+    draft_id: int = Field(description="초안 (kind=REVISION). 고치면 PUT /plan/drafts/{id}, 반영할 때 같이")
+    draft_version: int
+    changes: list[RevisionChange]
+    note: str
+    remaining_today: int
+
+
+class RevisionApplyChange(RequestModel):
+    op: Literal["add", "update", "delete"]
+    target: Literal["task", "phase"]
+    id: int | None = Field(default=None, description="update·delete에 필요")
+    title: str | None = Field(default=None, max_length=100)
+    description: str | None = Field(default=None, max_length=2000)
+    start_date: date | None = None
+    due_date: date | None = Field(default=None, description="작업 마감 또는 단계 끝나는 날")
+    criteria: list[str] | None = None
+    phase_id: int | None = Field(default=None, description="작업: 넣을 단계")
+    phase_title: str | None = Field(default=None, max_length=80, description="작업: 같이 새로 만드는 단계 이름으로 넣기")
+    owner_ids: list[int] | None = Field(default=None, description="작업 담당. 새 작업에서 비우면 반영하는 사람")
+
+
+class RevisionApplyRequest(RequestModel):
+    changes: list[RevisionApplyChange] = Field(max_length=40)
+    draft_id: int | None = None
+    draft_version: int | None = None
+
+
+class RevisionApplyOut(BaseModel):
+    created_task_ids: list[int]
+    updated_task_ids: list[int]
+    deleted_task_ids: list[int]
+    created_phase_ids: list[int]
+    updated_phase_ids: list[int]
+    deleted_phase_ids: list[int]

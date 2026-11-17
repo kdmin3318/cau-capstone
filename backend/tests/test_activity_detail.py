@@ -6,7 +6,11 @@ import pytest
 
 from app.models import TaskPageRevision
 from app.services import tasks as task_service
-from tests.test_files import _upload, _upload_dir, make_pdf  # noqa: F401  (_upload_dir는 fixture)
+from tests.test_files import (  # noqa: F401  (_upload_dir는 fixture)
+    _upload,
+    _upload_dir,
+    make_pdf,
+)
 from tests.test_records import _new
 from tests.test_tasks import _base, _create, _days
 

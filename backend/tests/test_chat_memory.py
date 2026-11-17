@@ -4,7 +4,13 @@ from sqlalchemy import select
 
 from app.models import TeamMemory
 from app.services import assistant, memory
-from tests.test_assistant import Recorder, _ask, _consent, _url, ai  # noqa: F401  (ai는 fixture)
+from tests.test_assistant import (  # noqa: F401  (ai는 fixture)
+    Recorder,
+    _ask,
+    _consent,
+    _url,
+    ai,
+)
 from tests.test_tasks import _base, _create
 
 

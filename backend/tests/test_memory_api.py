@@ -7,7 +7,13 @@ from sqlalchemy import update
 from app.core.time import now_utc
 from app.models import TeamMemory
 from app.services import memory
-from tests.test_memory import Recorder, _consent, _refresh, _url, ai  # noqa: F401  (ai는 fixture)
+from tests.test_memory import (  # noqa: F401  (ai는 fixture)
+    Recorder,
+    _consent,
+    _refresh,
+    _url,
+    ai,
+)
 from tests.test_records import _new
 
 
@@ -37,7 +43,7 @@ def test_each_line_says_where_it_came_from(client, project, people, ai):  # noqa
     assert {x["text"]: x for x in m["lines"]}["11/27 중간 발표"]["author"]["user_id"] == s.id
 
     # 변경 이력에 기록 제목
-    rev = [r for r in client.get(_url(project, "/revisions"), headers=s.headers).json() if r["source"] == "AI"][0]
+    rev = next(r for r in client.get(_url(project, "/revisions"), headers=s.headers).json() if r["source"] == "AI")
     assert rev["records"][0]["title"] == "중간 발표 피드백" and rev["chat_message_id"] is None
 
 

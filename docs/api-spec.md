@@ -846,6 +846,46 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
 - 담당은 화면에서 골라 `POST tasks`(`phase_id` 포함)로 넣기. AI에 보내는 것: 단계 이름·설명·기간, 덧붙인 말, 그 단계 작업 제목, 프로젝트 소개, 팀 메모 (이름은 팀원N)
 - 하루 횟수는 계획 받기·조건 추천과 같이 셈. 오류는 계획 받기와 같고, 400 `PHASE_REQUIRED` · `PHASE_DATES`, 404 `PHASE_NOT_FOUND`
 
+## 4-8. 대화 후 계획 수정 초안 (11/17, PDF 'AI 계획 수정 초안')
+바뀐 상황을 말하면 AI가 지금 계획(큰 단계·작업)에서 **추가·변경·삭제**할 것을 제안 → 초안으로 저장 → 화면에서 사람이 고친 뒤 한 번에 반영.
+
+### 초안 받기 `POST /projects/{id}/plan/revise` · 아무것도 안 바꿈
+```json
+{"request": "중간 발표가 12/4로 당겨졌어", "message_id": 31}
+```
+`message_id`(선택): 이 채팅 대화를 같이 보고 고치기 (내 대화만, 아니면 404 `MESSAGE_NOT_FOUND`)
+
+응답
+```json
+{"draft_id": 9, "draft_version": 1, "note": "발표가 당겨져서 슬라이드 마감을 앞당겼어요.", "remaining_today": 47,
+ "changes": [
+   {"key": "c1", "op": "update", "target": "task", "id": 12,
+    "before": {"title": "발표 슬라이드", "due_date": "2026-12-10", "start_date": "…", "description": "", "criteria": [], "phase_id": 3, "status": "DRAFTING"},
+    "after": {"due_date": "2026-12-03"}, "reason": "발표가 당겨져서 마감을 앞당겨요."},
+   {"key": "c2", "op": "add", "target": "task", "id": null, "before": null,
+    "after": {"title": "리허설", "description": "…", "start_date": "2026-12-02", "due_date": "2026-12-03", "criteria": ["녹음 링크"], "phase_id": 3},
+    "reason": "…"},
+   {"key": "c3", "op": "delete", "target": "task", "id": 15, "before": {"title": "설문 돌리기", "…": "…"}, "after": {}, "reason": "…"}]}
+```
+- 화면: `before` → `after`로 '전 → 후' (바뀌는 칸만 `after`에). 단계(`target: "phase"`)는 `due_date`가 끝나는 날
+- 서버가 맞추는 것: 없는 작업·단계 번호, 끝난 작업(완료·제출됨) 바꾸기, 바뀌는 게 없는 변경은 버림. 날짜는 오늘 뒤로. 12개까지
+- 초안은 `kind: "REVISION"`으로 저장 (`GET /plan/drafts/current?kind=REVISION`, `PUT /plan/drafts/{id}`로 고친 것 저장)
+- AI에 보내는 것: 단계·작업(이름·담당·상태·기간·단계·조건, 60개), 팀 메모, 고른 대화, 요청 (이름은 팀원N). 하루 횟수는 계획 받기와 같이 셈
+
+### 반영 `POST /projects/{id}/plan/revise/apply` · 한 번에
+```json
+{"draft_id": 9, "draft_version": 2, "changes": [
+  {"op": "update", "target": "task", "id": 12, "due_date": "2026-12-03"},
+  {"op": "add", "target": "phase", "title": "리허설 주간", "start_date": "2026-12-01", "due_date": "2026-12-03"},
+  {"op": "add", "target": "task", "title": "리허설", "due_date": "2026-12-03", "phase_title": "리허설 주간", "owner_ids": [2], "criteria": ["녹음 링크"]},
+  {"op": "delete", "target": "task", "id": 15}]}
+```
+- 칸: `title`, `description`, `start_date`, `due_date`(작업 마감·단계 끝), `criteria`, `phase_id`, `phase_title`(같이 새로 만드는 단계 이름), `owner_ids`(새 작업에서 비우면 반영하는 사람). update는 보낸 칸만 바꿈
+- 순서: 단계 추가 → 단계 바꾸기·지우기 → 작업. **하나라도 틀리면 아무것도 안 바뀜** (422 `errors[].field`에 `changes[i]`)
+- 권한은 평소와 같음: 마감은 조장만(403), 작업 삭제는 조장·만든 사람
+- 응답 `{created_task_ids, updated_task_ids, deleted_task_ids, created_phase_ids, updated_phase_ids, deleted_phase_ids}`
+- `draft_id`를 주면 그 초안은 '반영됨' → 두 번 반영하면 409 `PLAN_ALREADY_APPLIED`
+
 ## 5. 아직 정하지 않은 것 (기본값으로 구현해 둠)
 
 | 항목 | 지금 구현 | 바꾸려면 |
