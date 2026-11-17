@@ -528,7 +528,7 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 ### GET `/api/projects/{id}/assistant` — 채팅 창 열 때
 ```json
 { "available": true, "unavailable_code": null, "unavailable_message": null,
-  "task_count": 10, "subtitle": "팀 작업 10개와 댓글·일정을 보고 답해요", "remaining_today": 30,
+  "task_count": 10, "subtitle": "팀 작업 10개와 댓글·일정·팀 메모를 보고 답해요", "remaining_today": 30,
   "suggestions": ["화면 흐름도 어디까지 됐어?", "다음 주 마감인 작업 뭐 있어?", "최근에 팀에서 정한 거 알려줘"],
   "notice": "작업 내용·댓글·일정은 누구 것이든 답해요 · AI 팀원 확인 피드백은 담당자에게만 보여서 답하지 않아요" }
 ```
@@ -554,6 +554,19 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 ```
 화면: `answer` 문장 → `quote`가 있으면 인용 상자 → `tasks` 카드 → 맨 아래 `sources[].label`을 "출처 · …"로
 
+**팀 메모에 적기 (11/17, Claude Code의 메모리처럼)**: 질문한 팀원이 팀이 새로 정한 것(결정·바뀐 일정·역할)을 말하면 AI가 판단해서 **바로** 팀 메모에 적어요 (승인 단계 없음). 그러면 `answer.memory_update`가 와요
+```json
+"memory_update": { "summary": "팀 메모에 적었어요: 12/4 중간 점검", "lines": ["12/4 중간 점검"], "version": 6, "undone": false }
+```
+- 채팅에 `summary` + **[되돌리기]** (`POST .../assistant/messages/{id}/undo-memory`). `undone: true`면 버튼 숨기기
+- 메모 화면에는 그 줄이 `kind: "CHAT"`, `chat_message_ids: [id]`로, 버전 기록에는 `source: "CHAT"`으로 보여요
+- 메모 규칙 그대로: AI 줄만 바꾸고, **사람 줄과 다르면 덮어쓰지 않고 `(확인 필요)` 줄**을 붙여요. 채팅에서는 지우지 않고, 한 번에 3줄까지
+- 질문만 했으면 `memory_update: null`
+
+### POST `/api/projects/{id}/assistant/messages/{message_id}/undo-memory` — [되돌리기]
+→ `{undone_lines, memory_version}`. 더한 줄은 빼고, 바꾼 줄은 원래 글로 (출처도 원래대로). **그사이 팀원이 고친 줄은 그대로** 둬요 (사람이 고친 게 이김). 버전 기록에 `REVERT`. 팀원 누구나.
+404 `MEMORY_UPDATE_NOT_FOUND` (그 대화에서 적은 게 없음) · 409 `MEMORY_UNDO_NOTHING` (이미 되돌렸거나 사람이 다 고침)
+
 에러: 403 `ASSISTANT_CONSENT_REQUIRED`, 429 `ASSISTANT_DAILY_LIMIT`(한 사람·한 프로젝트 하루 30번, `ASSISTANT_DAILY_LIMIT`), 502 `ASSISTANT_FAILED`(AI 호출 실패, 횟수 안 깎임), 503 `ASSISTANT_AI_OFF`, 422(빈 질문)
 
 ### GET `/api/projects/{id}/assistant/messages?limit=20` — 내 대화 기록
@@ -565,7 +578,9 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 - 외부 AI 전송에 **동의한 사람의 글만** 보냄: 작업 본문은 담당자 모두 동의, 댓글은 쓴 사람 동의. 나머지는 "(내용 비공개)"로. 작업 이름·담당·일정은 팀 공용 정보라 보냄
 - 팀원 이름은 '팀원1'처럼 바꿔 보내고 답에서 되돌림. 이메일·전화번호·학번은 가림
 - AI 확인 결과(피드백)는 담당자에게만 보이는 정보라 **보내지 않음**
-- 같은 사람의 지난 질문 3개를 함께 보내서 "그럼 출처는?" 같은 이어서 묻기가 됨
+- 같은 사람의 지난 대화를 **최근 10개(3,000자까지)** 함께 보내서 "그럼 출처는?" 같은 이어서 묻기가 됨 (11/17: 3개 → 10개)
+- **빠르게 (11/17)**: 팀 기록이 8,000자를 넘으면 서버가 질문으로 검색해서(BM25, PR #34 실험의 '서버 검색') 관련 작업 본문·댓글만 보내요. 작업 이름·담당·일정 한 줄과 팀 메모는 항상 보내서 일정 질문은 그대로 돼요
+- 답에 섞여 나오던 `[T3]` 같은 번호·`` ` `` 기호, 인용의 `` ` ``·따옴표는 서버가 빼요. "관련 작업" 대신 작업 이름으로 말하게 함
 - 키 없이 화면 붙일 때: `LLM_PROVIDER=fake` → 질문 낱말이 겹치는 댓글·본문을 인용해서 답함
 
 ---

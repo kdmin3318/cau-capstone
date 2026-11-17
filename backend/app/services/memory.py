@@ -559,10 +559,76 @@ def line_sources(db: Session, m: TeamMemory) -> list[dict]:
         records = [s for s in (src or []) if isinstance(s, int)]
         chats = [int(s.split(":", 1)[1]) for s in (src or []) if isinstance(s, str) and s.startswith("chat:")]
         if src is not None:
-            kind, author = ("RECORD" if records or not chats else "CHAT"), None
+            kind, author = ("CHAT" if chats else "RECORD"), None  # 채팅에서 고친 줄이면 채팅이 최신 출처
         else:
             r = intro.get(key)
             kind, author = "HUMAN", (r.edited_by if r is not None and r.source in ("HUMAN", "REVERT") else None)
         out.append({"index": i, "text": key, "section": section, "kind": kind, "record_ids": records,
                     "chat_message_ids": chats, "author_id": author, "needs_check": key.startswith(CHECK_MARK.strip())})
     return out
+
+
+# ---------- 채팅 중 AI 팀원이 메모에 쓰기 (11/16 회의: Claude Code의 메모리처럼) ----------
+
+CHAT_MAX_EDITS = 3
+
+
+def write_from_chat(db: Session, team_id: int, message_id: int, edits: list, *, by: int) -> dict | None:
+    """채팅 답과 함께 AI가 준 메모 수정을 바로 적용 (승인 단계 없음). 같은 트랜잭션, commit은 부른 쪽.
+
+    지금 메모 규칙 그대로: AI 줄만 바꾸고, 사람 줄과 다르면 '(확인 필요)' 줄을 붙임. 지우기는 채팅에서 안 함.
+    줄의 출처는 'chat:메시지id' → 메모 화면에 '채팅에서', 채팅에는 '팀 메모에 적었어요' + [되돌리기]."""
+    edits = [e for e in (edits or []) if isinstance(e, dict) and e.get("op") in ("add", "replace")][:CHAT_MAX_EDITS]
+    if not edits:
+        return None
+    src = f"chat:{message_id}"
+    m = get_or_create(db, team_id, lock=True)
+    before_body, before_ai = m.body, dict(m.ai_lines or {})
+    new_body, n, ai_lines = apply_edits(m.body, edits, m.ai_lines, [src])
+    if n == 0 or new_body == m.body:
+        return None
+    before = {_bare(x) for x in before_body.split("\n") if _bare(x)}
+    after = {_bare(x) for x in new_body.split("\n") if _bare(x)}
+    added = [k for k in (_bare(x) for x in new_body.split("\n")) if k and k not in before]
+    removed = before - after
+    pairs = []  # (새 줄, 원래 줄, 원래 줄의 출처) — 되돌리기용
+    for e in edits:
+        if e.get("op") == "replace":
+            old, new = _bare(str(e.get("old") or "")), _clean_text(e.get("text"))
+            if old in removed and new in added:
+                pairs.append({"text": new, "old": old, "old_sources": before_ai.get(old)})
+    summary = "팀 메모에 적었어요: " + ", ".join(added)[:120]
+    _bump(db, m, new_body, source="CHAT", by=None, summary=summary, record_ids=[src], ai_lines=ai_lines)
+    db.flush()
+    return {"lines": added, "replaced": pairs, "version": m.version, "summary": summary, "undone": False}
+
+
+def undo_chat(db: Session, ctx: ProjectContext, message_id: int, info: dict) -> tuple[TeamMemory, list[str]]:
+    """채팅에서 적은 줄 되돌리기. 그 뒤 사람이 고친 줄은 그대로 둠 (사람이 고친 게 이긴다).
+    commit은 부른 쪽."""
+    src = f"chat:{message_id}"
+    m = get_or_create(db, ctx.team.id, lock=True)
+    ai = {k: list(v) for k, v in (m.ai_lines or {}).items()}
+    lines = m.body.split("\n")
+    replaced = {p["text"]: p for p in info.get("replaced") or []}
+    undone: list[str] = []
+    out: list[str] = []
+    for x in lines:
+        key = _bare(x)
+        if key and not x.lstrip().startswith("#") and key in (info.get("lines") or []) and src in (ai.get(key) or []):
+            ai.pop(key, None)
+            undone.append(key)
+            p = replaced.get(key)
+            if p:  # 바꾼 줄은 원래 글로
+                prefix = re.match(r"^\s*(?:[-*+]|\d+\.)\s+", x)
+                out.append((prefix.group(0) if prefix else "- ") + p["old"])
+                if p.get("old_sources"):
+                    ai[p["old"]] = list(p["old_sources"])
+            continue  # 더한 줄은 뺌
+        out.append(x)
+    if not undone:
+        raise AppError(409, "MEMORY_UNDO_NOTHING", "되돌릴 줄이 없어요. 그사이 팀원이 그 줄을 고쳤거나 이미 되돌렸어요.")
+    _bump(db, m, "\n".join(out), source="REVERT", by=ctx.member.user_id,
+          summary=f"채팅에서 적은 줄 {len(undone)}개를 되돌렸어요", record_ids=[src], ai_lines=ai)
+    db.flush()
+    return m, undone
