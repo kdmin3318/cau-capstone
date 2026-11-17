@@ -35,6 +35,10 @@ def read_me(user: CurrentUser, db: DbSession) -> UserOut:
 def set_llm_consent(body: LlmConsentRequest, user: CurrentUser, db: DbSession) -> UserOut:
     db_user = db.merge(user)
     db_user.llm_consent_at = now_utc() if body.agree else None
+    if body.agree:  # 동의 안 해서 팀 메모가 건너뛴 내 기록은 다시 읽게 (11/16 회의)
+        from app.services.memory import requeue_after_consent
+
+        requeue_after_consent(db, db_user.id)
     db.commit()
     db.refresh(db_user)
     return UserOut.of(db_user)

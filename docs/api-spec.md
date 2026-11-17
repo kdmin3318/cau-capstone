@@ -650,26 +650,54 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
 - **'지금 반영'을 누르면 AI가 고침**: 새 기록(4-4)을 읽고 메모를 고쳐요. **자동으로는 안 고쳐요** (11/15 회의: 1분 주기 자동 반영은 배포 때 호출이 많아서 뺌)
   - 문서를 통째로 다시 쓰지 않고 **줄 단위로만** (추가·바꾸기·지우기). 지우기는 한 번에 3줄까지
   - **사람이 고친 게 이겨요** (동민 #32 리뷰): AI는 **자기가 넣고 아직 사람이 손대지 않은 줄만** 바꾸거나 지워요. 사람이 쓴(또는 고친) 줄과 내용이 다르면 그 줄은 두고 바로 아래에 `- (확인 필요) 새 내용` 줄을 붙여요. 사람 줄은 지우지 않아요
-  - **기록을 지우면** 그 기록에서만 나온 AI 줄도 메모에서 빠져요 (버전 기록에 "지운 기록 'x'에서 나온 줄 N개를 뺐어요"). 다른 기록에서도 나온 줄, 사람이 손댄 줄은 남아요
+  - **기록을 지우면** 그 기록에서만 나온 AI 줄도 메모에서 빠져요 (버전 기록에 "지운 기록 'x'에서 나온 줄 N개를 뺐어요"). 다른 기록에서도 나온 줄, 사람이 손댄 줄은 남아요. 한 번에 여러 기록을 읽어도 AI가 줄마다 근거 기록을 적어서, 그 줄의 근거 기록만 출처로 남아요 (11/17)
   - 잡담·감정·정하지 않은 의견은 안 넣음. 일정이 바뀌면 그 줄을 바꿈 (예: 11/20 → 11/27)
   - 보내는 기록: **쓴 사람과 마지막으로 고친 사람이 모두 외부 AI 전송에 동의한 기록만**. 이름은 '팀원N'으로 바꿔 보내고 되돌림, 이메일·전화·학번 가림
+  - 동의가 없어서 건너뛴 기록은 기억해 뒀다가, **그 사람이 나중에 동의하면 다시 읽어요** (`ai_pending: true`가 됨, 11/17)
   - 안 읽은 기록은 **오래된 것부터** 한 번에 20개·16,000자까지 읽고, '지금 반영' 한 번에 3번까지 이어서 읽어요. 그래도 남으면 `ai_pending: true`
 
 | 요청 | 설명 |
 |---|---|
-| GET `/api/projects/{id}/memory` | `{body, version, updated_by, updated_at, ai_pending, ai_available}`. `updated_by: null` = AI 팀원이 고침. `ai_pending: true`면 "새 기록이 있어요 · 지금 반영" 버튼 |
+| GET `/api/projects/{id}/memory` | `{body, version, updated_by, updated_at, ai_pending, ai_available, lines, pending, refresh}`. `updated_by: null` = AI 팀원이 고침. `ai_pending: true`면 "새 기록이 있어요 · 지금 반영" 버튼. 아래 11/17 칸 참고 |
 | PUT `/api/projects/{id}/memory` | 저장 `{body, base_version}` (10,000자까지). 바뀌었을 때만 version +1. 그사이 다른 사람·AI가 고쳤으면 409 `VERSION_CONFLICT` |
 | GET `/api/projects/{id}/memory/revisions?limit=30` | 버전 기록 (최신부터) `{version, source, edited_by, summary, record_ids, created_at}` |
 | GET `/api/projects/{id}/memory/revisions/{version}` | 그 버전 전체 글 (되돌리기 전에 보기) |
 | POST `/api/projects/{id}/memory/revert` | `{version, base_version}` → 그 글로 **새 버전**을 만듦 (기록은 안 지워짐) |
-| POST `/api/projects/{id}/memory/refresh` | **지금 반영**. 안 읽은 기록이 없으면 `changed: false` · 502 `MEMORY_AI_FAILED`(다시 누르면 됨) · 503 `MEMORY_AI_OFF` |
+| POST `/api/projects/{id}/memory/refresh` | **지금 반영**. 메모 전체(GET과 같은 모양) + `changed`를 돌려줘서 **새로고침 없이** 화면을 바꾸면 돼요. 안 읽은 기록이 없으면 `changed: false` · 409 `MEMORY_REFRESHING`(다른 팀원이 누른 반영을 읽는 중) · 502 `MEMORY_AI_FAILED`(다시 누르면 됨) · 503 `MEMORY_AI_OFF` |
 
-버전 기록 한 줄
+### 새 메모 화면용 (11/17 인준)
+
+**줄별 출처 `lines`** — 내용 줄마다 (제목·빈 줄 제외)
+```json
+{ "index": 6, "text": "교수님: 표본 30명 이상", "section": "피드백", "kind": "RECORD",
+  "records": [{ "id": 12, "title": "중간 발표 피드백", "kind": "FEEDBACK", "deleted": false }],
+  "chat_message_ids": [], "author": null, "needs_check": false }
+```
+- `kind`: `RECORD` 기록에서 (`records`를 눌러 `/records/:id`로) · `CHAT` 채팅에서 (`chat_message_ids`) · `HUMAN` 사람이 씀 (`author`, 모르면 null)
+- `index`는 `body`를 줄바꿈으로 나눈 몇 번째 줄인지 (0부터). `needs_check`는 '(확인 필요)' 줄
+- 사람 줄의 작성자는 버전 기록으로 찾아요: 그 줄이 처음 나타나서 지금까지 계속 남아 있는 버전을 쓴 사람. 사람이 AI 줄을 고치면 그때부터 그 사람 줄
+
+**읽을 기록 `pending`** — '지금 반영' 누르기 전·읽는 중 문구
+```json
+{ "count": 2, "records": [{ "id": 12, "title": "1차 회의", "kind": "MEETING", "deleted": false }],
+  "waiting_consent": 1, "estimated_seconds": 18 }
+```
+- "새 기록 {count}개를 읽는 중이에요 ({estimated_seconds}초쯤 걸려요)" + `records`는 펼쳐서 보기 (오래된 것부터 앞 50개)
+- `estimated_seconds`: 최근 메모 반영 AI 호출 평균(`ai_calls`) × 읽을 묶음 수(20개씩, 최대 3번). 기록이 없으면 묶음당 15초
+- `waiting_consent`: 쓴 사람이 동의하지 않아서 못 읽는 기록 수 (동의하면 다시 읽음)
+
+**반영 상태 `refresh`** — `{status, started_at, finished_at}`
+- `RUNNING`: 누군가 누른 '지금 반영'을 AI가 읽는 중 → 메모 흐리게, 몇 초마다 GET. 다른 팀원 화면·새로고침한 화면에도 보여요
+- `DONE` / `FAILED`: 마지막 반영 결과 · `IDLE`: 아직 안 눌렀음
+- 3분 넘게 `RUNNING`이면 서버가 중간에 멈춘 것으로 보고 `FAILED`로 보여 주고, 다시 누를 수 있어요
+
+### 버전 기록 (변경 이력)
 ```json
 { "version": 5, "source": "AI", "edited_by": null, "summary": "중간 발표 날짜를 11/27로 바꿈",
-  "record_ids": [12], "created_at": "…" }
+  "record_ids": [12], "records": [{ "id": 12, "title": "중간 발표 피드백", "kind": "FEEDBACK", "deleted": false }],
+  "chat_message_id": null, "created_at": "…" }
 ```
-- `source`: `INIT` 처음 · `HUMAN` 사람 (`summary`는 "2줄 추가, 1줄 지움") · `AI` AI 팀원 (`record_ids`로 읽은 기록 링크) · `REVERT` 되돌림
+- `source`: `INIT` 처음 · `HUMAN` 사람 (`summary`는 "2줄 추가, 1줄 지움") · `AI` AI 팀원 (`records`로 읽은 기록 링크) · `REVERT` 되돌림 · `CHAT` 채팅 중 AI 팀원이 고침 (`chat_message_id`)
 - 키 없이 화면 붙일 때 `LLM_PROVIDER=fake`: 기록 줄에 날짜+마감·발표면 일정, '하기로·정했'면 정한 것, 피드백 기록이면 피드백에 넣음
 
 ---
