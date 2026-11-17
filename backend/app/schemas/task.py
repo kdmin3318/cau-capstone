@@ -279,3 +279,19 @@ class CommentOut(BaseModel):
     edited_at: datetime | None = Field(description="고친 시각. 있으면 '(수정됨)' 표시")
     can_edit: bool = Field(description="내가 고칠 수 있는지 (쓴 사람만)")
     can_delete: bool = Field(description="내가 지울 수 있는지 (쓴 사람, 조장)")
+
+
+class PageRevisionSummary(BaseModel):
+    """본문 버전 (11/17). 같은 사람이 10분 안에 이어서 저장한 건 한 버전."""
+
+    id: int
+    version: int = Field(description="이 버전을 마지막으로 저장했을 때의 본문 version")
+    summary: str = Field(description="'3줄 추가, 1줄 지움'")
+    edited_by: PersonRef
+    started_at: datetime
+    saved_at: datetime
+
+
+class PageRevisionOut(PageRevisionSummary):
+    content: str = Field(description="이 버전의 본문")
+    previous: str = Field(description="이 버전 직전 본문 (바뀐 곳 표시용)")

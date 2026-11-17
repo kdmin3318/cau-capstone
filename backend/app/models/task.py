@@ -168,6 +168,23 @@ class TaskPage(Base):
     )
 
 
+class TaskPageRevision(Base):
+    """본문 버전 (11/17). 같은 사람이 10분 안에 이어서 자동 저장하면 한 줄로 합침 (previous는 합치기 전 처음 글)."""
+
+    __tablename__ = "task_page_revisions"
+    __table_args__ = (Index("ix_task_page_revisions_task_time", "task_id", "saved_at"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    task_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False)
+    page_version: Mapped[int] = mapped_column(Integer, nullable=False)  # 이 버전을 마지막으로 저장했을 때 page.version
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    previous: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    summary: Mapped[str] = mapped_column(String(100), nullable=False, server_default="")
+    edited_by: Mapped[int] = _user_fk()
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    saved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class Attachment(Base):
     __tablename__ = "attachments"
     __table_args__ = (
@@ -202,6 +219,7 @@ class Attachment(Base):
     extract_note: Mapped[str | None] = mapped_column(String(200))
     created_at: Mapped[datetime] = _created_at()
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
 
 
 class Submission(Base):
@@ -316,3 +334,4 @@ class TaskComment(Base):
     created_at: Mapped[datetime] = _created_at()
     edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))

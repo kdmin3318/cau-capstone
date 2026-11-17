@@ -138,13 +138,17 @@ class TeamFileOut(BaseModel):
 
 class ActivityOut(BaseModel):
     type: str = Field(
-        description="TASK_CREATED · STATUS_CHANGED · TASK_EDITED · TASK_DELETED · COMMENT_ADDED · "
-        "FILE_UPLOADED · LINK_ADDED · MEMBER_JOINED · MEMBER_LEFT"
+        description="TASK_CREATED · STATUS_CHANGED · TASK_EDITED · TASK_DELETED · BODY_EDITED · "
+        "COMMENT_ADDED · COMMENT_EDITED · COMMENT_DELETED · FILE_UPLOADED · FILE_DELETED · LINK_ADDED · LINK_DELETED · "
+        "MEMBER_JOINED · MEMBER_LEFT"
     )
     at: datetime
     actor: PersonBrief | None = Field(description="한 사람. 마감 자동 판정처럼 시스템이 했으면 null")
     task: TaskBrief | None
     detail: dict = Field(
-        description="STATUS_CHANGED: {from,to,reason} · TASK_EDITED: {field} · COMMENT_ADDED: {preview} · "
-        "FILE_UPLOADED: {name} · LINK_ADDED: {url}"
+        description="STATUS_CHANGED: {from,to,reason} · "
+        "TASK_EDITED: {field, key, from, to} (ASSIGNEES면 from_people·to_people 이름까지, DUE_AT은 한국 날짜) · "
+        "BODY_EDITED: {revision_id, version, summary} → 본문 버전 보기 · "
+        "COMMENT_ADDED: {comment_id, preview, deleted} · COMMENT_EDITED: {comment_id, preview} · COMMENT_DELETED: {comment_id} · "
+        "FILE_UPLOADED: {name, file_id} · FILE_DELETED: {name} · LINK_ADDED: {url, title} · LINK_DELETED: {url}"
     )
