@@ -55,6 +55,16 @@ def cost_usd(usage: Usage | None) -> Decimal | None:
     return Decimal(str(round(dollars, 6)))
 
 
+def timeout_for(feature: str) -> tuple[int, int]:
+    """(기다리는 초, 시간 초과 때 바로 다시 해 볼 횟수). 판정은 1분 주기 재판정이 있어서 바로 다시 안 함."""
+    s = get_settings()
+    if feature in ("JUDGE", "PREVIEW"):
+        return s.LLM_TIMEOUT_SECONDS, 0
+    if feature in ("ASK", "CRITERIA"):
+        return s.LLM_TIMEOUT_CHAT_SECONDS, 1
+    return s.LLM_TIMEOUT_LONG_SECONDS, 1  # MEMORY · PLAN · OUTPUT: 보내는 글이 길어서
+
+
 class LoggedClient:
     """LlmClient와 똑같이 쓰고, 부를 때마다 ai_calls에 한 줄 남김."""
 
@@ -66,6 +76,11 @@ class LoggedClient:
         self.team_id = team_id
         self.user_id = user_id
         self._session_factory = session_factory
+        # 기능마다 기다리는 시간 (11/17). get_client()가 부를 때마다 새 클라이언트라 바꿔도 다른 요청에 안 번짐
+        if hasattr(inner, "_timeout"):
+            inner._timeout, retries = timeout_for(feature)
+            if hasattr(inner, "_timeout_retries"):
+                inner._timeout_retries = retries
 
     @property
     def model(self) -> str:

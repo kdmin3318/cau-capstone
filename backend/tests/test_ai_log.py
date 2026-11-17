@@ -158,3 +158,38 @@ def test_summary_by_feature_and_version(db, clock):
     assert rows["v1"]["avg_s"] == pytest.approx(1.25)
     assert rows["v2"]["calls"] == 2 and rows["v2"]["fail_rate"] == 0.5
     assert failures(db) == [("ASK", "HTTP_503", 1)]
+
+
+# ---------- 기능별 기다리는 시간 (11/17) ----------
+
+def test_timeout_per_feature(settings):
+    g = GeminiClient(gemini_settings())
+    assert (ai_log.logged(g, feature="JUDGE", prompt_version="v").inner._timeout, g._timeout_retries) == (10, 0)
+    for feature, sec in (("ASK", 20), ("CRITERIA", 20), ("MEMORY", 40), ("PLAN", 40), ("OUTPUT", 40)):
+        g = GeminiClient(gemini_settings())
+        ai_log.logged(g, feature=feature, prompt_version="v")
+        assert (g._timeout, g._timeout_retries) == (sec, 1), feature
+    ai_log.logged(Fake(), feature="ASK", prompt_version="v")  # 기다리는 시간이 없는 가짜도 그대로
+
+
+def test_gemini_retries_once_on_timeout(monkeypatch):
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(kwargs["timeout"])
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("slow")
+        return _resp(200, ok_body())
+
+    monkeypatch.setattr(llm_client.httpx, "post", post)
+    g = GeminiClient(gemini_settings())
+    ai_log.logged(g, feature="ASK", prompt_version="v")
+    assert g.chat_json("s", "u", schema={}).attempts == 2 and calls == [20, 20]
+
+    calls.clear()
+    monkeypatch.setattr(llm_client.httpx, "post", lambda url, **kw: (calls.append(1), (_ for _ in ()).throw(httpx.ReadTimeout("x")))[1])
+    g = GeminiClient(gemini_settings())
+    ai_log.logged(g, feature="JUDGE", prompt_version="v")  # 판정은 바로 다시 안 함
+    with pytest.raises(LlmError) as e:
+        g.complete_json("s", "u", criteria=[], content="")
+    assert len(calls) == 1 and e.value.attempts == 1 and ai_log.error_kind(str(e.value)) == "TIMEOUT"

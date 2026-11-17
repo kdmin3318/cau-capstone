@@ -386,6 +386,9 @@ def summarize(rows):
             "seconds": sum(r["seconds"] for r in rs) / len(rs),
             "chars": sum(r["chars"] for r in rs) / len(rs),
             "errors": sum(bool(r["error"]) for r in rs),
+            # 지어내기: 자료에 없는 질문(unknown)에 모른다고 안 하고 뭔가 답한 비율. 목표 0% (evals/metrics.md)
+            "made_up": (sum(not r["correct"] for r in rs if r["category"] == "unknown")
+                        / max(1, sum(r["category"] == "unknown" for r in rs))),
             "by_category": {k: f"{sum(v)}/{len(v)}" for k, v in cats.items()},
         }
     return out
@@ -472,9 +475,10 @@ def main(argv=None) -> int:
         print()
 
     summ = summarize(rows)
-    print(f"\n{'방식':<28}{'정확도':>6}{'근거 찾음':>9}{'호출':>6}{'시간(초)':>9}{'글자':>9}")
+    print(f"\n{'방식':<28}{'정확도':>6}{'근거 찾음':>9}{'지어냄':>7}{'호출':>6}{'시간(초)':>9}{'글자':>9}")
     for m, s in summ.items():
-        print(f"{m} {METHOD_NAMES[m]:<26}{_pct(s['accuracy']):>6}{_pct(s['evidence']):>9}{s['calls']:>6.2f}{s['seconds']:>9.1f}{s['chars']:>9,.0f}"
+        print(f"{m} {METHOD_NAMES[m]:<26}{_pct(s['accuracy']):>6}{_pct(s['evidence']):>9}{_pct(s['made_up']):>7}"
+              f"{s['calls']:>6.2f}{s['seconds']:>9.1f}{s['chars']:>9,.0f}"
               + (f"  실패 {s['errors']}" if s["errors"] else ""))
     print("\n유형별 정확도")
     cats = list(dict.fromkeys(q["category"] for q in questions))

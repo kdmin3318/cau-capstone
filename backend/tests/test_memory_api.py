@@ -88,7 +88,7 @@ def test_refresh_status_running_done_failed(client, project, people, ai, db):  #
     assert res.status_code == 409 and res.json()["code"] == "MEMORY_REFRESHING"
     # 서버가 중간에 멈춰서 오래된 RUNNING은 실패로 보이고, 다시 누를 수 있음
     db.execute(update(TeamMemory).where(TeamMemory.team_id == project["id"])
-               .values(refresh_started_at=now_utc() - timedelta(minutes=5)))
+               .values(refresh_started_at=now_utc() - timedelta(minutes=7)))
     db.commit()
     assert client.get(_url(project), headers=s.headers).json()["refresh"]["status"] == "FAILED"
     ai(Recorder())
