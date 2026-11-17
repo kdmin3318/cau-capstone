@@ -212,8 +212,15 @@ def summarize(scenarios: list[dict], runs: list[list[dict]]) -> dict:
         for v in per_item_verdicts:
             stable_total += 1
             stable += len(v) <= 1
+    def rate(exp: str, got: str) -> float:
+        n = sum(v for (e, _), v in confusion.items() if e == exp)
+        return round(confusion[(exp, got)] / n, 4) if n else 0
+
     return {
         "item_accuracy": round(correct / total, 4) if total else 0,
+        # 억울한 미충족: 사람은 충족인데 AI가 미충족 (가장 해로움, 목표 5% 이하) / 놓친 미충족: 사람은 미충족인데 AI가 충족
+        "unfair_not_met": rate("MET", "NOT_MET"),
+        "missed_not_met": rate("NOT_MET", "MET"),
         "scenario_accuracy": round(sc_correct / sc_total, 4) if sc_total else 0,
         "consistency": round(stable / stable_total, 4) if stable_total else 0,
         "judged_items": total,
@@ -359,6 +366,8 @@ def main(argv=None) -> int:
         f"항목 일치도      {summary['item_accuracy']:.0%}   (목표 80%, PRD 3장 · 답을 받은 {summary['judged_items']}개 항목 기준)"
     )
     print(f"문제 단위 정답률 {summary['scenario_accuracy']:.0%}")
+    print(f"억울한 미충족    {summary['unfair_not_met']:.0%}   (사람은 충족인데 AI가 미충족, 목표 5% 이하)")
+    print(f"놓친 미충족      {summary['missed_not_met']:.0%}   (사람은 미충족인데 AI가 충족, 목표 10% 이하)")
     print(f"일관성           {summary['consistency']:.0%}   (같은 문제를 여러 번 돌려 결과가 같은 비율)")
     print(
         f"호출 실패        {summary['errors']}번 ({summary['failure_rate']:.0%}, 일치도 계산에서 뺌) · "

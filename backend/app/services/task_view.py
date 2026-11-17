@@ -66,6 +66,9 @@ def summaries(db: Session, tasks: list[Task]) -> list[TaskSummary]:
     flags = _flags(db, ids)
     creators = _people(db, {t.created_by for t in tasks})
     comment_counts = comments.counts(db, ids)
+    from app.services import ai_deliverable
+
+    ai = ai_deliverable.enrich(db, {t.id: t.ai_assignment for t in tasks if t.ai_assignment})
     return [
         TaskSummary(
             id=t.id,
@@ -81,6 +84,7 @@ def summaries(db: Session, tasks: list[Task]) -> list[TaskSummary]:
             last_submitted_at=t.last_submitted_at,
             comment_count=comment_counts.get(t.id, 0),
             phase_id=t.phase_id,
+            ai_assignment=ai.get(t.id),
         )
         for t in tasks
     ]

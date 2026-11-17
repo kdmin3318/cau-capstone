@@ -24,7 +24,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
 
-FEATURES = ("ASK", "PLAN", "CRITERIA", "MEMORY", "JUDGE", "PREVIEW")
+FEATURES = ("ASK", "PLAN", "CRITERIA", "MEMORY", "JUDGE", "PREVIEW", "OUTPUT")
 
 
 class AiCall(Base):
@@ -37,7 +37,8 @@ class AiCall(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
-    # ASK: 채팅 / PLAN: 첫 계획 / CRITERIA: 완료 조건 추천·점검 / MEMORY: 팀 메모 반영 / JUDGE·PREVIEW: 완료 조건 확인
+    # ASK: 채팅 / PLAN: 첫 계획 / CRITERIA: 완료 조건 추천·점검 / MEMORY: AI 팀원 기억 반영 / JUDGE·PREVIEW: 완료 조건 확인
+    # OUTPUT: AI 팀원 결과물(보고서·PPT)
     feature: Mapped[str] = mapped_column(String(10), nullable=False)
     team_id: Mapped[int | None] = mapped_column(BigInteger)
     user_id: Mapped[int | None] = mapped_column(BigInteger)  # 누른 사람. 1분 주기 판정처럼 사람이 없으면 null

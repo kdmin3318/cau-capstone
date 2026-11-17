@@ -215,6 +215,20 @@ LLM_PRICE_OUTPUT_PER_MTOK=0.40
 **시스템 프롬프트를 고치면 그 파일의 `PROMPT_VERSION`을 꼭 올려 주세요** (`assistant.py`, `plan_ai.py`, `criteria_ai.py`, `memory.py`, `ai_check.py`).
 그래야 버전끼리 속도·실패·비용을 나눠 볼 수 있어요. 기록 저장이 실패해도 AI 기능은 그대로 동작합니다 (경고 로그만 남음).
 
+## AI 기능별 평가 지표
+
+기능마다 무엇을 재고 목표가 얼마인지는 [`evals/metrics.md`](evals/metrics.md). 실제 사용 기록에서 바로 뽑히는 지표는:
+
+```bash
+python -m app.scripts.ai_metrics --days 30   # 판정 판단 불가·인용 확인율, 초안 반영률, 채팅 기억 되돌림률, 결과물 출처율 …
+```
+
+판정 시험(`python -m evals.run_eval`)은 '억울한 미충족률'(사람은 충족인데 AI가 미충족)도 같이 보여 줘요.
+
+## 알림 흐름 끝까지 확인 (빈 DB 전용)
+
+중간 점검 → 미제출 → 24시간 응답 없음 → 조장 알림이 **진짜 서버의 1분 주기 루프**로 가는지 확인하는 스크립트: [`e2e/alerts.py`](e2e/alerts.py) (실행 방법은 파일 맨 위). 11/17 결과 모두 통과.
+
 ## 첨부 파일
 
 올린 파일은 `backend/uploads/`(`UPLOAD_DIR`)에 무작위 이름으로 저장됩니다 (커밋되지 않음).

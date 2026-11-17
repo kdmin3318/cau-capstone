@@ -66,3 +66,28 @@ class PlanDraft(Base):
     applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AiDeliverable(Base):
+    """AI 팀원이 만든 결과물 (11/17). 형식(REPORT 보고서 / PPT 발표 초안)마다 버전이 쌓임.
+    content: REPORT {title, summary, sections:[{heading, body, sources}]} / PPT {title, slides:[{title, bullets, note, sources}]}"""
+
+    __tablename__ = "ai_deliverables"
+    __table_args__ = (
+        CheckConstraint("format IN ('REPORT', 'PPT')", name="ck_ai_deliverables_format"),
+        CheckConstraint("status IN ('DONE', 'FAILED')", name="ck_ai_deliverables_status"),
+        Index("ix_ai_deliverables_task", "task_id", "format", "version"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    task_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False)
+    format: Mapped[str] = mapped_column(String(10), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False)
+    content: Mapped[dict | None] = mapped_column(JSONB)
+    source_keys: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    skipped: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")  # 동의가 없어서 뺀 자료
+    model: Mapped[str | None] = mapped_column(String(80))
+    error: Mapped[str | None] = mapped_column(String(200))
+    created_by: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

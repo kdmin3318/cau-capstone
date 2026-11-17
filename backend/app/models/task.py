@@ -94,6 +94,9 @@ class Task(Base):
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     # 속한 큰 단계 (11/17). 단계를 지우면 작업은 남고 여기만 비움
     phase_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("project_phases.id", ondelete="SET NULL"))
+    # AI 팀원이 맡은 작업 (11/17): {formats: ["보고서","PPT"], instructions, sources: [{kind, id, title}]}.
+    # 사람 담당자가 없어서 마감 판정·중간 점검·'담당자 없음' 목록에서 빠짐
+    ai_assignment: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))  # 없으면 JSON null이 아니라 진짜 NULL
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="NOT_STARTED")
     last_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # 마감 판정을 끝낸 시각. 비어 있으면 아직 판정 전 (두 번 판정하지 않음)

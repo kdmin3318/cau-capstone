@@ -309,6 +309,8 @@ class FakeClient:
             return LlmReply(_fake_split(user), self.model)
         if "changes" in schema.get("properties", {}):
             return LlmReply(_fake_revise(user), self.model)
+        if "sections" in schema.get("properties", {}) or "slides" in schema.get("properties", {}):
+            return LlmReply(_fake_deliverable(user, "slides" in schema["properties"]), self.model)
         return self._fake_answer(user)
 
     def _fake_answer(self, user: str) -> LlmReply:
@@ -422,6 +424,17 @@ def _fake_revise(user: str) -> dict:
                     "start_date": base.isoformat(), "due_date": (base + timedelta(days=2)).isoformat(),
                     "criteria": ["점검 회의록"], "phase": "", "reason": "가짜 AI 예시예요."})
     return {"changes": changes, "note": "가짜 AI 예시예요."}
+
+
+def _fake_deliverable(user: str, ppt: bool) -> dict:
+    """AI 팀원 결과물 가짜 답: 자료([S1] …)마다 절이나 슬라이드 하나."""
+    found = re.findall(r"^\[(S\d+)\] (?:작업|파일): (.+)$", user, re.MULTILINE)
+    if ppt:
+        return {"title": "가짜 AI 발표 초안", "slides": [
+            {"title": t, "bullets": ["가짜 AI 예시예요.", "자료 내용을 요약해요."], "note": "가짜 발표 대본입니다.", "sources": [k]}
+            for k, t in found]}
+    return {"title": "가짜 AI 보고서", "summary": "가짜 AI 예시예요.", "sections": [
+        {"heading": t, "body": "가짜 AI 예시예요.\n\n자료 내용을 정리해요.", "sources": [k]} for k, t in found]}
 
 
 def get_client() -> LlmClient | None:

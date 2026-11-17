@@ -175,7 +175,7 @@ def split_phase(project_id: int, body: SplitRequest, ctx: Project, user: Current
     "/plan/revise",
     response_model=RevisionDraftOut,
     summary="계획 수정 초안 받기 (바뀐 상황 → 추가·변경·삭제 제안, 초안으로 저장)",
-    description="지금 큰 단계·작업과 팀 메모, (선택) 채팅 대화를 보고 고칠 것을 제안해요. 아무것도 바꾸지 않아요. "
+    description="지금 큰 단계·작업과 AI 팀원 기억, (선택) 채팅 대화를 보고 고칠 것을 제안해요. 아무것도 바꾸지 않아요. "
     "화면에서 고친 뒤 POST /plan/revise/apply로 한 번에 반영. 하루 횟수는 계획 받기와 같이 셈.",
     responses={403: {"description": "PLAN_CONSENT_REQUIRED"}, 404: {"description": "MESSAGE_NOT_FOUND"},
                429: {"description": "PLAN_DAILY_LIMIT"}, 502: {"description": "PLAN_AI_FAILED"},

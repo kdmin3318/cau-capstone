@@ -1,4 +1,4 @@
-"""팀 메모 = AI 팀원의 기억 (11/12). 규칙은 services/memory.py 맨 위 설명 참고."""
+"""AI 팀원 기억 (11/17까지 이름은 '팀 메모', API 주소는 그대로 /memory) (11/12). 규칙은 services/memory.py 맨 위 설명 참고."""
 
 from typing import Annotated
 
@@ -69,7 +69,7 @@ def _rev(r: MemoryRevision, who: dict, recs: dict | None = None, *, full: bool =
     return RevisionOut(**data, body=r.body) if full else RevisionSummary(**data)
 
 
-@router.get("", response_model=MemoryOut, summary="팀 메모 열기 (처음이면 빈 칸 4개로 만듦)")
+@router.get("", response_model=MemoryOut, summary="AI 팀원 기억 열기 (처음이면 빈 칸 4개로 만듦)")
 def get_memory(project_id: int, ctx: Project, db: DbSession) -> MemoryOut:
     m = svc.get_or_create(db, ctx.team.id)
     db.commit()
@@ -79,7 +79,7 @@ def get_memory(project_id: int, ctx: Project, db: DbSession) -> MemoryOut:
 @router.put(
     "",
     response_model=MemoryOut,
-    summary="팀 메모 저장 (팀원 누구나, 자동 저장)",
+    summary="AI 팀원 기억 저장 (팀원 누구나, 자동 저장)",
     description="글이 바뀌었을 때만 version +1 하고 버전 기록에 남겨요. base_version이 다르면 409.",
     responses={409: {"description": "VERSION_CONFLICT (다른 팀원이나 AI 팀원이 먼저 고침)"}},
 )
@@ -97,7 +97,7 @@ def list_revisions(
     return [_rev(r, who, recs) for r in rows]
 
 
-@router.get("/revisions/{version}", response_model=RevisionOut, summary="그 버전의 메모 전체 (되돌리기 전에 보기)",
+@router.get("/revisions/{version}", response_model=RevisionOut, summary="그 버전의 기억 전체 (되돌리기 전에 보기)",
             responses={404: {"description": "REVISION_NOT_FOUND"}})
 def get_revision(project_id: int, version: int, ctx: Project, db: DbSession) -> RevisionOut:
     r = svc.revision(db, ctx, version)
@@ -114,7 +114,7 @@ def revert_memory(project_id: int, body: MemoryRevert, ctx: Project, db: DbSessi
 @router.post(
     "/refresh",
     response_model=RefreshOut,
-    summary="'지금 반영': AI 팀원이 새 기록을 읽고 메모를 고침 (자동으로는 안 고침, 11/15 회의)",
+    summary="'지금 반영': AI 팀원이 새 기록을 읽고 기억을 고침 (자동으로는 안 고침, 11/15 회의)",
     description="AI가 안 읽은 기록이 없으면 그대로 돌려줘요 (changed=false). 기록이 많으면 3번까지 이어서 읽고, "
     "그래도 남으면 ai_pending=true. AI는 자기가 넣은 줄만 바꾸고, 사람 줄과 다르면 '(확인 필요)' 줄을 붙여요.",
     responses={409: {"description": "MEMORY_REFRESHING (다른 팀원이 누른 반영을 읽는 중. GET으로 다시 불러오기)"},

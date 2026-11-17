@@ -7,7 +7,7 @@ from app.models.notification import AttentionDismissal, Notification
 from app.models.password_reset_token import PasswordResetToken
 from app.models.project import Team, TeamMember
 from app.models.memory import MemoryRevision, TeamMemory
-from app.models.plan import PlanDraft, ProjectPhase
+from app.models.plan import AiDeliverable, PlanDraft, ProjectPhase
 from app.models.record import RecordTask, TeamRecord
 from app.models.task import (
     Attachment,
@@ -24,6 +24,7 @@ from app.models.task import (
 from app.models.user import EmailVerificationCode, User
 
 __all__ = [
+    "AiDeliverable",
     "AiCall",
     "AssistantMessage",
     "AttentionDismissal",

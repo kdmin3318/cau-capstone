@@ -104,7 +104,7 @@ def _bump(db: Session, m: TeamMemory, body: str, *, source: str, by: int | None,
 def save(db: Session, ctx: ProjectContext, body: str, base_version: int | None) -> TeamMemory:
     m = get_or_create(db, ctx.team.id, lock=True)
     if base_version is not None and base_version != m.version:
-        raise AppError(409, "VERSION_CONFLICT", "그사이 다른 팀원이나 AI 팀원이 메모를 고쳤어요. 최신 내용을 불러온 뒤 다시 저장해 주세요.")
+        raise AppError(409, "VERSION_CONFLICT", "그사이 다른 팀원이나 AI 팀원이 기억을 고쳤어요. 최신 내용을 불러온 뒤 다시 저장해 주세요.")
     if body != m.body:
         _bump(db, m, body, source="HUMAN", by=ctx.member.user_id, summary=_diff_summary(m.body, body))
     db.commit()
@@ -131,7 +131,7 @@ def revision(db: Session, ctx: ProjectContext, version: int) -> MemoryRevision:
 def revert(db: Session, ctx: ProjectContext, version: int, base_version: int | None) -> TeamMemory:
     m = get_or_create(db, ctx.team.id, lock=True)
     if base_version is not None and base_version != m.version:
-        raise AppError(409, "VERSION_CONFLICT", "그사이 메모가 또 바뀌었어요. 최신 내용을 불러온 뒤 다시 되돌려 주세요.")
+        raise AppError(409, "VERSION_CONFLICT", "그사이 AI 팀원 기억이 또 바뀌었어요. 최신 내용을 불러온 뒤 다시 되돌려 주세요.")
     old = revision(db, ctx, version)
     if old.body != m.body:
         _bump(db, m, old.body, source="REVERT", by=ctx.member.user_id, summary=f"{version}번 버전으로 되돌림")
@@ -473,7 +473,7 @@ def refresh_now(db: Session, ctx: ProjectContext) -> tuple[TeamMemory, bool]:
     읽는 동안 refresh_status=RUNNING을 저장해 둬서, 다른 팀원 화면이나 새로고침한 화면에서도 '읽는 중'이 보임.
     이미 누가 누른 반영이 돌고 있으면 409 MEMORY_REFRESHING (화면은 GET으로 끝날 때까지 다시 불러오기)."""
     if get_client() is None:
-        raise AppError(503, "MEMORY_AI_OFF", "지금은 AI 팀원이 메모를 고칠 수 없어요.")
+        raise AppError(503, "MEMORY_AI_OFF", "지금은 AI 팀원이 기억을 정리할 수 없어요.")
     m = get_or_create(db, ctx.team.id, lock=True)
     if not ai_pending(m):
         db.commit()
@@ -501,7 +501,7 @@ def refresh_now(db: Session, ctx: ProjectContext) -> tuple[TeamMemory, bool]:
             break
     _finish(db, ctx.team.id, "FAILED" if failed and not changed else "DONE")
     if failed and not changed:
-        raise AppError(502, "MEMORY_AI_FAILED", "AI 팀원이 지금 메모를 고치지 못했어요. 잠시 뒤 다시 눌러 주세요.") from failed
+        raise AppError(502, "MEMORY_AI_FAILED", "AI 팀원이 지금 기억을 정리하지 못했어요. 잠시 뒤 다시 눌러 주세요.") from failed
     db.expire_all()
     return get_or_create(db, ctx.team.id), changed
 
@@ -597,7 +597,7 @@ def write_from_chat(db: Session, team_id: int, message_id: int, edits: list, *, 
             old, new = _bare(str(e.get("old") or "")), _clean_text(e.get("text"))
             if old in removed and new in added:
                 pairs.append({"text": new, "old": old, "old_sources": before_ai.get(old)})
-    summary = "팀 메모에 적었어요: " + ", ".join(added)[:120]
+    summary = "AI 팀원 기억에 적었어요: " + ", ".join(added)[:120]
     _bump(db, m, new_body, source="CHAT", by=None, summary=summary, record_ids=[src], ai_lines=ai_lines)
     db.flush()
     return {"lines": added, "replaced": pairs, "version": m.version, "summary": summary, "undone": False}

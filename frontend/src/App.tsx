@@ -236,7 +236,7 @@ function Sidebar({
     { label: "팀원·활동", icon: "users", screen: "dashboard" },
     { label: "파일함", icon: "folder", screen: "files" },
     { label: "기록", icon: "file", screen: "records" },
-    { label: "팀 메모", icon: "sparkle", screen: "memory" },
+    { label: "AI 팀원 기억", icon: "sparkle", screen: "memory" },
     { label: "내 프로필", icon: "user", screen: "profile" },
 
   ]

@@ -136,6 +136,11 @@ def create_task(db: Session, ctx: ProjectContext, data: TaskCreate, *, commit: b
     _check_due_not_past(data.due_date, now)
     _check_assignees_are_members(db, ctx.team.id, data.assignee_ids)
     _check_phase(db, ctx.team.id, data.phase_id)
+    ai_assignment = None
+    if data.ai_assignment is not None:  # AI 팀원에게 맡기기 (11/17): 자료가 이 프로젝트 것인지 보고 제목을 붙여 저장
+        from app.services import ai_deliverable
+
+        ai_assignment = ai_deliverable.normalize(db, ctx, data.ai_assignment, task_id=None)
 
     me = ctx.member.user_id
     task = Task(
@@ -149,6 +154,7 @@ def create_task(db: Session, ctx: ProjectContext, data: TaskCreate, *, commit: b
         status=NOT_STARTED,
         created_by=me,
         phase_id=data.phase_id,
+        ai_assignment=ai_assignment,
     )
     db.add(task)
     db.flush()
@@ -231,7 +237,18 @@ def update_task(db: Session, ctx: ProjectContext, task_id: int, data: TaskUpdate
         if task.due_at > now:
             task_state.reopen_after_due_extended(db, task, actor_id=me)
 
+    if "ai_assignment" in fields and data.ai_assignment is not None:
+        if task.ai_assignment is None:
+            raise field_error("ai_assignment", "사람이 맡은 작업은 AI 팀원에게 넘길 수 없어요. 새 작업으로 만들어 주세요.")
+        from app.services import ai_deliverable
+
+        task.ai_assignment = ai_deliverable.normalize(db, ctx, data.ai_assignment, task_id=task.id)
+
     if "assignee_ids" in fields and set(data.assignee_ids) != set(assignees):
+        if task.ai_assignment is not None:
+            raise field_error("assignee_ids", "AI 팀원은 혼자 맡아요. 사람 담당자와 같이 고를 수 없어요.")
+        if not data.assignee_ids:
+            raise field_error("assignee_ids", "담당자를 1명 이상 골라 주세요.")
         _check_assignees_are_members(db, ctx.team.id, data.assignee_ids)
         _replace_assignees(db, task, ctx, assignees, data.assignee_ids, now=now, by=me)
 
