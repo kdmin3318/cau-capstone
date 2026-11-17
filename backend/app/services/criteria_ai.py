@@ -26,7 +26,7 @@ from app.models import (
     User,
 )
 from app.schemas.task import CRITERION_MAX_LENGTH
-from app.services import ai_check
+from app.services import ai_check, ai_log
 from app.services.llm_client import LlmError, get_client
 from app.services.projects import ProjectContext
 
@@ -34,6 +34,9 @@ logger = logging.getLogger("app.criteria_ai")
 
 MAX_SUGGESTIONS = 5
 MAX_REWRITE = 4
+
+# 시스템 프롬프트를 고치면 올리기: AI 호출 기록(ai_calls)에서 버전끼리 속도·실패·비용을 비교함
+PROMPT_VERSION = "v1"
 
 SYSTEM_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 작업의 '완료 조건'을 추천하고 점검한다.
 완료 조건은 나중에 AI가 결과물(본문 글·첨부 파일 글)만 보고 MET / NOT_MET을 가르는 기준이 된다.
@@ -179,7 +182,9 @@ def assist(db: Session, ctx: ProjectContext, user: User, *, title: str, descript
     prompt = build_prompt(db, ctx.team, title=title, description=description, criteria=criteria, task_id=task_id)
     log = AssistantMessage(team_id=ctx.team.id, user_id=user.id, kind="CRITERIA", question=f"[조건] {title}", status="DONE")
     try:
-        reply = get_client().chat_json(SYSTEM_PROMPT, prompt, schema=RESPONSE_SCHEMA)
+        client = ai_log.logged(get_client(), feature="CRITERIA", prompt_version=PROMPT_VERSION, team_id=ctx.team.id,
+                               user_id=user.id)
+        reply = client.chat_json(SYSTEM_PROMPT, prompt, schema=RESPONSE_SCHEMA)
         result = interpret(reply.data if isinstance(reply.data, dict) else {}, criteria)
         log.answer = result
         log.model = reply.model

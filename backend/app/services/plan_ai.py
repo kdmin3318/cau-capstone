@@ -21,7 +21,7 @@ from app.core.errors import AppError
 from app.core.time import kst_date, today_kst
 from app.models import AssistantMessage, Task, TeamMember, User
 from app.schemas.task import TaskCreate
-from app.services import ai_check
+from app.services import ai_check, ai_log
 from app.services.criteria_ai import _dedupe
 from app.services.llm_client import LlmError, get_client
 from app.services.projects import ProjectContext
@@ -41,6 +41,9 @@ STYLE_TEXT = {
     "daily": "매일 보고 다음 일을 정해요 → 작업은 앞으로 2주 안에 시작할 것만 3~8개. 나중 단계는 큰 단계로만 두고 작업을 만들지 않는다.",
     "full": "처음에 나누고 각자 → 최종 마감까지 모든 단계에 작업을 만든다. 단계마다 2~4개, 모두 15개 이하.",
 }
+
+# 시스템 프롬프트를 고치면 올리기: AI 호출 기록(ai_calls)에서 버전끼리 속도·실패·비용을 비교함
+PROMPT_VERSION = "v1"
 
 SYSTEM_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 팀이 적은 소개·결과물·최종 마감을 보고 첫 계획 초안을 만든다.
 초안은 팀원이 보고 고친 뒤 작업으로 넣는다. 담당자는 사람이 정하므로 정하지 않는다.
@@ -289,7 +292,8 @@ def draft(db: Session, ctx: ProjectContext, user: User, *, final_due: date, styl
           outputs: list[str] | None = None, team_size: int | None = None, goal: str | None = None,
           way: str | None = None, note: str | None = None) -> dict:
     outputs = outputs or []
-    client = get_client()
+    client = ai_log.logged(get_client(), feature="PLAN", prompt_version=PROMPT_VERSION, team_id=ctx.team.id,
+                           user_id=user.id)
     if client is None:
         raise AppError(503, "PLAN_AI_OFF", "지금은 AI 팀원에게 계획을 받을 수 없어요. 직접 작업을 추가해 주세요.")
     if user.llm_consent_at is None:

@@ -108,6 +108,10 @@ class Settings(BaseSettings):
     LLM_DAILY_LIMIT_PER_TASK: int = 10
     # 실패한 판정을 다시 시도하는 최대 횟수
     LLM_MAX_ATTEMPTS: int = 3
+    # AI 호출 기록(ai_calls)의 비용 계산용 단가: 100만 토큰당 달러. 0이면 비용은 비워 두고 토큰만 기록
+    # 출력 단가는 Gemini '생각' 토큰에도 같이 매김 (Gemini 요금 방식)
+    LLM_PRICE_INPUT_PER_MTOK: float = 0.0
+    LLM_PRICE_OUTPUT_PER_MTOK: float = 0.0
     # AI 팀원 질문: 한 사람이 한 프로젝트에 하루(한국 시간) 물어볼 수 있는 횟수
     ASSISTANT_DAILY_LIMIT: int = 30
     # 완료 조건 추천·점검 ('AI 팀원에게 받기'): 한 사람이 한 프로젝트에 하루 몇 번
