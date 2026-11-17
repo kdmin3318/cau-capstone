@@ -180,7 +180,7 @@ def _people(db, ids: set[int]) -> dict[int, PersonBrief]:
         return {}
     from sqlalchemy import select
 
-    return {u.id: PersonBrief(user_id=u.id, name=u.name) for u in db.scalars(select(User).where(User.id.in_(ids)))}
+    return {u.id: PersonBrief.of(u) for u in db.scalars(select(User).where(User.id.in_(ids)))}
 
 
 def _task_brief(t) -> TaskBrief | None:
@@ -202,7 +202,7 @@ def list_team_files(ctx: Project, db: DbSession) -> list[TeamFileOut]:
             size_bytes=a.size_bytes or 0,
             mime_type=a.mime_type or "application/octet-stream",
             readable=a.extract_status == "READABLE",
-            created_by=PersonBrief(user_id=u.id, name=u.name),
+            created_by=PersonBrief.of(u),
             created_at=a.created_at,
             download_path=f"/projects/{ctx.team.id}/tasks/{t.id}/files/{a.id}/download",
         )

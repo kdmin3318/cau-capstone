@@ -408,7 +408,7 @@ def _fake_memory(user: str) -> dict:
     feedback_source = ""
     for raw in records.split("\n"):
         line = raw.strip().lstrip("-*• ").strip()
-        if line.startswith("[기록]"):
+        if line.startswith("[기록"):
             feedback_source = line.split(" · ")[2] if line.count(" · ") >= 3 and "피드백" in line else ""
             continue
         if not line or line.startswith("###") or line in memory:

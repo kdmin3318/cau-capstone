@@ -27,7 +27,7 @@ def _people(db: Session, ids: set[int | None]) -> dict[int, PersonBrief]:
     ids = {i for i in ids if i is not None}
     if not ids:
         return {}
-    return {u.id: PersonBrief(user_id=u.id, name=u.name) for u in db.scalars(select(User).where(User.id.in_(ids)))}
+    return {u.id: PersonBrief.of(u) for u in db.scalars(select(User).where(User.id.in_(ids)))}
 
 
 def _out(db: Session, m: TeamMemory) -> MemoryOut:
