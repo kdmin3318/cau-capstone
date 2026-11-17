@@ -92,6 +92,8 @@ class Task(Base):
     )
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # 속한 큰 단계 (11/17). 단계를 지우면 작업은 남고 여기만 비움
+    phase_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("project_phases.id", ondelete="SET NULL"))
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="NOT_STARTED")
     last_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # 마감 판정을 끝낸 시각. 비어 있으면 아직 판정 전 (두 번 판정하지 않음)

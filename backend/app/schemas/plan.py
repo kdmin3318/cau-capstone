@@ -1,9 +1,10 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.common import RequestModel
+from app.schemas.project import PersonBrief
 from app.schemas.task import _clean_criteria, _clean_title
 
 PlanStyle = Literal["daily", "full"]
@@ -51,6 +52,7 @@ class PlanTask(BaseModel):
 
 class PlanPhase(BaseModel):
     title: str
+    description: str = Field("", description="이 단계에서 하는 일 한 문장 (11/17)")
     start_date: date
     end_date: date
     tasks: list[PlanTask] = Field(description="이 단계의 작업. daily면 나중 단계는 빈 목록(큰 단계)")
@@ -63,6 +65,8 @@ class PlanDraftOut(BaseModel):
     final_due: date
     style: PlanStyle
     remaining_today: int = Field(description="'AI 팀원에게 받기'(조건 추천)와 같이 세는 오늘 남은 횟수")
+    draft_id: int = Field(description="서버에 저장된 초안 (11/17). 고치면 PUT /plan/drafts/{draft_id}, 넣을 때 draft_id 같이")
+    draft_version: int
 
 
 # ---------- 계획 넣기 (#35 InitialPlan 모양 그대로 받음. id·setup 같은 다른 칸은 무시) ----------
@@ -109,14 +113,101 @@ class PlanApplyTask(RequestModel):
 
 
 class PlanApplyPhase(RequestModel):
-    name: str = Field(default="", max_length=80)
+    name: str = Field(default="", max_length=80, description="단계 이름. 있으면 단계로 저장 (작업이 없어도)")
+    description: str | None = Field(default=None, max_length=500)
+    start_date: date | None = Field(default=None, description="비우면 작업들의 가장 이른 시작일")
+    end_date: date | None = Field(default=None, description="비우면 작업들의 가장 늦은 마감")
     tasks: list[PlanApplyTask] = Field(default_factory=list)
 
 
 class PlanApplyRequest(RequestModel):
     phases: list[PlanApplyPhase] = Field(min_length=1, max_length=10)
+    draft_id: int | None = Field(default=None, description="저장된 초안에서 넣을 때. 넣으면 그 초안은 '반영됨' → 두 번 못 넣음")
+    draft_version: int | None = Field(default=None, description="불러온 초안 version. 그사이 바뀌었으면 409")
 
 
 class PlanApplyOut(BaseModel):
     created: int
     task_ids: list[int]
+    phase_ids: list[int] = Field(default_factory=list, description="저장한 큰 단계 (순서대로)")
+
+
+# ---------- 초안 저장 (11/17) ----------
+
+class PlanDraftSave(RequestModel):
+    data: dict = Field(description="화면이 고친 초안 그대로 (반영할 때 검사)")
+    base_version: int | None = Field(default=None, description="불러온 version. 다르면 409 VERSION_CONFLICT")
+
+
+class PlanDraftCreate(RequestModel):
+    kind: Literal["INITIAL", "REVISION"] = "INITIAL"
+    data: dict
+
+
+class PlanDraftStored(BaseModel):
+    id: int
+    kind: str = Field(description="INITIAL 첫 계획 · REVISION 대화 후 계획 수정")
+    status: str = Field(description="OPEN · APPLIED · DISCARDED")
+    data: dict = Field(description="처음 AI 초안이면 PlanDraftOut 모양(+final_due·style), 화면이 고친 뒤엔 화면이 보낸 모양")
+    version: int
+    updated_by: PersonBrief | None
+    updated_at: datetime
+    applied_at: datetime | None
+
+
+# ---------- 큰 단계 (11/17) ----------
+
+class PhaseCreate(RequestModel):
+    title: str = Field(min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=500)
+    start_date: date
+    end_date: date
+    position: int | None = Field(default=None, ge=0, description="비우면 맨 뒤")
+
+
+class PhaseUpdate(RequestModel):
+    title: str | None = Field(default=None, min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=500)
+    start_date: date | None = None
+    end_date: date | None = None
+    position: int | None = Field(default=None, ge=0)
+
+
+class PhaseOrder(RequestModel):
+    ids: list[int] = Field(description="이 프로젝트 단계 id 전부를 원하는 순서대로")
+
+
+class PhaseOut(BaseModel):
+    id: int
+    title: str
+    description: str
+    start_date: date
+    end_date: date
+    position: int
+    task_count: int = Field(description="이 단계 작업 수 (지운 작업 제외)")
+    done_count: int = Field(description="끝난 작업 수 (완료·제출됨)")
+    current: bool = Field(description="오늘이 이 단계 기간 안 (팀 홈 단계 흐름에서 강조)")
+
+
+class SplitRequest(RequestModel):
+    phase_id: int | None = Field(default=None, description="저장된 단계. 없으면 아래 이름·기간 (아직 초안인 단계)")
+    title: str | None = Field(default=None, max_length=80)
+    description: str | None = Field(default=None, max_length=500)
+    start_date: date | None = None
+    end_date: date | None = None
+    hint: str | None = Field(default=None, max_length=300, description="팀원이 덧붙일 말 (예: '설문은 빼 줘')")
+
+
+class SplitPhaseRef(BaseModel):
+    id: int | None
+    title: str
+    start_date: date
+    end_date: date
+
+
+class SplitOut(BaseModel):
+    phase: SplitPhaseRef
+    tasks: list[PlanTask] = Field(description="독립 작업 2~6개 (저장 안 함). 담당은 화면에서 골라 POST tasks(phase_id 포함) 또는 계획 넣기")
+    note: str
+    dropped: int
+    remaining_today: int

@@ -45,6 +45,7 @@ class TaskCreate(RequestModel):
     due_date: date = Field(description="마감 날짜. 그날 23:59:59 (한국 시간)으로 저장")
     deliverable_type: DeliverableType = "TEXT"
     completion_criteria: list[str] = Field(default_factory=list, description="한 줄에 하나. 빈 줄은 무시")
+    phase_id: int | None = Field(default=None, description="속한 큰 단계 (GET /projects/{id}/phases)")
 
     @field_validator("title")
     @classmethod
@@ -77,6 +78,7 @@ class TaskUpdate(RequestModel):
     due_date: date | None = Field(default=None, description="조장만 바꿀 수 있음")
     deliverable_type: DeliverableType | None = None
     completion_criteria: list[str] | None = None
+    phase_id: int | None = Field(default=None, description="큰 단계 바꾸기. null이면 단계에서 빼기")
 
     @field_validator("title")
     @classmethod
@@ -137,6 +139,7 @@ class TaskSummary(BaseModel):
     deliverable_type: str
     last_submitted_at: datetime | None
     comment_count: int = Field(0, description="삭제되지 않은 댓글 수")
+    phase_id: int | None = Field(None, description="속한 큰 단계")
 
 
 class PageOut(BaseModel):

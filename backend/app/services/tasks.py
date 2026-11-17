@@ -101,6 +101,17 @@ def _check_assignees_are_members(db: Session, team_id: int, user_ids: list[int])
         raise field_error("assignee_ids", "프로젝트 멤버만 담당자로 지정할 수 있어요.")
 
 
+def _check_phase(db: Session, team_id: int, phase_id: int | None) -> None:
+    if phase_id is None:
+        return
+    from app.models import ProjectPhase
+
+    ok = db.scalar(select(ProjectPhase.id).where(ProjectPhase.id == phase_id, ProjectPhase.team_id == team_id,
+                                                 ProjectPhase.deleted_at.is_(None)))
+    if ok is None:
+        raise field_error("phase_id", "이 프로젝트의 단계를 골라 주세요.")
+
+
 def _check_dates(start: date, due: date) -> None:
     if due < start:
         raise field_error("due_date", "마감일은 시작일보다 빠를 수 없어요.")
@@ -124,6 +135,7 @@ def create_task(db: Session, ctx: ProjectContext, data: TaskCreate, *, commit: b
     _check_dates(start, data.due_date)
     _check_due_not_past(data.due_date, now)
     _check_assignees_are_members(db, ctx.team.id, data.assignee_ids)
+    _check_phase(db, ctx.team.id, data.phase_id)
 
     me = ctx.member.user_id
     task = Task(
@@ -136,6 +148,7 @@ def create_task(db: Session, ctx: ProjectContext, data: TaskCreate, *, commit: b
         due_at=due_at_from_date(data.due_date),
         status=NOT_STARTED,
         created_by=me,
+        phase_id=data.phase_id,
     )
     db.add(task)
     db.flush()
@@ -193,6 +206,9 @@ def update_task(db: Session, ctx: ProjectContext, task_id: int, data: TaskUpdate
         _check_due_not_past(new_due, now)
     _check_dates(new_start, new_due)
 
+    if "phase_id" in fields and data.phase_id != task.phase_id:
+        _check_phase(db, ctx.team.id, data.phase_id)
+        task.phase_id = data.phase_id
     if "title" in fields and data.title != task.title:
         _log_edit(db, task, "TITLE", task.title, data.title, by=me)
         task.title = data.title

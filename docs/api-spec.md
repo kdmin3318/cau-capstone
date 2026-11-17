@@ -715,7 +715,7 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
 
 ## 4-6. 첫 계획 'AI 팀원에게 첫 계획 받기' (11/15, 화면은 #35 프로젝트 만들기 → 질문 3개 → 팀 홈 초안)
 
-### 초안 받기 `POST /projects/{project_id}/plan/draft` · 팀원 누구나 · **저장 안 함**
+### 초안 받기 `POST /projects/{project_id}/plan/draft` · 팀원 누구나 · 초안으로 저장 (작업은 안 만듦)
 
 ```json
 {"final_due": "2026-12-30", "outputs": ["앱·사이트", "발표 슬라이드"], "team_size": 4, "style": "daily",
@@ -734,14 +734,17 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
 
 ```json
 {"phases": [
-   {"title": "기획 및 조사", "start_date": "2026-11-15", "end_date": "2026-11-29",
+   {"title": "기획 및 조사", "description": "아이디어를 정하고 비슷한 서비스를 봐요.",
+    "start_date": "2026-11-15", "end_date": "2026-11-29",
     "tasks": [{"title": "경쟁 서비스 3곳 조사", "description": "기존 서비스를 조사해요.",
                "start_date": "2026-11-18", "due_date": "2026-11-22", "criteria": ["서비스 3곳", "출처 링크"]}]},
    {"title": "구현", "start_date": "2026-11-30", "end_date": "2026-12-16", "tasks": []}],
  "note": "남은 45일 중 기획에 2주를 잡았어요.", "dropped": 0, "final_due": "2026-12-30", "style": "daily",
- "remaining_today": 49}
+ "remaining_today": 49, "draft_id": 7, "draft_version": 1}
 ```
 
+- **초안은 서버에 저장돼요** (11/17, `draft_id`). 새로고침하면 `GET /plan/drafts/current`로 이어서 고치기. 아래 '초안 저장' 참고
+- 단계마다 `description` (이 단계에서 하는 일 한 문장, 11/17)
 - `tasks`가 빈 단계 = 큰 단계 (구체적인 작업은 나중에). 담당자는 비어 있음 → 화면에서 사람이 고름
 - 서버가 직접 맞추는 것: 날짜를 오늘~`final_due` 안으로, 단계 이름이 안 맞는 작업은 시작일로 단계를 찾음, AI가 단계를 안 주면 "첫 작업" 단계 하나, daily면 시작이 2주 뒤인 작업 빼기, 이미 있는 작업과 같은 제목·중복 빼기, 개수 넘으면 빼기 (모두 `dropped`로 셈), 조건은 작업당 5개·200자
 - AI에 보내는 것: 오늘·최종 마감·남은 날, 프로젝트 이름·소개, 결과물, 팀원 수, 방식, 입력 칸, 이미 있는 작업 제목·마감 (30개). 이름은 팀원N, 이메일·전화·학번 가림
@@ -774,11 +777,59 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
 | `conditions` | 목록 또는 줄바꿈으로 나눈 글 |
 | `description` | 선택 |
 
-응답 `{"created": 2, "task_ids": [10, 11]}`
+단계에 더 보낼 수 있는 것 (11/17): `description`, `start_date`, `end_date` (비우면 그 단계 작업들의 가장 이른 시작~가장 늦은 마감).
+저장된 초안에서 넣으면 `draft_id`, `draft_version`도 같이.
+
+응답 `{"created": 2, "task_ids": [10, 11], "phase_ids": [3, 4]}`
 
 - **한 번에**: 하나라도 틀리면 아무것도 안 만듦. 422 `errors[].field`에 위치 (예: `phases[0].tasks[1].assignee_ids`), `message`에 작업 제목
-- 단계 이름은 아직 저장 안 함 (달력 띠는 다음 단계). 작업은 한 번에 40개까지
-- 400 `PLAN_EMPTY` (작업 0개) · `PLAN_TOO_MANY`
+- **큰 단계도 저장** (11/17): 이름이 있는 단계는 작업이 없어도 저장 (daily의 나중 단계). 작업은 `phase_id`로 그 단계에 들어감. 이름이 빈 단계의 작업은 단계 없이
+- **두 번 못 넣음**: `draft_id`를 주면 그 초안은 '반영됨'. 같은 초안을 또 넣으면 409 `PLAN_ALREADY_APPLIED` (두 사람이 동시에 눌러도 한 번만). 그사이 초안이 바뀌었으면 409 `VERSION_CONFLICT`
+- 작업은 한 번에 40개까지. 400 `PLAN_EMPTY` (단계도 작업도 없음) · `PLAN_TOO_MANY`
+
+### 초안 저장 (11/17, '새로고침하면 초안이 사라져요')
+팀마다 종류(`INITIAL` 첫 계획 · `REVISION` 대화 후 계획 수정)별로 **열린 초안은 하나**. 실제 작업 반영(계획 넣기)과 따로예요.
+
+| 요청 | 설명 |
+|---|---|
+| GET `/projects/{id}/plan/drafts/current?kind=INITIAL` | 열린 초안 `{id, kind, status, data, version, updated_by, updated_at, applied_at}`. 없으면 404 `PLAN_DRAFT_NOT_FOUND` |
+| POST `/projects/{id}/plan/drafts` | AI 없이 초안 만들기 `{kind, data}` → 201. 같은 종류의 열린 초안은 버려짐 |
+| PUT `/projects/{id}/plan/drafts/{draft_id}` | 자동 저장 `{data, base_version}`. 그사이 바뀌었으면 409 `VERSION_CONFLICT`, 넣었거나 버린 초안이면 409 `PLAN_ALREADY_APPLIED` · `PLAN_DRAFT_CLOSED` |
+| DELETE `/projects/{id}/plan/drafts/{draft_id}` | 버리기 204 |
+
+- `data`는 **화면이 보낸 모양 그대로** 저장해요 (계획 넣기 때 검사). AI가 막 만든 초안은 위 '초안 받기' 응답 모양(+`final_due`, `style`)
+- AI에게 다시 받으면 새 초안이 열리고 앞 초안은 버려져요
+
+## 4-7. 큰 단계 (11/17)
+이름·설명·시작일·종료일·순서. **작업이 없는 단계도 저장** (daily는 가까운 작업만 만들고 나중은 큰 단계로). 팀원 누구나.
+
+| 요청 | 설명 |
+|---|---|
+| GET `/projects/{id}/phases` | 순서대로 `[{id, title, description, start_date, end_date, position, task_count, done_count, current}]`. 팀 홈 **단계 흐름**: `current`는 오늘이 그 기간 안, `done_count`는 완료·제출된 작업 |
+| POST `/projects/{id}/phases` | `{title, description?, start_date, end_date, position?}` → 201. 끝나는 날 < 시작일이면 422. 팀마다 30개까지 |
+| PATCH `/projects/{id}/phases/{phase_id}` | 바꿀 칸만 |
+| PUT `/projects/{id}/phases/order` | `{ids: [...]}` 단계 전부를 원하는 순서대로 → 204 |
+| DELETE `/projects/{id}/phases/{phase_id}` | 204. **작업은 남고** 단계에서만 빠짐 (`phase_id: null`) |
+
+- 작업: `POST`·`PATCH tasks`에 `phase_id` (PATCH에서 `null`이면 단계에서 빼기). 목록·상세 응답에 `phase_id`. 다른 프로젝트 단계면 422
+
+### [AI로 작업 쪼개기] `POST /projects/{id}/phases/split` · 저장 안 함
+큰 단계 하나를 **서로 기다리지 않는 독립 작업** 2~6개로 (작업 안 체크리스트와는 별개).
+```json
+{"phase_id": 3, "hint": "설문은 빼 줘"}
+```
+아직 초안인 단계면 `phase_id` 대신 `{"title", "description", "start_date", "end_date"}`.
+
+응답
+```json
+{"phase": {"id": 3, "title": "자료 조사", "start_date": "2026-11-17", "end_date": "2026-11-26"},
+ "tasks": [{"title": "경쟁 서비스 3곳 조사", "description": "…", "start_date": "2026-11-17", "due_date": "2026-11-20",
+            "criteria": ["서비스 3곳", "출처 링크"]}],
+ "note": "조사와 정리를 나눠서 동시에 할 수 있게 했어요.", "dropped": 0, "remaining_today": 48}
+```
+- 날짜는 단계 기간 안(오늘보다 앞이면 오늘부터)으로 서버가 맞춤. 그 단계에 이미 있는 작업과 같은 제목은 빼고 `dropped`로 셈
+- 담당은 화면에서 골라 `POST tasks`(`phase_id` 포함)로 넣기. AI에 보내는 것: 단계 이름·설명·기간, 덧붙인 말, 그 단계 작업 제목, 프로젝트 소개, 팀 메모 (이름은 팀원N)
+- 하루 횟수는 계획 받기·조건 추천과 같이 셈. 오류는 계획 받기와 같고, 400 `PHASE_REQUIRED` · `PHASE_DATES`, 404 `PHASE_NOT_FOUND`
 
 ## 5. 아직 정하지 않은 것 (기본값으로 구현해 둠)
 

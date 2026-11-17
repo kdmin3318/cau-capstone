@@ -80,6 +80,7 @@ def summaries(db: Session, tasks: list[Task]) -> list[TaskSummary]:
             deliverable_type=t.deliverable_type,
             last_submitted_at=t.last_submitted_at,
             comment_count=comment_counts.get(t.id, 0),
+            phase_id=t.phase_id,
         )
         for t in tasks
     ]
