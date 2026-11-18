@@ -741,7 +741,7 @@ function Memory({ projectId }: { projectId: string }) {
         <label className="sr-only" htmlFor="team-memory">
           AI 팀원 기억 본문
         </label>
-        {running&&<div className="memory-progress" role="status"><span className="memory-spinner"/>AI 팀원이 새 기록{data.pending ? ` ${data.pending.count}개를` : "을"} 읽는 중이에요{data.pending ? ` (${data.pending.estimated_seconds}초쯤 걸려요)` : ""}</div>}
+        {running&&<div className="memory-progress" role="status"><span className="memory-spinner"/>AI 팀원이 새 기록{data.pending ? ` ${data.pending.count}개를` : "을"} 읽는 중이에요{data.pending ? ` (${data.pending.estimated_seconds}초 예상 · 재시도하면 더 걸릴 수 있어요)` : ""}</div>}
         {!running && data.refresh?.status === "FAILED" && <p role="alert" className="text-danger">메모 반영을 완료하지 못했어요. 지금 반영을 다시 눌러 주세요.</p>}
         <div className={running?"memory-document is-reflecting":"memory-document"} aria-busy={running}><KnowledgeMarkdown value={body} onChange={setBody} disabled={busy || running || conflict} label="AI 팀원 기억 본문"/></div>
         {!dirty && !!data.lines?.length && <details className="memory-line-sources"><summary>줄별 출처 ({data.lines.length})</summary><ul>{data.lines.map(line=><li key={line.index}>

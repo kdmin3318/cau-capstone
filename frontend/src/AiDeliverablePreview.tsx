@@ -1,7 +1,9 @@
+import { demoMode } from "./demoApi"
+import AiDeliverableResult from "./AiDeliverableResult"
 import { useState } from "react"
 import type { Task } from "./TeamPlan"
 import { navigate } from "./router"
-export default function AiDeliverablePreview({task,projectId,projectName,onBack}:{task:Task;projectId:string;projectName:string;onBack:()=>void}) {
+function DemoDeliverablePreview({task,projectId,projectName,onBack}:{task:Task;projectId:string;projectName:string;onBack:()=>void}) {
  const assignment=task.aiAssignment!
  const [format,setFormat]=useState(assignment.formats[0])
  const sources=assignment.sources||[]
@@ -15,3 +17,5 @@ export default function AiDeliverablePreview({task,projectId,projectName,onBack}
  <footer>내용의 출처는 각 작업과 첨부 자료에 남아요. 생성된 초안은 팀원이 확인하고 다듬어요.</footer></section></div>
  <aside><section className="document-panel"><h2>합칠 작업·자료 <span className="float-right text-violet-700">{confirmed} / {sources.length} 확인됨</span></h2><div className="ai-source-progress"><span style={{width:`${sources.length?confirmed/sources.length*100:0}%`}}/></div><ul>{sources.map(s=><li key={s.kind+s.id}><span>{s.confirmed?"✓":"○"} {s.title}</span><small>{s.kind==="FILE"?"첨부 자료":s.confirmed?"확인됨":"확인 전"}</small></li>)}</ul></section><section className="document-panel"><h2>최근 활동</h2><p className="mt-3 text-xs text-muted">AI 팀원에게 결과물 구성을 요청했어요.</p><p className="mt-2 text-xs text-muted">실제 생성 기록은 아직 없어요.</p></section></aside></div></main>
 }
+
+export default function AiDeliverablePreview(props:Parameters<typeof DemoDeliverablePreview>[0]){return demoMode?<DemoDeliverablePreview {...props}/>:<AiDeliverableResult {...props}/> }
