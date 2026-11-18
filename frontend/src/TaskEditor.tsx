@@ -1,3 +1,4 @@
+import { personName } from "./people"
 import { demoMode } from "./demoApi"
 import { request, unwrap } from "./api"
 import { useEffect, useRef, useState, type FormEvent } from "react"
@@ -82,8 +83,12 @@ export function TaskActions({task,projectId,onDeleted}:{task:Task;projectId:stri
 
 
 type CriteriaResult = {suggestions:string[];reviews:{index:number;text:string;checked?:boolean;checkable:boolean;reason:string;rewrite:string[]}[];note:string;remaining_today:number}
-export function ConditionRows({initial,projectId,taskId,title}:{initial:string[];projectId?:string;taskId?:string|number;title?:string}) {
+export function ConditionRows({initial,projectId,taskId,title,onRowsChange}:{initial:string[];projectId?:string;taskId?:string|number;title?:string;onRowsChange?:(rows:string[])=>void}) {
  const [rows,setRows]=useState(()=>initial.map((value,id)=>({value,id})))
+ const rowsChanged=useRef(onRowsChange)
+ rowsChanged.current=onRowsChange
+ const firstRows=useRef(true)
+ useEffect(()=>{if(firstRows.current){firstRows.current=false;return}rowsChanged.current?.(rows.map(row=>row.value))},[rows])
  const nextRow=useRef(rows.length)
  const container=useRef<HTMLDivElement>(null)
  const [result,setResult]=useState<CriteriaResult|null>(null)
@@ -117,18 +122,16 @@ export function ConditionRows({initial,projectId,taskId,title}:{initial:string[]
   setRows(old=>[...old.slice(0,position),...rewrite.map(value=>({id:nextRow.current++,value})),...old.slice(position+1)])
   setResolved(old=>[...old,index])
  }
- return <div ref={container} className="min-w-0">
-  <fieldset aria-busy={pending} className="min-w-0">
-   {rows.map((row,i)=><div key={row.id} className="mt-2 flex items-center gap-2"><span className="w-5 shrink-0 text-center text-sm text-muted">{i+1}</span><input name="conditions" aria-label={`완료 조건 ${i+1}`} maxLength={200} readOnly={pending} value={row.value} onChange={e=>{setRows(old=>old.map(r=>r.id===row.id?{...r,value:e.target.value}:r));invalidate()}} placeholder="완료 조건 입력" className="min-w-0 flex-1 rounded-lg border border-line p-2 text-sm"/><button type="button" disabled={pending} aria-label={`완료 조건 ${i+1} 삭제`} className="shrink-0 rounded-lg border border-line px-2 py-2" onClick={()=>{setRows(old=>old.filter(r=>r.id!==row.id));invalidate()}}>−</button></div>)}
-   <button type="button" disabled={pending||rows.length>=20} className="mt-3 rounded-lg border border-dashed border-line px-3 py-2 text-sm text-brand disabled:opacity-50" onClick={()=>{setRows(old=>[...old,{id:nextRow.current++,value:""}]);invalidate()}}>＋ 조건 추가</button>
+ return <div ref={container} className="criteria-editor">
+  <div className="criteria-editor-heading"><p>직접 쓰거나 AI 팀원에게 받아 보세요.</p>{projectId&&<button type="button" disabled={pending} onClick={()=>void assist()} className="criteria-ai-button"><span>AI</span>{pending?"확인하는 중…":"AI 팀원에게 받기"}</button>}</div>
+
+  <fieldset aria-busy={pending}>
+   {rows.map((row,i)=>{const review=result?.reviews.find(r=>snapshot[r.index]?.id===row.id&&!resolved.includes(r.index));return <div key={row.id} className="criteria-item"><div className="criteria-input-row"><span>{i+1}</span><input name="conditions" aria-label={`완료 조건 ${i+1}`} maxLength={200} readOnly={pending} value={row.value} onChange={e=>{setRows(old=>old.map(r=>r.id===row.id?{...r,value:e.target.value}:r));invalidate()}} placeholder={i===0?"예: 비슷한 브랜드 5개":i===1?"예: 브랜드마다 가격대와 주 고객층":"예: 출처 링크"}/><button type="button" disabled={pending} aria-label={`완료 조건 ${i+1} 삭제`} onClick={()=>{setRows(old=>old.filter(r=>r.id!==row.id));invalidate()}}>−</button></div>
+   {review&&<div className="criteria-inline-review"><p><strong>AI 팀원</strong> · {review.checked===false?"점검하지 못했어요. 다시 받아 보세요.":review.checkable?"확인할 수 있는 조건이에요.":review.reason}</p>{review.checked!==false&&!review.checkable&&review.rewrite.length>0&&<><ul>{review.rewrite.map((text,j)=><li key={j}>“{text}”</li>)}</ul><button type="button" className="criteria-accept" onClick={()=>accept(review.index,review.rewrite)}>바꾸기</button></>}<button type="button" onClick={()=>setResolved(old=>[...old,review.index])}>그대로 두기{!review.checkable?" (사람이 확인)":""}</button></div>}</div>})}
+   <button type="button" disabled={pending||rows.length>=20} className="criteria-add" onClick={()=>{setRows(old=>[...old,{id:nextRow.current++,value:""}]);invalidate()}}>＋ 조건 추가</button>
   </fieldset>
-  {projectId&&<button type="button" disabled={pending} onClick={()=>void assist()} className="mt-2 block text-sm font-bold text-brand">{pending?"조건을 확인하는 중…":"✦ AI 팀원에게 받기"}</button>}
   {error&&<p role="alert" className="mt-2 text-xs text-danger">{error}</p>}
-  {result&&<div className="criteria-suggestions">
-   {result.suggestions.length>0&&<><ul>{result.suggestions.map(text=><li key={text}>{text}</li>)}</ul><button type="button" onClick={()=>{setRows(result.suggestions.map(value=>({id:nextRow.current++,value})));invalidate()}}>추천 조건 넣기</button></>}
-   {result.reviews.filter(review=>!resolved.includes(review.index)).map(review=><div key={review.index}><strong>{review.text}</strong><p>{review.checked===false?"점검하지 못했어요. 다시 받아 보세요.":review.checkable?"확인할 수 있는 조건이에요.":review.reason}</p>{review.checked!==false&&!review.checkable&&review.rewrite.length>0&&<><ul>{review.rewrite.map(text=><li key={text}>{text}</li>)}</ul><button type="button" onClick={()=>accept(review.index,review.rewrite)}>바꾸기</button></>}<button type="button" onClick={()=>setResolved(old=>[...old,review.index])}>그대로 두기</button></div>)}
-   {result.note&&<p>{result.note}</p>}<small>오늘 추천·점검 {result.remaining_today}회 남음</small>
-  </div>}
+  {result&&<div className="criteria-result-footer">{result.suggestions.length>0&&<div className="criteria-inline-review"><ul>{result.suggestions.map((text,i)=><li key={i}>{text}</li>)}</ul><button type="button" className="criteria-accept" onClick={()=>{setRows(result.suggestions.map(value=>({id:nextRow.current++,value})));invalidate()}}>추천 조건 넣기</button></div>}{result.note&&<p>{result.note}</p>}<small>오늘 추천·점검 {result.remaining_today}회 남음</small></div>}
  </div>
 }
 
@@ -148,7 +151,7 @@ function AiSourcePicker({projectId,taskId,initial}:{projectId:string;taskId?:str
    if(controller.signal.aborted)return
    const work=unwrap(tasks) as {id:string|number;title:string;ai_assignment?:unknown;status:string;assignees?:{name:string}[]}[]
    const documents=unwrap(files) as {id:string|number;name:string}[]
-   setItems([...work.filter(t=>String(t.id)!==String(taskId)&&!t.ai_assignment).map(t=>({kind:"TASK",id:String(t.id),title:t.title,confirmed:t.status==="COMPLETED",owner:t.assignees?.map(p=>p.name).join(" · ")})),...documents.filter(f=>/\.(pdf|docx?|hwp|hwpx|txt|md)$/i.test(f.name)).map(f=>({kind:"FILE",id:String(f.id),title:f.name}))])
+   setItems([...work.filter(t=>String(t.id)!==String(taskId)&&!t.ai_assignment).map(t=>({kind:"TASK",id:String(t.id),title:t.title,confirmed:t.status==="COMPLETED",owner:t.assignees?.map(p=>personName(p)).join(" · ")})),...documents.filter(f=>/\.(pdf|docx?|hwp|hwpx|txt|md)$/i.test(f.name)).map(f=>({kind:"FILE",id:String(f.id),title:f.name}))])
   }).catch(e=>{if(!controller.signal.aborted)setError(e instanceof Error?e.message:"자료를 불러오지 못했어요.")}).finally(()=>{if(!controller.signal.aborted)setLoading(false)})
   return()=>controller.abort()
  },[projectId,taskId,retry])

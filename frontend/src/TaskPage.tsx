@@ -1,7 +1,9 @@
+import { TaskRecentActivity, RelatedRecords } from "./ActivityDetail"
+import { personName } from "./people"
 import AiDeliverablePreview from "./AiDeliverablePreview"
 import TaskTimeline from "./TaskTimeline"
 import TaskComments from "./TaskComments"
-import { listActivity, type ActivityItem, downloadFile } from "./api"
+import { downloadFile } from "./api"
 import AiPanel from "./AiPanel"
 import TaskStatusBadge, { statusLabel } from "./TaskStatusBadge"
 import { useEffect, useRef, useState } from "react"
@@ -115,7 +117,7 @@ function Workspace({ initial, projectId, taskId, projectName, people, onBack, on
     setEditing(null)
    })
   }}><fieldset disabled={busy} className="grid gap-2">
-   {kind==="people" && people.map(person=><label key={person.id}><input type="checkbox" name="person" value={person.id} defaultChecked={data.task.assignees?.some(p=>p.id===person.id)}/> {person.name}</label>)}
+   {kind==="people" && people.map(person=><label key={person.id}><input type="checkbox" name="person" value={person.id} defaultChecked={data.task.assignees?.some(p=>p.id===person.id)}/> {personName(person)}</label>)}
    {kind==="dates" && <><label>시작일 <input required type="date" name="start" defaultValue={data.task.start}/></label><label>마감일 <input required type="date" name="due" defaultValue={data.task.due} disabled={!data.task.permissions?.can_edit_due_date}/></label></>}
    {kind==="conditions" && <ConditionRows initial={data.task.conditions} projectId={projectId} taskId={taskId} title={data.task.title}/>}
    <div className="flex gap-3"><button className="font-bold text-brand">저장</button><button type="button" onClick={()=>setEditing(null)}>취소</button></div>
@@ -163,7 +165,7 @@ function Workspace({ initial, projectId, taskId, projectName, people, onBack, on
    <div className="task-document-main min-w-0 space-y-6">
    <header className="task-document-heading"><h1>{data.task.title}</h1><dl className="document-properties">
      <div><dt>상태</dt><dd><TaskStatusBadge status={data.task.status} flags={data.flags}/></dd></div>
-     <div className="task-property"><dt>담당자</dt><dd className="flex flex-wrap gap-3">{data.task.permissions?.can_edit ? <button disabled={busy} className="property-value" aria-expanded={editing==="people"} aria-label="담당자 수정" onClick={()=>setEditing(editing==="people" ? null : "people")}> {data.task.assignees?.length ? data.task.assignees.map(person => <span key={person.id} className="inline-flex items-center gap-2"><span className="person-initial">{person.name.slice(0,1)}</span>{person.name}</span>) : data.task.owner}</button> : <>{data.task.assignees?.length ? data.task.assignees.map(person => <span key={person.id} className="inline-flex items-center gap-2"><span className="person-initial">{person.name.slice(0,1)}</span>{person.name}</span>) : data.task.owner}</>}{data.task.aiAssignment&&<span className="inline-flex items-center gap-2 text-brand">✦ AI 팀원</span>}{editing==="people" && editForm("people")}</dd></div>
+     <div className="task-property"><dt>담당자</dt><dd className="flex flex-wrap gap-3">{data.task.permissions?.can_edit ? <button disabled={busy} className="property-value" aria-expanded={editing==="people"} aria-label="담당자 수정" onClick={()=>setEditing(editing==="people" ? null : "people")}> {data.task.assignees?.length ? data.task.assignees.map(person => <span key={person.id} className="inline-flex items-center gap-2"><span className="person-initial">{person.name.slice(0,1)}</span>{personName(person)}</span>) : data.task.owner}</button> : <>{data.task.assignees?.length ? data.task.assignees.map(person => <span key={person.id} className="inline-flex items-center gap-2"><span className="person-initial">{person.name.slice(0,1)}</span>{personName(person)}</span>) : data.task.owner}</>}{data.task.aiAssignment&&<span className="inline-flex items-center gap-2 text-brand">✦ AI 팀원</span>}{editing==="people" && editForm("people")}</dd></div>
      <div className="task-property"><dt>기간</dt><dd>{data.task.permissions?.can_edit ? <button disabled={busy} className="property-value" aria-expanded={editing==="dates"} aria-label="기간 수정" onClick={()=>setEditing(editing==="dates" ? null : "dates")}> {data.task.start.replace(/-/g, ".")} → {data.task.due.replace(/-/g, ".")}</button> : <>{data.task.start.replace(/-/g, ".")} → {data.task.due.replace(/-/g, ".")}</>}{editing==="dates" && editForm("dates")}</dd></div>
      <div><dt>마감</dt><dd className={days <= 1 ? "deadline-near" : ""}>{days === 0 ? "오늘 마감 · D-day" : days === 1 ? "내일 마감 · D-1" : days > 0 ? `D-${days}` : `D+${-days}`}</dd></div>
    </dl></header>
@@ -181,7 +183,7 @@ function Workspace({ initial, projectId, taskId, projectName, people, onBack, on
         await refresh()
        })
       }}>지우기</button>}</div>
-     <small className="text-muted">{[file.size_bytes == null ? null : file.size_bytes.toLocaleString()+" B",file.created_by?.name].filter(Boolean).join(" · ")}</small>
+     <small className="text-muted">{[file.size_bytes == null ? null : file.size_bytes.toLocaleString()+" B",personName(file.created_by, "")].filter(Boolean).join(" · ")}</small>
      {file.readable===false && <p className="text-xs text-muted">AI가 읽을 수 없는 파일{file.read_note && " · "+file.read_note}</p>}
     </div>)}
     {data.canEditBody && <div className={"attachment-drop"+(dragging?" is-over":"")}
@@ -193,37 +195,17 @@ function Workspace({ initial, projectId, taskId, projectName, people, onBack, on
      <p className="mt-1 text-xs text-muted">파일을 여기로 끌어 놓거나 여러 개를 선택하세요.</p>
     </div>}
     <p role="status" className="whitespace-pre-line text-sm text-muted">{uploadNote}</p></section>
+   <RelatedRecords projectId={projectId} taskId={taskId}/>
    <TaskComments path={path} count={commentCount} onCountChange={count => { setCommentCount(count); onChanged() }} />
    </div>
    <aside aria-label="작업 완료 확인" className="task-document-aside min-w-0 space-y-4">
    <section className="document-panel compact-conditions"><div className="flex justify-between"><h2>완료 조건 {data.task.permissions?.can_edit && <button disabled={busy} className="ml-1 text-xs font-normal text-brand" onClick={()=>setEditing("conditions")}>수정</button>}</h2><span className="text-xs text-muted">{checkedConditions.filter(i => i < data.task.conditions.length).length} / {data.task.conditions.length}</span></div>{data.ai && <p className="mt-2 text-xs text-muted">오늘 AI 확인 {data.ai.used_today} / {data.ai.daily_limit}회</p>}{editing==="conditions" ? editForm("conditions") : <><div className="condition-progress"><i style={{width: `${data.task.conditions.length ? checkedConditions.filter(i => i < data.task.conditions.length).length / data.task.conditions.length * 100 : 0}%`}}/></div><ul className="condition-list">{data.task.conditions.map((condition, i) => <li key={i}><label><input type="checkbox" checked={checkedConditions.includes(i)} onChange={e => setCheckedConditions(current => e.target.checked ? [...current,i] : current.filter(value => value !== i))}/>{condition}</label></li>)}</ul>{!data.task.conditions.length && <p className="mt-3 text-sm text-muted">등록된 완료 조건이 없어요.</p>}</>}
    <AiPanel data={data} busy={busy} onPreview={() => { void act(async () => { const check = unwrap(await request(`${path}/ai-check`, { method: "POST" })) as AiCheck; setData(old => ({ ...old, aiCheck: check })); await refresh() }) }}/></section>
-   <RecentActivity projectId={projectId} taskId={taskId} data={data} commentCount={commentCount}/>
+   <TaskRecentActivity projectId={projectId} taskId={taskId} refreshKey={data.page.last_saved_at+":"+commentCount+":"+JSON.stringify(data.task)}/>
    </aside>
    </div>
    {data.task.status === "보완 필요" && <div className="flex flex-wrap gap-3">{data.canEditBody && <button disabled={busy} className={button} onClick={() => editor?.commands.focus("end")}>계속 쓰기</button>}{data.canSubmit && <button disabled={busy || conflict} className={button} onClick={() => { void act(async () => { const result = await request(`${path}/finish-as-is`, { method: "POST" }); setData(parseTaskDetail(result)); onChanged() }) }}>이대로 마치기</button>}</div>}
-   <div className="flex flex-wrap items-center justify-between gap-4"><p className="text-xs text-muted">{data.page.last_saved_at ? `마지막 본문 저장 · ${data.page.last_edited_by?.name || "팀원"} · ${new Date(data.page.last_saved_at).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })}` : "아직 본문 저장 기록이 없어요."}</p>{data.canSubmit && ["시작 전", "작성 중", "미제출", "보완 필요"].includes(data.task.status) && <button disabled={busy || conflict} onClick={() => { void act(async () => { const result = await request(`${path}/submit`, { method: "POST" }); setData(parseTaskDetail(result)); onChanged() }) }} className="rounded-xl bg-brand px-6 py-3 font-bold text-white disabled:opacity-50">{busy ? "확인 중…" : "완료하기"}</button>}</div>
+   <div className="flex flex-wrap items-center justify-between gap-4"><p className="text-xs text-muted">{data.page.last_saved_at ? `마지막 본문 저장 · ${personName(data.page.last_edited_by)} · ${new Date(data.page.last_saved_at).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })}` : "아직 본문 저장 기록이 없어요."}</p>{data.canSubmit && ["시작 전", "작성 중", "미제출", "보완 필요"].includes(data.task.status) && <button disabled={busy || conflict} onClick={() => { void act(async () => { const result = await request(`${path}/submit`, { method: "POST" }); setData(parseTaskDetail(result)); onChanged() }) }} className="rounded-xl bg-brand px-6 py-3 font-bold text-white disabled:opacity-50">{busy ? "확인 중…" : "완료하기"}</button>}</div>
   </main>
  </>
-}
-
-
-const activityNames:Record<string,string>={TASK_CREATED:"작업 생성",TASK_EDITED:"작업 정보 수정",STATUS_CHANGED:"상태 변경",COMMENT_ADDED:"댓글 작성",FILE_UPLOADED:"파일 첨부",LINK_ADDED:"링크 추가"}
-function RecentActivity({projectId,taskId,data,commentCount}:{projectId:string;taskId:string;data:TaskDetailData;commentCount:number}){
- const [items,setItems]=useState<ActivityItem[]>([])
- const [status,setStatus]=useState("불러오는 중…")
- useEffect(()=>{
-  const controller=new AbortController()
-  setStatus("불러오는 중…")
-  listActivity(projectId,undefined,controller.signal).then(all=>{
-   if(controller.signal.aborted)return
-   setItems(all.filter(item=>String(item.taskId)===taskId))
-   setStatus("")
-  }).catch(()=>{if(!controller.signal.aborted)setStatus("최근 활동을 불러오지 못했어요.")})
-  return ()=>controller.abort()
- },[projectId,taskId,data,commentCount])
- const entries=items.map(item=>({at:item.at,actor:item.actor,label:activityNames[item.type]??"작업 활동"}))
- if(data.page.last_saved_at)entries.push({at:data.page.last_saved_at,actor:data.page.last_edited_by?.name??null,label:"본문 저장"})
- entries.sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))
- return <section className="document-panel"><h2>최근 활동</h2>{status?<p className="mt-2 text-xs text-muted">{status}</p>:entries.length?<ul className="mt-2 space-y-2">{entries.slice(0,3).map((item,i)=><li key={i} className="border-l-2 border-brand-soft pl-2 text-xs"><strong>{item.actor??"시스템"}</strong> · {item.label}<br/><time className="text-muted" dateTime={item.at}>{new Date(item.at).toLocaleString("ko-KR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}</time></li>)}</ul>:<p className="mt-2 text-xs text-muted">최근 표시할 작업 활동이 없어요.</p>}</section>
 }

@@ -1,6 +1,6 @@
+import ActivityDetail, { activityLabels } from "./ActivityDetail"
 import AssistantChat from "./AssistantChat"
 import TeamKnowledge from "./TeamKnowledge"
-import { ConsentSettings } from "./AiPanel"
 import { request as accountRequest } from "./api"
 import { demoMode, demoEmail } from "./demoApi"
 import {
@@ -236,7 +236,7 @@ function Sidebar({
     { label: "팀원·활동", icon: "users", screen: "dashboard" },
     { label: "파일함", icon: "folder", screen: "files" },
     { label: "기록", icon: "file", screen: "records" },
-    { label: "팀 메모", icon: "sparkle", screen: "memory" },
+    { label: "AI 팀원 기억", icon: "sparkle", screen: "memory" },
     { label: "내 프로필", icon: "user", screen: "profile" },
 
   ]
@@ -588,7 +588,7 @@ function AuthPage({
                   />
                 </div>
               </label>
-              {!isLogin && <label className="flex items-start gap-2 text-sm"><input required name="aiConsent" type="checkbox" className="mt-1 accent-brand"/><span>외부 AI 전송에 동의해요 (필수)<small className="mt-1 block text-muted">작업 내용을 외부 AI로 보내 완료 조건을 확인해요. 동의는 내 프로필에서 변경할 수 있어요.</small></span></label>}
+              {!isLogin && <label className="flex items-start gap-2 text-sm"><input required name="aiConsent" type="checkbox" className="mt-1 accent-brand"/><span>외부 AI 전송에 동의해요 (필수)<small className="mt-1 block text-muted">작업 내용을 외부 AI로 보내 완료 조건을 확인해요. 동의 후에는 이 화면에서 철회할 수 없어요.</small></span></label>}
               {isLogin && (
                 <div className="flex items-center justify-end text-xs">
                   <button type="button" onClick={() => changeView("forgot")} className="font-bold text-brand">
@@ -877,12 +877,13 @@ function ActivitySection({ projectId, onOpenTask }: { projectId: string; onOpenT
       <ul className="mt-4 divide-y divide-line">
         {items?.map((a, i) => (
           <li key={`${a.type}-${a.at}-${i}`} className="flex items-start justify-between gap-4 py-3 text-sm">
-            <p className="min-w-0">
+            <div className="min-w-0">
               <b className="text-ink">{a.actor ?? "팀온"}</b>{" "}
               {a.taskId && !a.taskDeleted && a.type !== "TASK_DELETED"
-                ? <button onClick={() => onOpenTask(a.taskId as number)} className="text-left text-muted hover:text-brand hover:underline">{(ACTIVITY_TEXT[a.type] ?? (() => a.type))(a)}</button>
-                : <span className="text-muted">{(ACTIVITY_TEXT[a.type] ?? (() => a.type))(a)}</span>}
-            </p>
+                ? <button onClick={() => onOpenTask(a.taskId as number)} className="text-left text-muted hover:text-brand hover:underline">{(ACTIVITY_TEXT[a.type] ?? (() => activityLabels[a.type] ?? "작업 활동"))(a)}</button>
+                : <span className="text-muted">{(ACTIVITY_TEXT[a.type] ?? (() => activityLabels[a.type] ?? "작업 활동"))(a)}</span>}
+              <ActivityDetail item={a} projectId={projectId}/>
+            </div>
             <time className="shrink-0 text-xs text-muted">{new Date(a.at).toLocaleString("ko-KR", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time>
           </li>
         ))}
@@ -1166,7 +1167,7 @@ function ProfilePage({ onNameChange, onWithdrawn }: { onNameChange: (name: strin
               </div>
             </form>
           </section>
-          <ConsentSettings />
+
           <PasswordSection />
           <WithdrawSection onWithdrawn={onWithdrawn} />
         </div>
@@ -1265,6 +1266,7 @@ function ProjectWorkspace({
   onProjectGone: () => void
 }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [firstPlanPending,setFirstPlanPending]=useState(true)
   const [panelWidth,setPanelWidth]=useState(()=>{
     try {
       const width=Number(localStorage.getItem("teamon.sidebar.width"))
@@ -1431,6 +1433,7 @@ function ProjectWorkspace({
           <TeamPlan
             projectId={project.id}
             projectName={project.name}
+            onPlanningChange={setFirstPlanPending}
             people={project.people}
             onInvite={() => { setCopyStatus(""); setInviteOpen(true) }}
             members={project.members}
@@ -1445,7 +1448,7 @@ function ProjectWorkspace({
           <FilesPage projectId={project.id} onOpenTask={openTask} onCount={setFileCount} />
         )}
         {(screen === "records" || screen === "memory") && <TeamKnowledge projectId={project.id} mode={screen}/>}
-        <AssistantChat key={project.id} projectId={project.id}/>
+        {!(screen==="plan"&&!taskId&&firstPlanPending)&&<AssistantChat key={project.id} projectId={project.id} people={project.people}/>}
         {screen === "profile" && <ProfilePage onNameChange={onNameChange} onWithdrawn={onLogout} />}
       </main>
     </div>
@@ -1623,7 +1626,7 @@ function App() {
   let id = ""
   try { id = match ? decodeURIComponent(match[1]) : "" } catch { /* Invalid URL. */ }
   const project = projects.find(p => p.id === id)
-  if (!match || !project || (match[3] && match[2] !== "tasks")) return <main className="min-h-screen bg-canvas p-8"><h1 className="text-xl font-bold">페이지를 찾을 수 없거나 접근 권한이 없어요.</h1><button onClick={home} className="mt-5 rounded-xl bg-brand px-5 py-3 text-white">내 프로젝트로 돌아가기</button></main>
+  if (!match || !project || (match[3] && match[2] !== "tasks" && match[2] !== "records")) return <main className="min-h-screen bg-canvas p-8"><h1 className="text-xl font-bold">페이지를 찾을 수 없거나 접근 권한이 없어요.</h1><button onClick={home} className="mt-5 rounded-xl bg-brand px-5 py-3 text-white">내 프로젝트로 돌아가기</button></main>
   const screen: Screen = match[2] === "records" ? "records" : match[2] === "memory" ? "memory" : match[2] === "profile" ? "profile" : match[2] === "files" ? "files" : match[2] === "team" ? "dashboard" : "plan"
   const detail = detailStatus?.id === project.id ? detailStatus : null
   // Show "loading" only before members are known, so moving between screens doesn't flash it

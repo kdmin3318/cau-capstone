@@ -1,3 +1,6 @@
+import { personName } from "./people"
+import KnowledgeMarkdown from "./KnowledgeMarkdown"
+import { navigate, useRoute } from "./router"
 import { useEffect, useRef, useState } from "react"
 
 import { request, unwrap, ApiError } from "./api"
@@ -17,30 +20,39 @@ export type RecordItem = {
   body: string
   preview: string
   version: number
+  created_by?: { name: string; withdrawn?: boolean }
   can_delete: boolean
   tasks: {
- id: number
+ id: number | string
  title: string
  deleted: boolean
 }[]
 }
 
+export type MemorySource = { id: number; title: string; kind: string; deleted: boolean }
+export type MemoryLine = { index: number; text: string; section: string; kind: "RECORD" | "CHAT" | "HUMAN"; records: MemorySource[]; chat_message_ids: number[]; author: {name: string; withdrawn?: boolean} | null; needs_check: boolean }
 export type MemoryData = {
   body: string
   version: number
-  updated_by: { name: string } | null
+  updated_by: { name: string; withdrawn?: boolean } | null
   updated_at: string
   ai_pending: boolean
   ai_available: boolean
+  lines?: MemoryLine[]
+  pending?: { count: number; records: MemorySource[]; estimated_seconds: number; waiting_consent: number }
+  refresh?: { status: "IDLE" | "RUNNING" | "DONE" | "FAILED"; started_at: string | null; finished_at: string | null }
 }
 
 export type Revision = {
   version: number
   source: string
+  edited_by?: { name: string; withdrawn?: boolean } | null
   summary: string
   body?: string
   created_at: string
   record_ids: number[]
+  records?: MemorySource[]
+  chat_message_id?: number | null
 }
 
 const kinds: Record<string, string> = {
@@ -69,10 +81,13 @@ export default function TeamKnowledge({
   projectId: string
   mode: "records" | "memory"
 }) {
+  const route=useRoute()
+  const recordId=mode==="records"?route.pathname.split("/records/")[1]:undefined
+  if(recordId)return <RecordRoute key={recordId} projectId={projectId} recordId={recordId}/>
   return (
     <main className="knowledge-page">
       <header>
-        <h1>{mode === "records" ? "팀 기록" : "팀 메모"}</h1>
+        <h1>{mode === "records" ? "팀 기록" : "AI 팀원 기억"}</h1>
         <p>
           {mode === "records"
             ? "회의와 피드백, 팀에서 정한 내용을 남겨요."
@@ -89,15 +104,13 @@ export default function TeamKnowledge({
 }
 
 function Records({ projectId }: { projectId: string }) {
+  const route=useRoute()
+  const taskFilter=route.searchParams.get("task_id")
   const [items, setItems] = useState<RecordItem[]>([])
 
   const [counts, setCounts] = useState<Record<string, number>>({})
 
   const [kind, setKind] = useState("")
-
-  const [selected, setSelected] = useState<RecordItem | null | undefined>(
-    undefined,
-  )
 
   const [error, setError] = useState("")
 
@@ -105,7 +118,6 @@ function Records({ projectId }: { projectId: string }) {
 
   const [revision, setRevision] = useState(0)
 
-  const [opening, setOpening] = useState(false)
 
   const base = projectApi(projectId)
 
@@ -114,7 +126,7 @@ function Records({ projectId }: { projectId: string }) {
     setLoading(true)
     setError("")
 
-    request(base + "/records" + (kind ? "?kind=" + kind : ""), {
+    request(base + "/records?" + new URLSearchParams({...(kind?{kind}:{}),...(taskFilter?{task_id:taskFilter}:{})}), {
       signal: c.signal,
     })
       .then((value) => {
@@ -136,27 +148,15 @@ function Records({ projectId }: { projectId: string }) {
       })
 
     return () => c.abort()
-  }, [base, kind, revision])
+  }, [base, kind, revision, taskFilter])
 
-  async function open(item: RecordItem) {
-    if (opening) return
-
-    setOpening(true)
-    setError("")
-
-    try {
-      setSelected(
-        unwrap(await request(base + "/records/" + item.id)) as RecordItem,
-      )
-    } catch (e) {
-      setError(message(e))
-    } finally {
-      setOpening(false)
-    }
+  function open(item: RecordItem) {
+    navigate(`/projects/${encodeURIComponent(projectId)}/records/${item.id}`)
   }
 
   return (
     <>
+      {taskFilter && <p className="mb-3 text-sm text-muted">선택한 작업의 관련 기록 <button className="text-brand" onClick={()=>navigate(`/projects/${encodeURIComponent(projectId)}/records`)}>필터 해제</button></p>}
       <div className="knowledge-toolbar">
         <div className="knowledge-tabs">
           {[["", "전체"], ...Object.entries(kinds)].map(([id, label]) => (
@@ -169,7 +169,7 @@ function Records({ projectId }: { projectId: string }) {
             </button>
           ))}
         </div>
-        <button className={button} onClick={() => setSelected(null)}>
+        <button className={button} onClick={() => navigate(`/projects/${encodeURIComponent(projectId)}/records/new`)}>
           ＋ 기록 추가
         </button>
       </div>
@@ -191,29 +191,27 @@ function Records({ projectId }: { projectId: string }) {
         <ul className="knowledge-records">
           {items.map((item) => (
             <li key={item.id}>
-              <button disabled={opening} onClick={() => void open(item)}>
+              <button onClick={() => void open(item)}>
                 <small>
                   {kinds[item.kind]} · {item.occurred_on}
                 </small>
                 <h2>{item.title}</h2>
-                <p>{item.preview}</p>
+                <p>{item.preview}</p>{item.created_by && <small>작성자 · {personName(item.created_by)}</small>}
               </button>
             </li>
           ))}
         </ul>
       )}
-      {selected !== undefined && (
-        <RecordEditor
-          projectId={projectId}
-          record={selected}
-          onClose={() => {
-            setSelected(undefined)
-            setRevision((v) => v + 1)
-          }}
-        />
-      )}
+
     </>
   )
+}
+
+function RecordRoute({projectId,recordId}:{projectId:string;recordId:string}){
+ const [record,setRecord]=useState<RecordItem|null>(null);const [error,setError]=useState("");const [ready,setReady]=useState(recordId==="new")
+ useEffect(()=>{if(recordId==="new")return;const c=new AbortController();request(projectApi(projectId)+"/records/"+encodeURIComponent(recordId),{signal:c.signal}).then(v=>{if(!c.signal.aborted){setRecord(unwrap(v) as RecordItem);setReady(true)}}).catch(e=>{if(!c.signal.aborted)setError(message(e))});return()=>c.abort()},[projectId,recordId])
+ const back=()=>navigate(`/projects/${encodeURIComponent(projectId)}/records`)
+ return <main className="record-page">{ready?<RecordEditor projectId={projectId} record={record} onClose={back}/>:<><p role="status">{error||"기록을 불러오는 중…"}</p><button onClick={back}>기록 목록으로</button></>}</main>
 }
 
 type RecordDraft = {
@@ -222,7 +220,7 @@ type RecordDraft = {
   source: string
   occurred_on: string
   body: string
-  task_ids: number[]
+  task_ids: (number | string)[]
 }
 
 function RecordEditor({
@@ -261,14 +259,13 @@ function RecordEditor({
 
   const saved = useRef(JSON.stringify(draft))
 
-  const dialog = useRef<HTMLDialogElement>(null)
 
   const base = projectApi(projectId) + "/records"
 
   const dirty = JSON.stringify(draft) !== saved.current
 
   useEffect(() => {
-    dialog.current?.showModal()
+
     const c = new AbortController()
     listTasks(projectId, c.signal)
       .then(setTasks)
@@ -288,6 +285,7 @@ function RecordEditor({
 
   async function save() {
     if (lock.current || conflict) return
+    if(draft.body.length>20000){setError("기록은 20,000자까지 저장할 수 있어요.");return}
 
     lock.current = true
     setBusy(true)
@@ -308,6 +306,7 @@ function RecordEditor({
       saved.current = JSON.stringify(draft)
       setCurrent(data)
       setNotice("저장됨")
+      if(!current)navigate(`/projects/${encodeURIComponent(projectId)}/records/${data.id}`,true)
     } catch (e) {
       setError(message(e))
       if (e instanceof ApiError && e.status === 409) setConflict(true)
@@ -318,7 +317,7 @@ function RecordEditor({
   }
 
   useEffect(() => {
-    if (!current || !dirty || busy || error || conflict || !draft.title.trim())
+    if (!dirty || busy || error || conflict || !draft.title.trim())
       return
 
     const timer = setTimeout(() => void save(), 1500)
@@ -406,28 +405,15 @@ function RecordEditor({
   }
 
   return (
-    <dialog
-      ref={dialog}
-      className="knowledge-dialog"
-      aria-label={record ? "기록 수정" : "기록 추가"}
-      onCancel={(e) => {
-        e.preventDefault()
-        close()
-      }}
-    >
-      <header>
-        <h2>{record ? "기록 수정" : "기록 추가"}</h2>
-        <button disabled={busy} onClick={close} aria-label="기록 창 닫기">
-          ✕
-        </button>
-      </header>
+    <section className="record-document" aria-label={record ? "기록 수정" : "기록 추가"}>
+      <header className="record-document-top"><button disabled={busy} onClick={close}>← 팀 기록</button><span role="status">{busy?"저장 중…":dirty?"저장 대기 중…":notice||"제목을 쓰면 저장돼요"}</span></header>
       <form
         onSubmit={(e) => {
           e.preventDefault()
           void save()
         }}
       >
-        <fieldset disabled={busy} className="grid min-w-0 gap-3">
+        <fieldset disabled={busy} className="record-document-fields">
           <div className="grid gap-3 sm:grid-cols-2">
             <label>
               종류
@@ -456,11 +442,13 @@ function RecordEditor({
               />
             </label>
           </div>
-          <label>
-            제목
+          {current?.created_by && <p className="text-xs text-muted">작성자 · {personName(current.created_by)}</p>}
+          <label className="record-title">
+            <span className="sr-only">제목</span>
             <input
               className={field}
               required
+              placeholder="제목"
               maxLength={100}
               value={draft.title}
               onChange={(e) => setDraft({ ...draft, title: e.target.value })}
@@ -491,17 +479,7 @@ function RecordEditor({
               />
             </label>
           )}
-          <label>
-            내용
-            <textarea
-              aria-label="내용"
- className={field + " knowledge-body"}
-              maxLength={20000}
-              value={draft.body}
-              onChange={(e) => setDraft({ ...draft, body: e.target.value })}
-              placeholder="회의 내용과 결정 사항을 적어 주세요. 마크다운을 사용할 수 있어요."
-            />
-          </label>
+          <section className="record-body"><div className="record-body-tools"><span>내용을 적거나 회의록 틀로 시작해요.</span><button type="button" onClick={()=>{if(!draft.body||confirm("작성한 본문을 회의록 틀로 바꿀까요?"))setDraft({...draft,body:"## 회의에서 정한 것\n\n## 다음 할 일\n\n## 확인할 것\n"})}}>회의록 틀</button></div><KnowledgeMarkdown value={draft.body} disabled={busy} label="기록 내용" onChange={body=>setDraft({...draft,body})}/><small>{draft.body.length} / 20,000자 · 입력을 멈추면 자동 저장돼요.</small></section>
           <fieldset>
             <legend>관련 작업 · 최대 10개</legend>
             <div className="knowledge-task-list">
@@ -509,18 +487,18 @@ function RecordEditor({
                 <label key={task.id}>
                   <input
                     type="checkbox"
-                    checked={draft.task_ids.includes(Number(task.id))}
+                    checked={draft.task_ids.some(id=>String(id)===String(task.id))}
                     disabled={
-                      !draft.task_ids.includes(Number(task.id)) &&
+                      !draft.task_ids.some(id=>String(id)===String(task.id)) &&
                       draft.task_ids.length >= 10
                     }
                     onChange={(e) =>
                       setDraft({
                         ...draft,
                         task_ids: e.target.checked
-                          ? [...draft.task_ids, Number(task.id)]
+                          ? [...draft.task_ids, task.id]
                           : draft.task_ids.filter(
-                              (id) => id !== Number(task.id),
+                              (id) => String(id) !== String(task.id),
                             ),
                       })
                     }
@@ -597,8 +575,12 @@ function RecordEditor({
           </div>
         </fieldset>
       </form>
-    </dialog>
+    </section>
   )
+}
+
+function MemorySources({records,projectId}:{records:MemorySource[];projectId:string}) {
+ return <>{records.map(record=>record.deleted?<span key={record.id} className="text-muted">{record.title} (삭제됨)</span>:<button key={record.id} className="text-brand underline" onClick={()=>navigate(`/projects/${encodeURIComponent(projectId)}/records/${record.id}`)}>{record.title}</button>)}</>
 }
 
 function Memory({ projectId }: { projectId: string }) {
@@ -624,7 +606,44 @@ function Memory({ projectId }: { projectId: string }) {
 
   const base = projectApi(projectId) + "/memory"
 
+  const [reflecting,setReflecting]=useState(false)
   const dirty = !!data && body !== data.body
+  const running = reflecting || data?.refresh?.status === "RUNNING"
+  const latest = useRef({data,body,dirty})
+  latest.current = {data,body,dirty}
+
+  // Keep server status current without replacing unsaved local edits or their base version.
+  useEffect(()=>{
+    const c=new AbortController(); let timer: ReturnType<typeof setTimeout>; let inFlight=false
+    async function poll(){
+      if(c.signal.aborted || inFlight)return
+      inFlight=true
+      try {
+        const next=unwrap(await request(base,{signal:c.signal})) as MemoryData
+        if(c.signal.aborted)return
+        const current=latest.current
+        if(!lock.current){
+          if(current.dirty){
+            setData(previous=>previous?{...previous,pending:next.pending,refresh:next.refresh,ai_pending:next.ai_pending,ai_available:next.ai_available}:previous)
+            if(current.data && next.version!==current.data.version){setConflict(true);setNotice("다른 팀원이 메모를 바꿨어요. 작성 중인 내용은 보관했어요. 최신 메모를 확인해 주세요.")}
+          }else{
+            setData(next);setBody(next.body)
+            if(current.data && (next.version!==current.data.version || current.data.refresh?.status!==next.refresh?.status)){
+              setRevisions(unwrap(await request(base+"/revisions",{signal:c.signal})) as Revision[])
+            }
+          }
+        }
+      }catch(e){if(!c.signal.aborted)setError(message(e))}
+      finally{inFlight=false;if(!c.signal.aborted)timer=setTimeout(poll,latest.current.data?.refresh?.status==="RUNNING"?2500:15000)}
+    }
+    timer=setTimeout(poll,2500)
+    const focus=()=>{clearTimeout(timer);void poll()}
+    const onMemoryChange=(e:Event)=>{if((e as CustomEvent).detail?.projectId===projectId)focus()}
+    window.addEventListener("focus",focus)
+    window.addEventListener("team-memory-changed",onMemoryChange)
+    return()=>{c.abort();clearTimeout(timer);window.removeEventListener("focus",focus);window.removeEventListener("team-memory-changed",onMemoryChange)}
+  },[base])
+  useEffect(()=>{const prevent=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault();e.returnValue=""}};window.addEventListener("beforeunload",prevent);return()=>window.removeEventListener("beforeunload",prevent)},[dirty])
 
   useEffect(() => {
     const c = new AbortController()
@@ -655,21 +674,22 @@ function Memory({ projectId }: { projectId: string }) {
 
     lock.current = true
     setBusy(true)
+    setReflecting(suffix==="/refresh")
     setError("")
 
     try {
-      const next = unwrap(
+      const response = unwrap(
         await request(base + suffix, {
           method,
           ...(payload ? { body: JSON.stringify(payload) } : {}),
         }),
       ) as MemoryData
-
+      const next = response
       setData(next)
       setBody(next.body)
       setPreview(null)
       setNotice(
-        suffix === "/refresh" ? "팀 메모 반영을 확인했어요." : "저장했어요.",
+        suffix === "/refresh" ? (next.ai_pending?"반영했어요. 아직 읽을 기록이 남아 있어요.":"AI 팀원 기억 반영을 확인했어요.") : "저장했어요.",
       )
 
       try {
@@ -679,10 +699,14 @@ function Memory({ projectId }: { projectId: string }) {
       }
     } catch (e) {
       setError(message(e))
-      if (e instanceof ApiError && e.status === 409) setConflict(true)
+      if (e instanceof ApiError && e.status === 409 && suffix !== "/refresh") setConflict(true)
+      if(suffix === "/refresh"){
+        try { const next=unwrap(await request(base)) as MemoryData; setData(next);setBody(next.body) } catch { /* Keep the original error and retry through polling. */ }
+      }
     } finally {
       lock.current = false
       setBusy(false)
+      setReflecting(false)
     }
   }
 
@@ -703,33 +727,32 @@ function Memory({ projectId }: { projectId: string }) {
           <span className="text-sm text-muted">
             버전 {data.version} ·{" "}
             {data.ai_pending
-              ? "AI 팀원이 곧 메모에 반영해요"
+              ? "새 기록이 있어요 · 지금 반영"
               : "기록 반영 대기 없음"}
           </span>
           <button
             className={button}
-            disabled={busy || dirty || !data.ai_available || !data.ai_pending}
+            disabled={busy || running || dirty || conflict || !data.ai_available || !data.ai_pending}
             onClick={() => void mutate("/refresh", "POST")}
           >
             AI 지금 반영
           </button>
         </div>
         <label className="sr-only" htmlFor="team-memory">
-          팀 메모 본문
+          AI 팀원 기억 본문
         </label>
-        <textarea
-          id="team-memory"
-          className={field + " knowledge-memory-body"}
-          maxLength={10000}
-          disabled={busy}
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-        />
+        {running&&<div className="memory-progress" role="status"><span className="memory-spinner"/>AI 팀원이 새 기록{data.pending ? ` ${data.pending.count}개를` : "을"} 읽는 중이에요{data.pending ? ` (${data.pending.estimated_seconds}초쯤 걸려요)` : ""}</div>}
+        {!running && data.refresh?.status === "FAILED" && <p role="alert" className="text-danger">메모 반영을 완료하지 못했어요. 지금 반영을 다시 눌러 주세요.</p>}
+        <div className={running?"memory-document is-reflecting":"memory-document"} aria-busy={running}><KnowledgeMarkdown value={body} onChange={setBody} disabled={busy || running || conflict} label="AI 팀원 기억 본문"/></div>
+        {!dirty && !!data.lines?.length && <details className="memory-line-sources"><summary>줄별 출처 ({data.lines.length})</summary><ul>{data.lines.map(line=><li key={line.index}>
+          <p>{line.needs_check && <strong className="text-warning">확인 필요 · </strong>}{line.text}</p>
+          <div className="memory-source-links"><small>{line.section} · </small>{line.kind === "HUMAN" ? <small>{line.author?personName(line.author):"사람"}이 씀</small> : line.kind === "CHAT" ? <small>채팅에서{line.chat_message_ids.map(id=>` · 대화 #${id}`).join("")}</small> : <MemorySources records={line.records} projectId={projectId}/>}</div>
+        </li>)}</ul></details>}
         <div className="knowledge-toolbar">
           <small>{body.length} / 10,000자 · 마크다운</small>
           <button
             className={button}
-            disabled={busy || !dirty || conflict}
+            disabled={busy || running || !dirty || conflict || body.length>10000}
             onClick={() =>
               void mutate("", "PUT", { body, base_version: data.version })
             }
@@ -758,6 +781,13 @@ function Memory({ projectId }: { projectId: string }) {
         </button>
       </section>
       <aside>
+        {data.pending && <section className="memory-pending">
+          <h2>기록에서 반영</h2>
+          <p>읽을 새 기록 {data.pending.count}개</p>
+          {data.pending.count>0 && <><small>예상 {data.pending.estimated_seconds}초</small><details><summary>읽을 기록 보기</summary><div className="memory-source-links"><MemorySources records={data.pending.records} projectId={projectId}/></div></details></>}
+          {data.pending.waiting_consent>0 && <p className="text-warning">동의를 기다리는 기록 {data.pending.waiting_consent}개 · 작성자가 동의하면 다음 반영 때 읽어요.</p>}
+          {dirty && <p>작성 중인 메모를 먼저 저장해 주세요.</p>}
+        </section>}
         <h2>버전 기록</h2>
         <ul className="knowledge-revisions">
           {revisions.map((rev) => (
@@ -785,21 +815,24 @@ function Memory({ projectId }: { projectId: string }) {
                       AI: "AI 팀원",
                       HUMAN: "팀원 수정",
                       REVERT: "되돌리기",
+                      CHAT: "채팅에서 반영",
                     } as Record<string, string>)[rev.source]
                   }
                 </strong>
-                <p>{rev.summary}</p>
+                {rev.edited_by && <small>{personName(rev.edited_by)}</small>}<p>{rev.summary}</p><time className="text-xs text-muted">{new Date(rev.created_at).toLocaleString("ko-KR")}</time>
               </button>
+              {!!rev.records?.length && <div className="memory-source-links"><MemorySources records={rev.records} projectId={projectId}/></div>}
+              {rev.chat_message_id != null && <small>채팅에서 반영 · 대화 #{rev.chat_message_id}</small>}
             </li>
           ))}
         </ul>
         {preview && (
           <section className="memory-preview">
             <h3>버전 {preview.version}</h3>
-            <pre>{preview.body}</pre>
+            <KnowledgeMarkdown value={preview.body||""} label="이전 버전 메모"/>
             <button
               className={button}
-              disabled={busy || conflict}
+              disabled={busy || running || conflict}
               onClick={() => {
                 if (window.confirm("현재 메모를 이 버전으로 되돌릴까요?"))
                   void mutate("/revert", "POST", {
