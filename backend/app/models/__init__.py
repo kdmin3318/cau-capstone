@@ -17,6 +17,7 @@ from app.models.task import (
     TaskEditLog,
     TaskFlag,
     TaskPage,
+    TaskPageRevision,
     TaskStatusLog,
 )
 from app.models.user import EmailVerificationCode, User
@@ -38,6 +39,7 @@ __all__ = [
     "Task",
     "TaskAssignee",
     "TaskPage",
+    "TaskPageRevision",
     "Attachment",
     "Submission",
     "TaskStatusLog",

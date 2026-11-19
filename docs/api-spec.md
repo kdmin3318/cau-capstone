@@ -209,13 +209,24 @@
 |---|---|
 | `TASK_CREATED` | - |
 | `STATUS_CHANGED` | `{from, to, reason}` (마감 자동 판정이면 `actor: null`) |
-| `TASK_EDITED` | `{field}` (TITLE, ASSIGNEES, DUE_AT …) |
+| `TASK_EDITED` | `{field, key, from, to}` **바뀌기 전/후** (11/17). `key`: `title` · `description` · `assignees` · `start_date` · `due_date` · `completion_criteria` · `deliverable_type`. `due_date`는 한국 날짜. 담당자면 `from`/`to`는 user_id 목록이고 `from_people`/`to_people`에 이름까지 → "서연 → 현우" |
 | `TASK_DELETED` | - |
-| `COMMENT_ADDED` | `{preview}` (60자) |
-| `FILE_UPLOADED` / `LINK_ADDED` | `{name}` / `{url}` |
+| `BODY_EDITED` | `{revision_id, version, summary}` 본문 수정 요약 ("3줄 추가, 1줄 지움"). 같은 사람이 10분 안에 이어서 자동 저장한 건 한 줄. **버전 보기**: 아래 본문 버전 API |
+| `COMMENT_ADDED` | `{comment_id, preview, deleted}` (60자). 나중에 지운 댓글은 `preview: ""`, `deleted: true` |
+| `COMMENT_EDITED` / `COMMENT_DELETED` | `{comment_id, preview}` (고친 내용) / `{comment_id}` (`actor`는 지운 사람) |
+| `FILE_UPLOADED` / `FILE_DELETED` | `{name, file_id}` / `{name}` (`actor`는 지운 사람) |
+| `LINK_ADDED` / `LINK_DELETED` | `{url, title}` / `{url}` |
 | `MEMBER_JOINED` / `MEMBER_LEFT` | - (`actor`가 그 사람, `task: null`) |
 
 더 보기: 마지막 항목의 `at`을 `before`로 보내기. `limit` 1~100
+
+### 본문 버전 (11/17, 최근 활동 '버전 보기')
+| 요청 | 설명 |
+|---|---|
+| GET `/api/projects/{id}/tasks/{task_id}/page/revisions?limit=30` | 최신부터 `[{id, version, summary, edited_by, started_at, saved_at}]` |
+| GET `/api/projects/{id}/tasks/{task_id}/page/revisions/{revision_id}` | + `content`(그 버전 본문), `previous`(직전 본문, 바뀐 곳 표시용). 없으면 404 `REVISION_NOT_FOUND` |
+
+자동 저장이라 저장마다 남기지 않고, 같은 사람이 10분 안에 이어서 저장하면 한 버전으로 합쳐요. 11/17 전에 쓴 본문은 버전이 없어요.
 
 ---
 
@@ -617,7 +628,7 @@ AI는 사람이 'AI 팀원에게 받기'를 누를 때만 불러요.
 
 | 요청 | 설명 |
 |---|---|
-| GET `/api/projects/{id}/records?kind=FEEDBACK&task_id=12` | 목록 (언제 기준 최신순). `counts`는 탭 숫자 (필터와 상관없이 전체). `task_id`는 작업 페이지 '관련 기록' |
+| GET `/api/projects/{id}/records?kind=FEEDBACK&task_id=12` | 목록 (언제 기준 최신순). `counts`는 탭 숫자 (필터와 상관없이 전체). `task_id`는 작업 페이지 '관련 기록'. `limit=3`이면 앞 3개만, `total`은 조건에 맞는 전체 수 → "관련 기록 N개 · 전체 보기" (11/17) |
 | POST `/api/projects/{id}/records` | 새 기록 `{kind, title, source?, occurred_on?, body, task_ids[]}`. `occurred_on` 비우면 오늘 |
 | GET `/api/projects/{id}/records/{rid}` | 열기 (`body`, `version`, `can_delete`) |
 | PATCH `/api/projects/{id}/records/{rid}` | **자동 저장**. 보낸 칸만 바꿈. 바뀐 게 있을 때만 `version` +1. `base_version`을 보내면 그사이 다른 사람이 저장했을 때 409 `VERSION_CONFLICT` |

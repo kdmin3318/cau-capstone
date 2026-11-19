@@ -81,6 +81,7 @@ def delete_comment(db: Session, ctx: ProjectContext, task_id: int, comment_id: i
     if c.author_id != ctx.member.user_id and not ctx.is_leader:
         raise forbidden("댓글은 쓴 사람이나 조장만 지울 수 있어요.")
     c.deleted_at = func.now()
+    c.deleted_by = ctx.member.user_id
     db.commit()
 
 

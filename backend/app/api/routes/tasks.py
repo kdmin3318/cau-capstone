@@ -6,6 +6,8 @@ from fastapi.responses import FileResponse
 
 from app.api.deps import DbSession, get_project
 from app.schemas.task import (
+    PageRevisionOut,
+    PageRevisionSummary,
     AiCheckOut,
     FileOut,
     CommentCreate,
@@ -89,6 +91,20 @@ def delete_task(task_id: int, ctx: Project, db: DbSession) -> None:
 def save_page(task_id: int, body: PageSave, ctx: Project, db: DbSession) -> PageSaveResult:
     page, task = task_service.save_page(db, ctx, task_id, content=body.content, base_version=body.base_version)
     return PageSaveResult(page=task_view.page_out(page, db=db), status=task.status)
+
+
+@router.get("/{task_id}/page/revisions", response_model=list[PageRevisionSummary],
+            summary="본문 버전 목록 (최신부터, 최근 활동 '버전 보기')", responses=_common)
+def list_page_revisions(task_id: int, ctx: Project, db: DbSession,
+                        limit: Annotated[int, Query(ge=1, le=100)] = 30) -> list[PageRevisionSummary]:
+    return [PageRevisionSummary(**r) for r in task_service.page_revisions(db, ctx, task_id, limit=limit)]
+
+
+@router.get("/{task_id}/page/revisions/{revision_id}", response_model=PageRevisionOut,
+            summary="그 버전의 본문 전체 (직전 본문과 함께)",
+            responses={**_common, 404: {"description": "TASK_NOT_FOUND · REVISION_NOT_FOUND"}})
+def get_page_revision(task_id: int, revision_id: int, ctx: Project, db: DbSession) -> PageRevisionOut:
+    return PageRevisionOut(**task_service.page_revision(db, ctx, task_id, revision_id))
 
 
 @router.post("/{task_id}/links", response_model=LinkOut, status_code=status.HTTP_201_CREATED, summary="링크 붙이기", responses=_common)

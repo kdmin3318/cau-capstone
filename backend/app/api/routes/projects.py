@@ -214,7 +214,8 @@ def list_team_files(ctx: Project, db: DbSession) -> list[TeamFileOut]:
     "/{project_id}/activity",
     response_model=list[ActivityOut],
     summary="최근 활동 (최신순)",
-    description="작업 추가·상태 변경·수정·삭제, 댓글, 파일·링크, 멤버 들어옴·나감을 시간순으로. "
+    description="작업 추가·상태 변경·수정(전/후)·삭제, 본문 수정(요약·버전), 댓글·파일·링크 추가/수정/삭제, "
+    "멤버 들어옴·나감을 시간순으로. "
     "더 보기는 마지막 항목의 `at`을 `before`로 보내기. "
     "`task_id`면 그 작업 활동만(작업 페이지 '최근 활동'), `type`은 여러 번 보내면 그 종류들만 (예: `?type=COMMENT_ADDED&type=FILE_UPLOADED`).",
     responses={**_member_errors, 404: {"description": "TASK_NOT_FOUND (task_id가 이 프로젝트 작업이 아님)"},
@@ -234,7 +235,13 @@ def recent_activity(
     if types and not types <= set(team_feed.ACTIVITY_TYPES):
         raise AppError(422, "INVALID_ACTIVITY_TYPE", f"type은 {', '.join(team_feed.ACTIVITY_TYPES)} 중에서 골라 주세요.")
     items = team_feed.recent_activity(db, ctx, limit=limit, before=before, task_id=task_id, types=types)
-    people = _people(db, {a.actor_id for a in items if a.actor_id is not None})
+    assignee_ids = {uid for a in items if a.detail.get("field") == "ASSIGNEES"
+                    for uid in (a.detail.get("from") or []) + (a.detail.get("to") or []) if isinstance(uid, int)}
+    people = _people(db, {a.actor_id for a in items if a.actor_id is not None} | assignee_ids)
+    for a in items:  # 담당자 변경은 '누구 → 누구'로 바로 보여 줄 수 있게 이름까지 (11/16 회의)
+        if a.detail.get("field") == "ASSIGNEES":
+            for side in ("from", "to"):
+                a.detail[f"{side}_people"] = [people[u].model_dump() for u in (a.detail.get(side) or []) if u in people]
     return [
         ActivityOut(
             type=a.type,
