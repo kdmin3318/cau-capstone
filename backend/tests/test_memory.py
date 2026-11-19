@@ -337,7 +337,7 @@ def test_assistant_reads_memory(client, project, people, db):
     p = ctx_prompt()
     assert "[M] 팀 메모\n## 정한 것\n- 팀원2이 정리: 가격은 공식 홈페이지 기준" in p
     c = assistant.build_context(db, _ctx(db, project, s))
-    assert assistant._source_out(c, "M") == {"type": "MEMORY", "label": "팀 메모"}
+    assert assistant._source_out(c, "M") == {"type": "MEMORY", "label": "AI 팀원 기억"}
 
 
 def _ctx(db, project, who):

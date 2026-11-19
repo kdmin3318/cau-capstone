@@ -528,7 +528,7 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 ### GET `/api/projects/{id}/assistant` — 채팅 창 열 때
 ```json
 { "available": true, "unavailable_code": null, "unavailable_message": null,
-  "task_count": 10, "subtitle": "팀 작업 10개와 댓글·일정·팀 메모를 보고 답해요", "remaining_today": 30,
+  "task_count": 10, "subtitle": "팀 작업 10개와 댓글·일정·AI 팀원 기억를 보고 답해요", "remaining_today": 30,
   "suggestions": ["화면 흐름도 어디까지 됐어?", "다음 주 마감인 작업 뭐 있어?", "최근에 팀에서 정한 거 알려줘"],
   "notice": "작업 내용·댓글·일정은 누구 것이든 답해요 · AI 팀원 확인 피드백은 담당자에게만 보여서 답하지 않아요" }
 ```
@@ -547,16 +547,16 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
     "tasks": [] } }
 ```
 "다음 주 마감인 작업 뭐 있어?"처럼 목록으로 답하면 `tasks`에 카드가 와요 (`sources`에는 `{type: "CALENDAR", label: "팀 달력"}`)
-팀 메모(4-5)를 근거로 답하면 `sources`에 `{type: "MEMORY", label: "팀 메모"}` (누르면 메모 탭). AI 팀원은 답할 때 팀 메모를 항상 **통째로**(10,000자까지) 먼저 읽고, 댓글과 다르면 메모를 따라요
+AI 팀원 기억(4-5)를 근거로 답하면 `sources`에 `{type: "MEMORY", label: "AI 팀원 기억"}` (누르면 메모 탭). AI 팀원은 답할 때 AI 팀원 기억를 항상 **통째로**(10,000자까지) 먼저 읽고, 댓글과 다르면 메모를 따라요
 ```json
 "tasks": [ { "id": 3, "title": "경쟁 브랜드 자료조사", "assignees": [{ "user_id": 3, "name": "현우" }, { "user_id": 2, "name": "서연" }],
              "due_at": "...", "due_label": "10/20", "status": "DRAFTING" } ]
 ```
 화면: `answer` 문장 → `quote`가 있으면 인용 상자 → `tasks` 카드 → 맨 아래 `sources[].label`을 "출처 · …"로
 
-**팀 메모에 적기 (11/17, Claude Code의 메모리처럼)**: 질문한 팀원이 팀이 새로 정한 것(결정·바뀐 일정·역할)을 말하면 AI가 판단해서 **바로** 팀 메모에 적어요 (승인 단계 없음). 그러면 `answer.memory_update`가 와요
+**AI 팀원 기억에 적기 (11/17, Claude Code의 메모리처럼)**: 질문한 팀원이 팀이 새로 정한 것(결정·바뀐 일정·역할)을 말하면 AI가 판단해서 **바로** AI 팀원 기억에 적어요 (승인 단계 없음). 그러면 `answer.memory_update`가 와요
 ```json
-"memory_update": { "summary": "팀 메모에 적었어요: 12/4 중간 점검", "lines": ["12/4 중간 점검"], "version": 6, "undone": false }
+"memory_update": { "summary": "AI 팀원 기억에 적었어요: 12/4 중간 점검", "lines": ["12/4 중간 점검"], "version": 6, "undone": false }
 ```
 - 채팅에 `summary` + **[되돌리기]** (`POST .../assistant/messages/{id}/undo-memory`). `undone: true`면 버튼 숨기기
 - 메모 화면에는 그 줄이 `kind: "CHAT"`, `chat_message_ids: [id]`로, 버전 기록에는 `source: "CHAT"`으로 보여요
@@ -579,7 +579,7 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 - 팀원 이름은 '팀원1'처럼 바꿔 보내고 답에서 되돌림. 이메일·전화번호·학번은 가림
 - AI 확인 결과(피드백)는 담당자에게만 보이는 정보라 **보내지 않음**
 - 같은 사람의 지난 대화를 **최근 10개(3,000자까지)** 함께 보내서 "그럼 출처는?" 같은 이어서 묻기가 됨 (11/17: 3개 → 10개)
-- **빠르게 (11/17)**: 팀 기록이 8,000자를 넘으면 서버가 질문으로 검색해서(BM25, PR #34 실험의 '서버 검색') 관련 작업 본문·댓글만 보내요. 작업 이름·담당·일정 한 줄과 팀 메모는 항상 보내서 일정 질문은 그대로 돼요
+- **빠르게 (11/17)**: 팀 기록이 8,000자를 넘으면 서버가 질문으로 검색해서(BM25, PR #34 실험의 '서버 검색') 관련 작업 본문·댓글만 보내요. 작업 이름·담당·일정 한 줄과 AI 팀원 기억는 항상 보내서 일정 질문은 그대로 돼요
 - 답에 섞여 나오던 `[T3]` 같은 번호·`` ` `` 기호, 인용의 `` ` ``·따옴표는 서버가 빼요. "관련 작업" 대신 작업 이름으로 말하게 함
 - 키 없이 화면 붙일 때: `LLM_PROVIDER=fake` → 질문 낱말이 겹치는 댓글·본문을 인용해서 답함
 
@@ -669,7 +669,9 @@ AI는 사람이 'AI 팀원에게 받기'를 누를 때만 불러요.
 
 ---
 
-## 4-5. 팀 메모 = AI 팀원의 기억 (11/12, 동민 설계 2단계)
+## 4-5. AI 팀원 기억 (11/12, 동민 설계 2단계)
+
+> 11/17 동민: 화면 이름을 **'팀 메모' → 'AI 팀원 기억'**으로 바꿈. API 주소(`/memory`)와 응답 칸 이름(`memory_update` 등)은 그대로예요.
 Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문서 하나**. AI 팀원은 답할 때 항상 이걸 먼저 읽어요.
 - 처음 열면 빈 칸 4개: `## 정한 것` · `## 일정` · `## 피드백` · `## 역할`
 - **팀원 누구나 바로 고침** (확인 단계 없음). 바뀔 때마다 버전이 남고 **되돌리기** 한 번으로 원래대로
@@ -843,7 +845,7 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
  "note": "조사와 정리를 나눠서 동시에 할 수 있게 했어요.", "dropped": 0, "remaining_today": 48}
 ```
 - 날짜는 단계 기간 안(오늘보다 앞이면 오늘부터)으로 서버가 맞춤. 그 단계에 이미 있는 작업과 같은 제목은 빼고 `dropped`로 셈
-- 담당은 화면에서 골라 `POST tasks`(`phase_id` 포함)로 넣기. AI에 보내는 것: 단계 이름·설명·기간, 덧붙인 말, 그 단계 작업 제목, 프로젝트 소개, 팀 메모 (이름은 팀원N)
+- 담당은 화면에서 골라 `POST tasks`(`phase_id` 포함)로 넣기. AI에 보내는 것: 단계 이름·설명·기간, 덧붙인 말, 그 단계 작업 제목, 프로젝트 소개, AI 팀원 기억 (이름은 팀원N)
 - 하루 횟수는 계획 받기·조건 추천과 같이 셈. 오류는 계획 받기와 같고, 400 `PHASE_REQUIRED` · `PHASE_DATES`, 404 `PHASE_NOT_FOUND`
 
 ## 4-8. 대화 후 계획 수정 초안 (11/17, PDF 'AI 계획 수정 초안')
@@ -870,7 +872,7 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
 - 화면: `before` → `after`로 '전 → 후' (바뀌는 칸만 `after`에). 단계(`target: "phase"`)는 `due_date`가 끝나는 날
 - 서버가 맞추는 것: 없는 작업·단계 번호, 끝난 작업(완료·제출됨) 바꾸기, 바뀌는 게 없는 변경은 버림. 날짜는 오늘 뒤로. 12개까지
 - 초안은 `kind: "REVISION"`으로 저장 (`GET /plan/drafts/current?kind=REVISION`, `PUT /plan/drafts/{id}`로 고친 것 저장)
-- AI에 보내는 것: 단계·작업(이름·담당·상태·기간·단계·조건, 60개), 팀 메모, 고른 대화, 요청 (이름은 팀원N). 하루 횟수는 계획 받기와 같이 셈
+- AI에 보내는 것: 단계·작업(이름·담당·상태·기간·단계·조건, 60개), AI 팀원 기억, 고른 대화, 요청 (이름은 팀원N). 하루 횟수는 계획 받기와 같이 셈
 
 ### 반영 `POST /projects/{id}/plan/revise/apply` · 한 번에
 ```json
@@ -885,6 +887,49 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
 - 권한은 평소와 같음: 마감은 조장만(403), 작업 삭제는 조장·만든 사람
 - 응답 `{created_task_ids, updated_task_ids, deleted_task_ids, created_phase_ids, updated_phase_ids, deleted_phase_ids}`
 - `draft_id`를 주면 그 초안은 '반영됨' → 두 번 반영하면 409 `PLAN_ALREADY_APPLIED`
+
+## 4-9. AI 팀원에게 맡기기: 보고서 취합본·PPT 발표 초안 (11/17 동민)
+작업을 만들 때 담당자로 **AI 팀원**을 고르면, 고른 작업·파일을 모아 AI가 보고서나 발표 초안을 만들어요. AI 팀원은 혼자 맡아요 (사람과 같이 못 고름).
+
+### 맡기기 = 작업 만들기 `POST /projects/{id}/tasks`
+```json
+{"title": "중간 발표 자료", "due_date": "2026-12-03", "assignee_ids": [],
+ "ai_assignment": {"formats": ["보고서", "PPT"], "instructions": "발표 10분 분량",
+                   "sources": [{"kind": "TASK", "id": 12}, {"kind": "FILE", "id": 7}]}}
+```
+- `formats`: `보고서`(보고서 취합본) · `PPT`(발표 초안) 하나 또는 둘. `sources`: 이 프로젝트의 사람이 맡은 작업(`TASK`)과 첨부 파일(`FILE`, 30개까지). 다른 프로젝트·지운 자료·AI 작업은 422
+- `ai_assignment`가 있으면 `assignee_ids`는 빈 배열이어야 함 (사람 작업은 그대로 1명 이상)
+- 작업 응답(목록·상세)의 `ai_assignment`: `{formats, instructions, sources: [{kind, id, title, confirmed, owner, deleted}]}`. `confirmed`는 그 작업이 끝났는지 (파일은 항상 true) → 화면 'n / m 확인됨'
+- 고치기: `PATCH tasks/{id}`에 `ai_assignment` (AI 팀원 작업만). AI 작업에 사람 담당자를 넣거나 사람 작업을 AI에게 넘기면 422
+- 사람 담당자가 없어서 **마감 판정·중간 점검·'담당자 없음' 목록에서 빠져요**
+
+### 만들기 `POST /projects/{id}/tasks/{task_id}/ai-deliverable`
+`{"formats": ["PPT"]}` (비우면 맡길 때 고른 형식 전부) → 결과물 상태 (아래 GET과 같은 모양). 팀원 누구나, 형식마다 AI 한 번 (10~30초).
+- 다시 누르면 새 버전 (`version` 2, 3 …). 처음 만들면 작업이 `DRAFTING`(작성 중)
+- AI에 보내는 것: 고른 작업의 제목·담당·완료 조건·본문, 파일에서 꺼낸 글 (자료 하나 4,000자, 전체 24,000자까지). 이름은 팀원N, 연락처·학번 가림
+- **담당자 모두가 동의한 작업, 동의한 사람이 올린 파일만** 보내요. 나머지는 `skipped`에 `reason: NO_CONSENT · DELETED · TOO_LONG`
+- 오류: 403 `AI_CONSENT_REQUIRED`(누른 사람 미동의) · 400 `NOT_AI_TASK` · `AI_NO_SOURCES`(보낼 수 있는 자료가 없음) · 502 `AI_FAILED` · 503 `AI_OFF`
+
+### 보기 `GET /projects/{id}/tasks/{task_id}/ai-deliverable`
+```json
+{"task_id": 31, "status": "DRAFTING", "attempts": 3,
+ "assignment": {"formats": ["보고서", "PPT"], "sources": [{"kind": "TASK", "id": 12, "title": "경쟁 서비스 조사", "confirmed": true, "owner": "서연"}]},
+ "latest": [
+   {"id": 5, "format": "보고서", "version": 1,
+    "content": {"title": "…", "summary": "…", "sections": [{"heading": "…", "body": "문단\n\n문단", "sources": ["S1"]}]},
+    "sources": [{"key": "S1", "kind": "TASK", "id": 12, "title": "경쟁 서비스 조사"}], "skipped": [],
+    "download_path": "/projects/3/tasks/31/ai-deliverable/5/download", "created_by": {"user_id": 2, "name": "서연", "withdrawn": false}, "created_at": "…"},
+   {"id": 6, "format": "PPT", "version": 2,
+    "content": {"title": "…", "slides": [{"title": "…", "bullets": ["…"], "note": "발표 대본", "sources": ["S1", "S2"]}]}, "…": "…"}]}
+```
+- 내용의 `sources`(S1 …)를 `sources[].key`로 찾아 '출처 · 작업 보기' 링크 (`kind: TASK`면 그 작업 페이지)
+- `latest`는 형식마다 최신 하나 (보고서 → PPT 순). 실패한 시도는 `attempts`에만 셈
+
+### 내려받기 `GET .../ai-deliverable/{deliverable_id}/download`
+`.docx`(보고서: 제목·요약·절·절마다 출처) · `.pptx`(표지 + 슬라이드마다 요점, **발표 노트에 대본과 출처**). 로그인 토큰 필요 (fetch → blob)
+
+### 완료 `POST .../ai-deliverable/accept`
+팀원이 확인하고 다듬은 뒤. **조장이나 맡긴 사람만** (403). 결과물이 없으면 400 `AI_NOT_MADE`. 작업이 `COMPLETED` → 진행률에 들어감
 
 ## 5. 아직 정하지 않은 것 (기본값으로 구현해 둠)
 

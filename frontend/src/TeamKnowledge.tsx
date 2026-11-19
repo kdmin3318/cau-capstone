@@ -72,7 +72,7 @@ export default function TeamKnowledge({
   return (
     <main className="knowledge-page">
       <header>
-        <h1>{mode === "records" ? "팀 기록" : "팀 메모"}</h1>
+        <h1>{mode === "records" ? "팀 기록" : "AI 팀원 기억"}</h1>
         <p>
           {mode === "records"
             ? "회의와 피드백, 팀에서 정한 내용을 남겨요."
@@ -669,7 +669,7 @@ function Memory({ projectId }: { projectId: string }) {
       setBody(next.body)
       setPreview(null)
       setNotice(
-        suffix === "/refresh" ? "팀 메모 반영을 확인했어요." : "저장했어요.",
+        suffix === "/refresh" ? "AI 팀원 기억 반영을 확인했어요." : "저장했어요.",
       )
 
       try {
@@ -715,7 +715,7 @@ function Memory({ projectId }: { projectId: string }) {
           </button>
         </div>
         <label className="sr-only" htmlFor="team-memory">
-          팀 메모 본문
+          AI 팀원 기억 본문
         </label>
         <textarea
           id="team-memory"

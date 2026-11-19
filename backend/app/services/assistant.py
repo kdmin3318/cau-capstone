@@ -87,7 +87,7 @@ SYSTEM_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 팀�
    - 줄마다 op(add 또는 replace), section(정한 것·일정·피드백·역할 중 하나), text(80자 이내 한 줄), old.
    - [M] 팀 메모에 같은 뜻의 줄이 있으면 넣지 않는다. 내용이 바뀐 줄은 replace로 하고 old에 그 줄을 글자 그대로 복사한다.
    - 질문만 했거나, 아직 정하지 않은 의견·추측·잡담이면 memory는 빈 배열. 한 번에 3줄까지.
-   - 메모에 적었으면 answer 끝에 "팀 메모에도 적어 둘게요."처럼 한마디 덧붙인다.
+   - 메모에 적었으면 answer 끝에 "기억해 둘게요."처럼 한마디 덧붙인다.
 8. 출력은 JSON 하나만: {"answer": "...", "quote": "", "quote_source": "", "sources": [], "task_ids": [], "memory": []}"""
 
 RESPONSE_SCHEMA = {
@@ -371,7 +371,7 @@ def _source_out(c: Context, key: str) -> dict | None:
     if key == "CALENDAR":
         return {"type": "CALENDAR", "label": "팀 달력"}
     if key == "M":
-        return {"type": "MEMORY", "label": "팀 메모"} if "M" in c.sources else None
+        return {"type": "MEMORY", "label": "AI 팀원 기억"} if "M" in c.sources else None
     s = c.sources.get(key)
     if s is None:
         return None
@@ -497,7 +497,7 @@ def overview(db: Session, ctx: ProjectContext, user: User) -> dict:
         "unavailable_code": reason,
         "unavailable_message": UNAVAILABLE[reason][1] if reason else None,
         "task_count": task_count,
-        "subtitle": f"팀 작업 {task_count}개와 댓글·일정·팀 메모를 보고 답해요",
+        "subtitle": f"팀 작업 {task_count}개와 댓글·일정·AI 팀원 기억을 보고 답해요",
         "remaining_today": max(0, limit - used_today(db, ctx, user.id)),
         "suggestions": suggestions(db, ctx, user.id),
         "notice": "작업 내용·댓글·일정은 누구 것이든 답해요 · AI 팀원 확인 피드백은 담당자에게만 보여서 답하지 않아요",

@@ -26,7 +26,7 @@ def test_chat_writes_memory_and_can_undo(client, project, people, ai, db):  # no
     res = _ask(client, project, s, "중간 점검은 12/4로 하기로 했어").json()
     assert res["answer"]["answer"] == "알겠어요. 팀 메모에도 적어 둘게요."  # [M] 같은 번호는 빼고
     up = res["answer"]["memory_update"]
-    assert up["lines"] == ["12/4 중간 점검"] and up["summary"] == "팀 메모에 적었어요: 12/4 중간 점검" and not up["undone"]
+    assert up["lines"] == ["12/4 중간 점검"] and up["summary"] == "AI 팀원 기억에 적었어요: 12/4 중간 점검" and not up["undone"]
 
     m = _memo(client, project, s)
     line = {x["text"]: x for x in m["lines"]}["12/4 중간 점검"]

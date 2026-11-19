@@ -112,14 +112,14 @@ export async function demoAssistant(
         : {
             answer: found
               ? "데모에서 질문과 관련된 기록을 찾았어요."
-              : "데모 답변이에요. 팀 메모에 기록된 내용을 확인해 보세요.",
+              : "데모 답변이에요. AI 팀원 기억에 기록된 내용을 확인해 보세요.",
 
             quote: {
               text: found?.body.slice(0, 150) ?? s.memory.body,
-              source: { type: "MEMORY", label: found?.title ?? "팀 메모" },
+              source: { type: "MEMORY", label: found?.title ?? "AI 팀원 기억" },
             },
 
-            sources: [{ type: "MEMORY", label: "팀 메모" }],
+            sources: [{ type: "MEMORY", label: "AI 팀원 기억" }],
             tasks: [],
           }
 
@@ -135,7 +135,7 @@ export async function demoAssistant(
 
     return {
       available: s.messages.length < 30,
-      subtitle: "데모 작업 " + tasks.length + "개와 팀 메모를 확인해요",
+      subtitle: "데모 작업 " + tasks.length + "개와 AI 팀원 기억을 확인해요",
       remaining_today: 30 - s.messages.length,
       suggestions: ["이번 주 작업 일정 알려줘", "팀에서 정한 내용 알려줘"],
       notice: "이 화면은 예시 응답을 사용해요.",
@@ -315,7 +315,7 @@ export async function demoAssistant(
             ? "데모 기록 제목 반영"
             : action === "revert"
               ? "이전 버전으로 되돌림"
-              : "팀 메모 수정",
+              : "AI 팀원 기억 수정",
         record_ids: action === "refresh" ? s.records.map((r) => r.id) : [],
         created_at: new Date().toISOString(),
       })

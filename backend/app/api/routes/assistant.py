@@ -50,7 +50,7 @@ def messages(
 @router.post(
     "/messages/{message_id}/undo-memory",
     response_model=UndoMemoryOut,
-    summary="[되돌리기] 이 대화에서 AI 팀원이 팀 메모에 적은 줄 되돌리기",
+    summary="[되돌리기] 이 대화에서 AI 팀원이 기억에 적은 줄 되돌리기",
     description="더한 줄은 빼고, 바꾼 줄은 원래 글로. 그사이 팀원이 고친 줄은 그대로 둬요. 버전 기록에 REVERT로 남아요. 팀원 누구나.",
     responses={404: {"description": "MEMORY_UPDATE_NOT_FOUND"}, 409: {"description": "MEMORY_UNDO_NOTHING (이미 되돌렸거나 사람이 고침)"}},
 )

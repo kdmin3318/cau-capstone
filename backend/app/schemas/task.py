@@ -2,7 +2,7 @@ from datetime import date, datetime
 from typing import Literal
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 from app.schemas.common import RequestModel
 
@@ -31,16 +31,36 @@ def _clean_criteria(v: list[str]) -> list[str]:
 
 
 def _clean_assignees(v: list[int]) -> list[int]:
-    ids = list(dict.fromkeys(v))  # 중복 제거, 순서 유지
-    if not ids:
-        raise ValueError("담당자를 1명 이상 골라 주세요.")
-    return ids
+    return list(dict.fromkeys(v))  # 중복 제거, 순서 유지. 비었는지는 AI 팀원 작업인지 보고 판단
+
+
+AiFormat = Literal["보고서", "PPT"]
+
+
+class AiSourceIn(RequestModel):
+    kind: Literal["TASK", "FILE"] = Field(description="TASK: 이 프로젝트 작업 · FILE: 첨부 파일 (pdf·docx·pptx·txt 등)")
+    id: int
+
+
+class AiAssignmentIn(RequestModel):
+    """AI 팀원에게 맡기기 (11/17). AI 팀원은 혼자 맡음 (사람과 같이 못 고름)."""
+
+    formats: list[AiFormat] = Field(min_length=1, max_length=2, description="만들 결과물: 보고서 취합본 · PPT 발표 초안")
+    instructions: str = Field(default="", max_length=1000, description="AI 팀원에게 덧붙일 말")
+    sources: list[AiSourceIn] = Field(min_length=1, max_length=30, description="합칠 작업·파일")
+
+    @field_validator("formats")
+    @classmethod
+    def _formats(cls, v: list[str]) -> list[str]:
+        return list(dict.fromkeys(v))
 
 
 class TaskCreate(RequestModel):
     title: str = Field(min_length=1, max_length=100)
     description: str | None = Field(default=None, max_length=2000)
-    assignee_ids: list[int] = Field(description="담당자 user_id 목록. 프로젝트 멤버, 1명 이상")
+    # ai_assignment를 assignee_ids보다 먼저 둬야 담당자 검사에서 AI 팀원 작업인지 볼 수 있음
+    ai_assignment: AiAssignmentIn | None = Field(default=None, description="AI 팀원에게 맡기기. 주면 assignee_ids는 비워야 함")
+    assignee_ids: list[int] = Field(description="담당자 user_id 목록. 프로젝트 멤버, 1명 이상 (AI 팀원 작업이면 빈 배열)")
     start_date: date | None = Field(default=None, description="비우면 오늘 (한국 시간)")
     due_date: date = Field(description="마감 날짜. 그날 23:59:59 (한국 시간)으로 저장")
     deliverable_type: DeliverableType = "TEXT"
@@ -59,8 +79,14 @@ class TaskCreate(RequestModel):
 
     @field_validator("assignee_ids")
     @classmethod
-    def _assignees(cls, v: list[int]) -> list[int]:
-        return _clean_assignees(v)
+    def _assignees(cls, v: list[int], info: ValidationInfo) -> list[int]:
+        ids = _clean_assignees(v)
+        ai = info.data.get("ai_assignment") is not None
+        if ai and ids:
+            raise ValueError("AI 팀원은 혼자 맡아요. 사람 담당자와 같이 고를 수 없어요.")
+        if not ai and not ids:
+            raise ValueError("담당자를 1명 이상 골라 주세요.")
+        return ids
 
     @field_validator("description")
     @classmethod
@@ -79,6 +105,7 @@ class TaskUpdate(RequestModel):
     deliverable_type: DeliverableType | None = None
     completion_criteria: list[str] | None = None
     phase_id: int | None = Field(default=None, description="큰 단계 바꾸기. null이면 단계에서 빼기")
+    ai_assignment: AiAssignmentIn | None = Field(default=None, description="AI 팀원 작업의 결과물·자료 바꾸기 (AI 팀원 작업만)")
 
     @field_validator("title")
     @classmethod
@@ -140,6 +167,9 @@ class TaskSummary(BaseModel):
     last_submitted_at: datetime | None
     comment_count: int = Field(0, description="삭제되지 않은 댓글 수")
     phase_id: int | None = Field(None, description="속한 큰 단계")
+    ai_assignment: dict | None = Field(
+        None, description="AI 팀원 작업이면 {formats, instructions, sources:[{kind, id, title, confirmed, owner}]}. "
+        "confirmed: 그 작업이 완료됨 (파일은 항상 true)")
 
 
 class PageOut(BaseModel):
@@ -298,3 +328,37 @@ class PageRevisionSummary(BaseModel):
 class PageRevisionOut(PageRevisionSummary):
     content: str = Field(description="이 버전의 본문")
     previous: str = Field(description="이 버전 직전 본문 (바뀐 곳 표시용)")
+
+
+# ---------- AI 팀원 결과물 (11/17) ----------
+
+class DeliverableRequest(RequestModel):
+    formats: list[AiFormat] | None = Field(default=None, description="만들 형식. 비우면 맡길 때 고른 형식 전부")
+
+
+class DeliverableSource(BaseModel):
+    key: str = Field(description="S1, S2 … (내용의 sources가 이 번호)")
+    kind: str
+    id: int
+    title: str
+
+
+class DeliverableOut(BaseModel):
+    id: int
+    format: Literal["보고서", "PPT"]
+    version: int = Field(description="다시 만들면 1씩 올라감")
+    content: dict = Field(description="보고서 {title, summary, sections:[{heading, body, sources}]} · "
+                          "PPT {title, slides:[{title, bullets, note, sources}]}. sources는 S1 같은 자료 번호")
+    sources: list[DeliverableSource]
+    skipped: list[dict] = Field(description="못 넣은 자료 {kind, id, title, reason: NO_CONSENT·DELETED·TOO_LONG}")
+    download_path: str = Field(description="GET 하면 .docx·.pptx (로그인 토큰 필요)")
+    created_by: PersonRef
+    created_at: datetime
+
+
+class DeliverableState(BaseModel):
+    task_id: int
+    status: str = Field(description="작업 상태: NOT_STARTED(아직 안 만듦) · DRAFTING(초안 있음) · COMPLETED(팀원이 확인하고 완료)")
+    assignment: dict = Field(description="{formats, instructions, sources:[{kind, id, title, confirmed, owner}]}")
+    latest: list[DeliverableOut] = Field(description="형식마다 최신 결과물")
+    attempts: int = Field(description="만든 횟수 (실패 포함)")

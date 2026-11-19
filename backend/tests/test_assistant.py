@@ -206,7 +206,7 @@ def test_overview_and_suggestions(client, project, people, team_data, ai):
     _consent(client, people["minjun"])
     ov = client.get(_url(project), headers=people["minjun"].headers).json()
     assert ov["available"] is True and ov["task_count"] == 2
-    assert ov["subtitle"] == "팀 작업 2개와 댓글·일정·팀 메모를 보고 답해요"
+    assert ov["subtitle"] == "팀 작업 2개와 댓글·일정·AI 팀원 기억을 보고 답해요"
     assert ov["suggestions"][0] == "경쟁 브랜드 자료조사 어디까지 됐어?"  # 내 작업이 아닌 진행 중 작업
     assert "다음 주 마감인 작업 뭐 있어?" in ov["suggestions"]
 
