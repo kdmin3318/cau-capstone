@@ -15,14 +15,33 @@ import httpx
 from app.core.config import Settings, get_settings
 
 
+@dataclass
+class Usage:
+    """토큰 수 (호출 기록용). 제공사가 안 알려 주면 None."""
+
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    thinking_tokens: int | None = None  # Gemini '생각' 토큰. 요금은 출력 토큰과 같이 매겨짐
+
+
 class LlmError(Exception):
-    """호출 실패, 시간 초과, 형식이 틀린 답. 판정은 '제출됨'으로 두고 나중에 다시 시도합니다."""
+    """호출 실패, 시간 초과, 형식이 틀린 답. 판정은 '제출됨'으로 두고 나중에 다시 시도합니다.
+
+    usage·attempts: 답은 받았는데 형식이 틀린 경우처럼 토큰을 쓴 실패도 기록하려고 붙여 둠 (services/ai_log.py)
+    """
+
+    def __init__(self, message: str, *, usage: Usage | None = None, attempts: int = 1):
+        super().__init__(message)
+        self.usage = usage
+        self.attempts = attempts
 
 
 @dataclass
 class LlmReply:
     data: dict
     model: str
+    usage: Usage | None = None
+    attempts: int = 1  # 바로 다시 해 본 것까지 포함한 실제 요청 수
 
 
 class LlmClient(Protocol):
@@ -32,6 +51,14 @@ class LlmClient(Protocol):
 
     # 판정이 아닌 일반 JSON 답 (AI 팀원 질문 등). schema는 Gemini 응답 스키마 모양, 다른 곳은 무시
     def chat_json(self, system: str, user: str, *, schema: dict) -> LlmReply: ...
+
+
+def _parse_with_usage(text: str, usage: Usage | None, attempts: int = 1) -> dict:
+    """답은 받았는데 JSON이 아니면, 쓴 토큰을 실패에 붙여서 올림."""
+    try:
+        return parse_json(text)
+    except LlmError as e:
+        raise LlmError(str(e), usage=usage, attempts=attempts) from e
 
 
 def parse_json(text: str) -> dict:
@@ -70,10 +97,13 @@ class AnthropicClient:
                 timeout=self._timeout,
             )
             r.raise_for_status()
-            text = "".join(b.get("text", "") for b in r.json().get("content", []) if b.get("type") == "text")
+            body = r.json()
+            text = "".join(b.get("text", "") for b in body.get("content", []) if b.get("type") == "text")
+            u = body.get("usage") or {}
+            usage = Usage(u.get("input_tokens"), u.get("output_tokens"))
         except (httpx.HTTPError, ValueError) as e:
             raise LlmError(f"Anthropic 호출 실패: {type(e).__name__}") from e
-        return LlmReply(parse_json(text), self.model)
+        return LlmReply(_parse_with_usage(text, usage), self.model, usage)
 
     def chat_json(self, system: str, user: str, *, schema: dict) -> LlmReply:
         return self.complete_json(system, user, criteria=[], content="")  # 프롬프트에 JSON 모양을 적어 둠
@@ -100,10 +130,13 @@ class OpenAICompatibleClient:
                 timeout=self._timeout,
             )
             r.raise_for_status()
-            text = r.json()["choices"][0]["message"]["content"]
+            body = r.json()
+            text = body["choices"][0]["message"]["content"]
+            u = body.get("usage") or {}
+            usage = Usage(u.get("prompt_tokens"), u.get("completion_tokens"))
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as e:
             raise LlmError(f"OpenAI 호환 API 호출 실패: {type(e).__name__}") from e
-        return LlmReply(parse_json(text), self.model)
+        return LlmReply(_parse_with_usage(text, usage), self.model, usage)
 
     def chat_json(self, system: str, user: str, *, schema: dict) -> LlmReply:
         return self.complete_json(system, user, criteria=[], content="")  # json_object 모드
@@ -189,10 +222,23 @@ class GeminiClient:
                 if status in GEMINI_RETRY_STATUSES and attempt < GEMINI_QUICK_RETRIES:
                     _sleep(GEMINI_RETRY_WAIT_SECONDS)
                     continue
-                raise LlmError(f"Gemini 호출 실패: HTTP {status}") from e
+                raise LlmError(f"Gemini 호출 실패: HTTP {status}", attempts=attempt + 1) from e
             except (httpx.HTTPError, ValueError) as e:
-                raise LlmError(f"Gemini 호출 실패: {type(e).__name__}") from e
-        return LlmReply(parse_json(_gemini_text(data)), self.model)
+                raise LlmError(f"Gemini 호출 실패: {type(e).__name__}", attempts=attempt + 1) from e
+        attempts = attempt + 1
+        usage = _gemini_usage(data)
+        try:
+            text = _gemini_text(data)
+        except LlmError as e:
+            raise LlmError(str(e), usage=usage, attempts=attempts) from e
+        return LlmReply(_parse_with_usage(text, usage, attempts), self.model, usage, attempts)
+
+
+def _gemini_usage(data: object) -> Usage | None:
+    meta = data.get("usageMetadata") if isinstance(data, dict) else None
+    if not isinstance(meta, dict):
+        return None
+    return Usage(meta.get("promptTokenCount"), meta.get("candidatesTokenCount"), meta.get("thoughtsTokenCount"))
 
 
 def _gemini_text(data: object) -> str:

@@ -26,7 +26,7 @@ from app.core.errors import AppError
 from app.core.time import now_utc
 from app.db.session import SessionLocal
 from app.models import MemoryRevision, TeamMember, TeamMemory, TeamRecord, User
-from app.services import ai_check
+from app.services import ai_check, ai_log
 from app.services.llm_client import LlmError, get_client
 from app.services.projects import ProjectContext
 
@@ -141,6 +141,9 @@ def revert(db: Session, ctx: ProjectContext, version: int, base_version: int | N
 
 
 # ---------- AI 팀원이 고치기 ----------
+
+# 시스템 프롬프트를 고치면 올리기: AI 호출 기록(ai_calls)에서 버전끼리 속도·실패·비용을 비교함
+PROMPT_VERSION = "v1"
 
 SYSTEM_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이고, 팀이 함께 쓰는 메모(<memory>)를 관리한다.
 <records>는 팀원이 새로 쓰거나 고친 기록(피드백·회의록·카톡 대화·결정·자료)이다.
@@ -355,9 +358,10 @@ def _restore(text: str, back: dict[str, str]) -> str:
     return text
 
 
-def sync_team(team_id: int, now: datetime, session_factory=SessionLocal) -> bool:
+def sync_team(team_id: int, now: datetime, session_factory=SessionLocal, *, user_id: int | None = None) -> bool:
     """AI가 한 팀의 메모를 고침. 고쳤으면 True. AI가 실패하면 LlmError (부른 쪽이 알림)."""
-    client = get_client()
+    client = ai_log.logged(get_client(), feature="MEMORY", prompt_version=PROMPT_VERSION, team_id=team_id,
+                           user_id=user_id)
     if client is None:
         return False
     with session_factory() as db:
@@ -397,7 +401,7 @@ def refresh_now(db: Session, ctx: ProjectContext) -> tuple[TeamMemory, bool]:
     changed = False
     for _ in range(3):
         try:
-            changed |= sync_team(ctx.team.id, now_utc())
+            changed |= sync_team(ctx.team.id, now_utc(), user_id=ctx.member.user_id)
         except LlmError as e:
             logger.warning("메모 고치기 실패 team=%s: %s", ctx.team.id, e)
             if not changed:

@@ -34,7 +34,7 @@ from app.models import (
     User,
 )
 from app.models.codes import DONE_STATUSES
-from app.services import ai_check
+from app.services import ai_check, ai_log
 from app.services.llm_client import LlmError, get_client
 from app.services.memory import memory_for_prompt
 from app.services.projects import ProjectContext
@@ -52,6 +52,9 @@ STATUS_KO = {
     "NOT_STARTED": "시작 전", "DRAFTING": "작성 중", "NEEDS_REVISION": "보완 필요", "COMPLETED": "완료",
     "SUBMITTED": "제출됨", "SUBMITTED_PARTIAL": "제출됨(일부 미충족)", "MISSED": "미제출",
 }
+
+# 시스템 프롬프트를 고치면 올리기: AI 호출 기록(ai_calls)에서 버전끼리 속도·실패·비용을 비교함
+PROMPT_VERSION = "v1"
 
 SYSTEM_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 팀원이 프로젝트에 대해 물으면 <team> 안의 기록만 보고 짧게 답한다.
 
@@ -357,7 +360,8 @@ def ask(db: Session, ctx: ProjectContext, user: User, question: str) -> Assistan
     if reason:
         status, message = UNAVAILABLE[reason]
         raise AppError(status, f"ASSISTANT_{reason}", message)
-    client = get_client()
+    client = ai_log.logged(get_client(), feature="ASK", prompt_version=PROMPT_VERSION, team_id=ctx.team.id,
+                           user_id=user.id)
     c = build_context(db, ctx)
     turns = [m for m in history(db, ctx, user.id, HISTORY_TURNS) if m.status == "DONE" and m.answer]
     past = "\n".join(f"- 질문: {m.question}\n  답: {m.answer.get('answer', '')}" for m in turns)
