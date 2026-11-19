@@ -16,9 +16,9 @@
 import difflib
 import logging
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -236,8 +236,8 @@ def apply_edits(body: str, edits: list, ai_lines: dict | None = None, record_ids
                 picked.add(int(m.group(1)))
         return sorted(picked) or ids
 
-    def mark(text: str, src: list[int], extra: list | None = None) -> None:
-        ai[text] = sorted(set(src) | set(extra or []))
+    def mark(text: str, src: list, extra: list | None = None) -> None:
+        ai[text] = _sorted_sources(set(src) | set(extra or []))
 
     for e in edits[:MAX_EDITS]:
         if not isinstance(e, dict):
@@ -293,6 +293,11 @@ def apply_edits(body: str, edits: list, ai_lines: dict | None = None, record_ids
     return out, applied, _keep_present(ai, out)
 
 
+def _sorted_sources(items) -> list:
+    """기록 id(숫자) 먼저, 채팅("chat:12") 나중."""
+    return sorted(items, key=lambda x: (isinstance(x, str), str(x).zfill(20)))
+
+
 def forget_record(db: Session, team_id: int, record_id: int, title: str) -> None:
     """기록을 지울 때 (같은 트랜잭션에서): 그 기록에서만 나온 AI 줄을 메모에서 뺌. 다른 기록에서도 나온 줄·사람 줄은 남김."""
     m = db.scalar(select(TeamMemory).where(TeamMemory.team_id == team_id).with_for_update())
@@ -315,15 +320,46 @@ def forget_record(db: Session, team_id: int, record_id: int, title: str) -> None
         m.ai_lines = ai
 
 
+def _members(db: Session, team_id: int) -> list[User]:
+    return list(db.execute(
+        select(User).join(TeamMember, TeamMember.user_id == User.id).where(TeamMember.team_id == team_id)
+        .order_by(TeamMember.joined_at, User.id)
+    ).scalars().all())
+
+
+def _unread_stmt(m: TeamMemory):
+    """AI가 아직 안 읽은 기록 + 동의가 없어서 건너뛴 기록 (지운 것 빼고)."""
+    stmt = select(TeamRecord).where(TeamRecord.team_id == m.team_id, TeamRecord.deleted_at.is_(None))
+    if m.ai_synced_at is not None:
+        stmt = stmt.where(or_(TeamRecord.updated_at > m.ai_synced_at, TeamRecord.id.in_(list(m.ai_skipped or []))))
+    return stmt
+
+
+def unread(db: Session, m: TeamMemory, limit: int = 50) -> tuple[list[TeamRecord], int, int]:
+    """(AI가 읽을 기록 앞쪽 limit개, 읽을 기록 수, 쓴 사람이 동의하지 않아서 못 읽는 기록 수). 화면: '새 기록 N개'"""
+    consented = {u.id for u in _members(db, m.team_id) if u.llm_consent_at is not None}
+    rows = list(db.scalars(_unread_stmt(m).order_by(TeamRecord.updated_at, TeamRecord.id)))
+    ok = [r for r in rows if r.created_by in consented and r.last_edited_by in consented]
+    return ok[:limit], len(ok), len(rows) - len(ok)
+
+
+def requeue_after_consent(db: Session, user_id: int) -> None:
+    """동의하면: 그 사람 때문에 건너뛴 기록이 있는 팀은 '새 기록이 있어요'로 (같은 트랜잭션에서)."""
+    teams = select(TeamMember.team_id).where(TeamMember.user_id == user_id, TeamMember.left_at.is_(None))
+    for m in db.scalars(select(TeamMemory).where(TeamMemory.team_id.in_(teams), func.jsonb_array_length(TeamMemory.ai_skipped) > 0)):
+        mine = db.scalar(select(TeamRecord.id).where(
+            TeamRecord.id.in_(list(m.ai_skipped)), TeamRecord.deleted_at.is_(None),
+            or_(TeamRecord.created_by == user_id, TeamRecord.last_edited_by == user_id)).limit(1))
+        if mine is not None:
+            m.records_changed_at = now_utc()
+
+
 def _build_prompt(db: Session, m: TeamMemory) -> tuple[str | None, list[int], dict[str, str], datetime | None]:
     """(보낼 글, 읽은 기록 id, 팀원N → 실제 이름, 남은 기록이 있으면 이번에 본 마지막 기록 시각).
 
     안 읽은 기록을 **오래된 것부터** 나눠 읽음 (한 번에 20개·16,000자까지). 다 못 읽었으면 마지막 시각을 돌려줘서
     거기까지만 반영 완료로 두고, 남은 기록은 이어서 읽음 (인준 #32 리뷰). 보낼 기록이 없으면 글은 None."""
-    members = db.execute(
-        select(User).join(TeamMember, TeamMember.user_id == User.id).where(TeamMember.team_id == m.team_id)
-        .order_by(TeamMember.joined_at, User.id)
-    ).scalars().all()
+    members = _members(db, m.team_id)
     alias = {u.id: f"팀원{i}" for i, u in enumerate(members, 1)}
     consented = {u.id for u in members if u.llm_consent_at is not None}
     names = sorted(((u.name, alias[u.id]) for u in members if len(u.name) >= 2), key=lambda x: len(x[0]), reverse=True)
@@ -334,10 +370,8 @@ def _build_prompt(db: Session, m: TeamMemory) -> tuple[str | None, list[int], di
             out = out.replace(n, a)
         return out
 
-    stmt = select(TeamRecord).where(TeamRecord.team_id == m.team_id, TeamRecord.deleted_at.is_(None))
-    if m.ai_synced_at is not None:
-        stmt = stmt.where(TeamRecord.updated_at > m.ai_synced_at)
-    rows = list(db.scalars(stmt.order_by(TeamRecord.updated_at, TeamRecord.id).limit(BATCH + 1)))
+    rows = list(db.scalars(_unread_stmt(m).order_by(TeamRecord.updated_at, TeamRecord.id).limit(BATCH + 1)))
+    skipped = set(m.ai_skipped or [])
     parts: list[str] = []
     used: list[int] = []
     budget = RECORDS_BUDGET
@@ -356,8 +390,14 @@ def _build_prompt(db: Session, m: TeamMemory) -> tuple[str | None, list[int], di
             budget -= len(part)
             parts.append(part)
             used.append(r.id)
-        last_seen = r.updated_at  # 동의 안 한 사람 기록은 보내지 않고 지나감
-    upto = last_seen if more else None
+            skipped.discard(r.id)
+        else:  # 동의 안 한 사람 기록은 보내지 않고 지나감. 나중에 동의하면 다시 읽게 기억 (11/16 회의)
+            skipped.add(r.id)
+        if m.ai_synced_at is None or r.updated_at > m.ai_synced_at:
+            last_seen = r.updated_at  # 다시 읽는 옛 기록 때문에 '어디까지 읽었나'가 뒤로 가지 않게
+    if sorted(skipped) != sorted(m.ai_skipped or []):
+        m.ai_skipped = sorted(skipped)
+    upto = (last_seen or m.ai_synced_at) if more else None
     if not parts:
         return None, [], {}, upto
     member_line = "팀원: " + ", ".join(alias[u.id] for u in members)
@@ -403,29 +443,74 @@ def sync_team(team_id: int, now: datetime, session_factory=SessionLocal, *, user
         return changed
 
 
+REFRESH_STALE = timedelta(minutes=3)  # 이보다 오래 '읽는 중'이면 서버가 중간에 멈춘 것으로 봄
+REFRESH_ROUNDS = 3
+
+
+def refresh_state(m: TeamMemory, now: datetime | None = None) -> str:
+    """IDLE · RUNNING(읽는 중) · DONE · FAILED. 멈춘 RUNNING은 FAILED로 보여 줌."""
+    now = now or now_utc()
+    if m.refresh_status == "RUNNING" and m.refresh_started_at and now - m.refresh_started_at > REFRESH_STALE:
+        return "FAILED"
+    return m.refresh_status
+
+
+def estimate_seconds(db: Session, pending: int) -> int:
+    """'20~30초 걸릴 수 있어요' 문구용. 최근 메모 반영 AI 호출 평균(ai_calls) × 읽을 묶음 수. 기록이 없으면 15초로 셈."""
+    from app.models.ai_call import AiCall
+
+    recent = select(AiCall.duration_ms).where(AiCall.feature == "MEMORY", AiCall.status == "OK") \
+        .order_by(AiCall.id.desc()).limit(30).subquery()
+    avg_ms = db.scalar(select(func.avg(recent.c.duration_ms)))
+    per_round = float(avg_ms) / 1000 if avg_ms else 15.0
+    rounds = min(REFRESH_ROUNDS, max(1, -(-pending // BATCH)))
+    return max(1, round(per_round * rounds))
+
+
 def refresh_now(db: Session, ctx: ProjectContext) -> tuple[TeamMemory, bool]:
-    """'지금 반영' 버튼. 안 읽은 기록이 많으면 3번까지 이어서 읽음."""
+    """'지금 반영' 버튼. 안 읽은 기록이 많으면 3번까지 이어서 읽음.
+
+    읽는 동안 refresh_status=RUNNING을 저장해 둬서, 다른 팀원 화면이나 새로고침한 화면에서도 '읽는 중'이 보임.
+    이미 누가 누른 반영이 돌고 있으면 409 MEMORY_REFRESHING (화면은 GET으로 끝날 때까지 다시 불러오기)."""
     if get_client() is None:
         raise AppError(503, "MEMORY_AI_OFF", "지금은 AI 팀원이 메모를 고칠 수 없어요.")
-    m = get_or_create(db, ctx.team.id)
-    db.commit()
+    m = get_or_create(db, ctx.team.id, lock=True)
     if not ai_pending(m):
+        db.commit()
         return m, False
-    changed = False
-    for _ in range(3):
+    if refresh_state(m) == "RUNNING":
+        db.commit()
+        raise AppError(409, "MEMORY_REFRESHING", "다른 팀원이 누른 반영을 AI 팀원이 읽고 있어요. 잠시만 기다려 주세요.")
+    m.refresh_status, m.refresh_started_at, m.refresh_finished_at = "RUNNING", now_utc(), None
+    db.commit()
+
+    changed, failed = False, None
+    for _ in range(REFRESH_ROUNDS):
         try:
             changed |= sync_team(ctx.team.id, now_utc(), user_id=ctx.member.user_id)
         except LlmError as e:
             logger.warning("메모 고치기 실패 team=%s: %s", ctx.team.id, e)
-            if not changed:
-                raise AppError(502, "MEMORY_AI_FAILED", "AI 팀원이 지금 메모를 고치지 못했어요. 잠시 뒤 다시 눌러 주세요.") from e
+            failed = e
             break
+        except Exception:
+            _finish(db, ctx.team.id, "FAILED")
+            raise
         db.expire_all()
         m = get_or_create(db, ctx.team.id)
         if not ai_pending(m):
             break
+    _finish(db, ctx.team.id, "FAILED" if failed and not changed else "DONE")
+    if failed and not changed:
+        raise AppError(502, "MEMORY_AI_FAILED", "AI 팀원이 지금 메모를 고치지 못했어요. 잠시 뒤 다시 눌러 주세요.") from failed
     db.expire_all()
     return get_or_create(db, ctx.team.id), changed
+
+
+def _finish(db: Session, team_id: int, status: str) -> None:
+    db.rollback()
+    m = get_or_create(db, team_id, lock=True)
+    m.refresh_status, m.refresh_finished_at = status, now_utc()
+    db.commit()
 
 
 def memory_for_prompt(db: Session, team_id: int) -> str:
@@ -434,3 +519,50 @@ def memory_for_prompt(db: Session, team_id: int) -> str:
     if m is None or not any(_bare(x) and not x.lstrip().startswith("#") for x in m.body.split("\n")):
         return ""
     return m.body
+
+
+# ---------- 줄별 출처 (11/17 인준: 새 메모 화면) ----------
+
+def line_sources(db: Session, m: TeamMemory) -> list[dict]:
+    """메모의 내용 줄마다 어디서 왔는지: 기록(RECORD) · 채팅(CHAT) · 사람(HUMAN).
+
+    AI 줄은 ai_lines에 출처가 있음. 사람 줄은 버전 기록을 최신부터 거슬러 올라가서
+    그 줄이 처음 나타난(그 뒤로 계속 남아 있는) 버전을 쓴 사람을 작성자로 봄."""
+    body_lines = m.body.split("\n")
+    keys = {_bare(x) for x in body_lines if _bare(x) and not x.lstrip().startswith("#")}
+    revs = db.execute(
+        select(MemoryRevision.body, MemoryRevision.source, MemoryRevision.edited_by)
+        .where(MemoryRevision.team_id == m.team_id).order_by(MemoryRevision.version.desc()).limit(200)
+    ).all()
+    alive, intro, prev = set(keys), {}, None
+    for r in revs:
+        present = {_bare(x) for x in r.body.split("\n")}
+        for k in [k for k in alive if k not in present]:
+            intro[k] = prev
+            alive.discard(k)
+        prev = r
+        if not alive:
+            break
+    for k in alive:
+        intro[k] = prev
+
+    out, section = [], ""
+    ai = m.ai_lines or {}
+    for i, x in enumerate(body_lines):
+        if x.lstrip().startswith("#"):
+            section = x.lstrip("#").strip()
+            continue
+        key = _bare(x)
+        if not key:
+            continue
+        src = ai.get(key)
+        records = [s for s in (src or []) if isinstance(s, int)]
+        chats = [int(s.split(":", 1)[1]) for s in (src or []) if isinstance(s, str) and s.startswith("chat:")]
+        if src is not None:
+            kind, author = ("RECORD" if records or not chats else "CHAT"), None
+        else:
+            r = intro.get(key)
+            kind, author = "HUMAN", (r.edited_by if r is not None and r.source in ("HUMAN", "REVERT") else None)
+        out.append({"index": i, "text": key, "section": section, "kind": kind, "record_ids": records,
+                    "chat_message_ids": chats, "author_id": author, "needs_check": key.startswith(CHECK_MARK.strip())})
+    return out
