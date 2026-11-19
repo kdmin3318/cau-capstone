@@ -282,3 +282,20 @@ def test_password_reset_unlocks_login(client, settings, monkeypatch, sent_emails
     res = client.post(CONFIRM, json={"token": token_from(sent_emails[-1]), "new_password": "newpass1234"})
     assert res.status_code in (200, 204), res.text
     assert login(client, password="newpass1234").status_code == 200
+
+
+def test_resignup_keeps_old_account_but_marks_it_withdrawn(client, people, project):
+    """11/16 회의 '탈퇴한 이메일로 다시 가입하면 계정이 2개 생겨요': 새 계정이 생기고 예전 기록은 예전 계정 그대로인 건
+    10/12에 정한 동작. 같은 이름 둘을 화면에서 구분할 수 있게 예전 계정에 withdrawn 표시."""
+    from tests.test_tasks import _base, _create
+
+    s, lead = people["seoyeon"], people["minjun"]
+    task = _create(client, project, lead, title="자료조사", assignee_ids=[lead.id]).json()
+    client.post(f"{_base(project)}/{task['id']}/comments", json={"body": "예전 계정 댓글"}, headers=s.headers)
+    client.request("DELETE", "/api/users/me", json={"password": "password123"}, headers=s.headers)
+    new = signup(client, email="seoyeon@example.com", name="서연").json()["user"]
+    assert new["id"] != s.id
+
+    [c] = client.get(f"{_base(project)}/{task['id']}/comments", headers=lead.headers).json()
+    assert c["author"] == {"user_id": s.id, "name": "서연", "withdrawn": True}
+    assert client.get(f"{_base(project)}/{task['id']}", headers=lead.headers).json()["assignees"][0]["withdrawn"] is False

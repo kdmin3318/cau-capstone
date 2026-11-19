@@ -44,3 +44,6 @@ backend/uploads/
 backend/evals/results/
 # 프론트는 pnpm만 씀 (npm install로 생기는 lock 파일 방지)
 frontend/package-lock.json
+backend/evals/qa/results/
+backend/evals/qa/.cache/
+backend/evals/memory/results/

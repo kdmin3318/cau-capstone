@@ -104,10 +104,22 @@ class Settings(BaseSettings):
     LLM_THINKING_LEVEL: Literal["", "minimal", "low", "medium", "high"] = ""
     # 이 시간 안에 답이 없으면 일단 "제출됨"으로 두고 나중에 다시 확인 (PRD: 10초 목표)
     LLM_TIMEOUT_SECONDS: int = 10
+    # 기능별 기다리는 시간 (11/17). 판정은 위 10초 그대로 (늦으면 '제출됨'으로 두고 1분 주기가 다시 판정).
+    # 채팅·조건 추천은 사람이 화면에서 기다려서 중간, 기억 반영·계획·결과물은 보내는 글이 길어서 길게
+    LLM_TIMEOUT_CHAT_SECONDS: int = 20
+    LLM_TIMEOUT_LONG_SECONDS: int = 40
     # 작업 하나당 하루(한국 시간) 실제 AI 호출 횟수 상한. 같은 내용 재확인은 세지 않음
     LLM_DAILY_LIMIT_PER_TASK: int = 10
     # 실패한 판정을 다시 시도하는 최대 횟수
     LLM_MAX_ATTEMPTS: int = 3
+    # AI 호출 기록(ai_calls)의 비용 계산용 단가: 100만 토큰당 달러. 0이면 비용은 비워 두고 토큰만 기록
+    # 출력 단가는 Gemini '생각' 토큰에도 같이 매김 (Gemini 요금 방식)
+    LLM_PRICE_INPUT_PER_MTOK: float = 0.0
+    LLM_PRICE_OUTPUT_PER_MTOK: float = 0.0
+    # AI 팀원 질문: 한 사람이 한 프로젝트에 하루(한국 시간) 물어볼 수 있는 횟수
+    ASSISTANT_DAILY_LIMIT: int = 30
+    # 완료 조건 추천·점검 ('AI 팀원에게 받기'): 한 사람이 한 프로젝트에 하루 몇 번
+    CRITERIA_DAILY_LIMIT: int = 50
 
     # 첨부 파일 저장 폴더 (내 컴퓨터용). 비우면 backend/uploads. 배포 때는 외부 저장소로 바꿀 예정
     UPLOAD_DIR: str = ""

@@ -2,10 +2,17 @@ from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Query, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
-from app.api.deps import DbSession, get_project
+from app.api.deps import CurrentUser, DbSession, get_project
 from app.schemas.task import (
+    DeliverableOut,
+    DeliverableRequest,
+    DeliverableSource,
+    DeliverableState,
+    PersonRef,
+    PageRevisionOut,
+    PageRevisionSummary,
     AiCheckOut,
     FileOut,
     CommentCreate,
@@ -89,6 +96,20 @@ def delete_task(task_id: int, ctx: Project, db: DbSession) -> None:
 def save_page(task_id: int, body: PageSave, ctx: Project, db: DbSession) -> PageSaveResult:
     page, task = task_service.save_page(db, ctx, task_id, content=body.content, base_version=body.base_version)
     return PageSaveResult(page=task_view.page_out(page, db=db), status=task.status)
+
+
+@router.get("/{task_id}/page/revisions", response_model=list[PageRevisionSummary],
+            summary="본문 버전 목록 (최신부터, 최근 활동 '버전 보기')", responses=_common)
+def list_page_revisions(task_id: int, ctx: Project, db: DbSession,
+                        limit: Annotated[int, Query(ge=1, le=100)] = 30) -> list[PageRevisionSummary]:
+    return [PageRevisionSummary(**r) for r in task_service.page_revisions(db, ctx, task_id, limit=limit)]
+
+
+@router.get("/{task_id}/page/revisions/{revision_id}", response_model=PageRevisionOut,
+            summary="그 버전의 본문 전체 (직전 본문과 함께)",
+            responses={**_common, 404: {"description": "TASK_NOT_FOUND · REVISION_NOT_FOUND"}})
+def get_page_revision(task_id: int, revision_id: int, ctx: Project, db: DbSession) -> PageRevisionOut:
+    return PageRevisionOut(**task_service.page_revision(db, ctx, task_id, revision_id))
 
 
 @router.post("/{task_id}/links", response_model=LinkOut, status_code=status.HTTP_201_CREATED, summary="링크 붙이기", responses=_common)
@@ -238,3 +259,79 @@ def download_file(task_id: int, file_id: int, ctx: Project, db: DbSession) -> Fi
 )
 def delete_file(task_id: int, file_id: int, ctx: Project, db: DbSession) -> None:
     file_service.delete_file(db, ctx, task_id, file_id)
+
+
+
+# ---------- AI 팀원 결과물 (11/17) ----------
+
+def _deliverable_out(db, ctx, task_id: int, d) -> DeliverableOut:
+    from app.models import User
+    from app.services.ai_deliverable import FORMAT_NAME
+
+    u = db.get(User, d.created_by)
+    return DeliverableOut(
+        id=d.id, format=FORMAT_NAME[d.format], version=d.version, content=d.content or {},
+        sources=[DeliverableSource(**s) for s in d.source_keys], skipped=list(d.skipped or []),
+        download_path=f"/projects/{ctx.team.id}/tasks/{task_id}/ai-deliverable/{d.id}/download",
+        created_by=PersonRef(user_id=u.id, name=u.name, withdrawn=u.deleted_at is not None), created_at=d.created_at)
+
+
+def _deliverable_state(db, ctx, task_id: int) -> DeliverableState:
+    from app.services import ai_deliverable
+
+    task, latest, attempts = ai_deliverable.latest(db, ctx, task_id)
+    assignment = ai_deliverable.enrich(db, {task.id: task.ai_assignment})[task.id]
+    order = {"REPORT": 0, "PPT": 1}
+    return DeliverableState(task_id=task.id, status=task.status, assignment=assignment, attempts=attempts,
+                            latest=[_deliverable_out(db, ctx, task.id, d)
+                                    for d in sorted(latest.values(), key=lambda d: order[d.format])])
+
+
+_ai_errors = {400: {"description": "NOT_AI_TASK · AI_NO_SOURCES"}, 403: {"description": "AI_CONSENT_REQUIRED"},
+              404: {"description": "TASK_NOT_FOUND"}, 502: {"description": "AI_FAILED"}, 503: {"description": "AI_OFF"}}
+
+
+@router.get("/{task_id}/ai-deliverable", response_model=DeliverableState,
+            summary="AI 팀원 결과물 (형식마다 최신)", responses=_ai_errors)
+def get_deliverable(task_id: int, ctx: Project, db: DbSession) -> DeliverableState:
+    return _deliverable_state(db, ctx, task_id)
+
+
+@router.post(
+    "/{task_id}/ai-deliverable",
+    response_model=DeliverableState,
+    summary="AI 팀원에게 결과물 만들기 (보고서 취합본·PPT 발표 초안)",
+    description="맡길 때 고른 작업·파일을 모아 AI가 보고서(제목·요약·절)나 발표 초안(슬라이드·요점·발표 대본)을 만들어요. "
+    "내용마다 근거 자료 번호(sources)가 붙어요. 다시 누르면 새 버전. 담당자 모두가 동의한 작업, 동의한 사람이 올린 파일만 보내요 "
+    "(나머지는 skipped). 팀원 누구나. 처음 만들면 작업이 '작성 중'이 돼요.",
+    responses=_ai_errors,
+)
+def make_deliverable(task_id: int, body: DeliverableRequest, ctx: Project, user: CurrentUser,
+                     db: DbSession) -> DeliverableState:
+    from app.services import ai_deliverable
+
+    ai_deliverable.generate(db, ctx, user, task_id, body.formats)
+    return _deliverable_state(db, ctx, task_id)
+
+
+@router.post("/{task_id}/ai-deliverable/accept", response_model=DeliverableState,
+             summary="팀원이 확인하고 [완료] (조장·맡긴 사람)",
+             responses={**_ai_errors, 400: {"description": "AI_NOT_MADE (아직 안 만듦)"}})
+def accept_deliverable(task_id: int, ctx: Project, db: DbSession) -> DeliverableState:
+    from app.services import ai_deliverable
+
+    ai_deliverable.accept(db, ctx, task_id)
+    return _deliverable_state(db, ctx, task_id)
+
+
+@router.get("/{task_id}/ai-deliverable/{deliverable_id}/download",
+            summary="결과물 내려받기 (.docx · .pptx, PPT는 발표 노트에 대본·출처)",
+            responses={404: {"description": "DELIVERABLE_NOT_FOUND"}})
+def download_deliverable(task_id: int, deliverable_id: int, ctx: Project, db: DbSession) -> Response:
+    from urllib.parse import quote
+
+    from app.services import ai_deliverable
+
+    data, filename, mime = ai_deliverable.to_file(db, ctx, task_id, deliverable_id)
+    return Response(content=data, media_type=mime, headers={
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}", "X-Content-Type-Options": "nosniff"})

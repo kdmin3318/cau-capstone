@@ -1,0 +1,135 @@
+"""대화 후 계획 수정 초안 (11/17 인준): 추가·변경·삭제 제안 → 사람이 고침 → 한 번에 반영."""
+
+import pytest
+
+from app.services import plan_revise
+from app.services.llm_client import FakeClient, LlmReply
+from tests.test_assistant import Recorder as ChatRecorder
+from tests.test_assistant import _ask
+from tests.test_assistant import ai as chat_ai  # noqa: F401  (fixture)
+from tests.test_plan_ai import _consent, _d
+from tests.test_tasks import _base, _create
+
+
+def _p(project, tail=""):
+    return f"/api/projects/{project['id']}{tail}"
+
+
+class Fixed:
+    model = "test"
+
+    def __init__(self, data):
+        self.data, self.prompts = data, []
+
+    def chat_json(self, system, user, *, schema):
+        self.prompts.append(user)
+        return LlmReply(self.data(user) if callable(self.data) else self.data, self.model)
+
+
+@pytest.fixture
+def ai(monkeypatch, settings):
+    def _use(fake):
+        monkeypatch.setattr(settings, "LLM_PROVIDER", "fake")
+        monkeypatch.setattr(plan_revise, "get_client", lambda: fake)
+        return fake
+    return _use
+
+
+@pytest.fixture
+def plan(client, project, people):
+    lead = people["minjun"]
+    ph = client.post(_p(project, "/phases"), json={"title": "발표 준비", "start_date": _d(0), "end_date": _d(14)},
+                     headers=lead.headers).json()
+    slides = _create(client, project, lead, title="발표 슬라이드", assignee_ids=[people["seoyeon"].id],
+                     due_date=_d(10), phase_id=ph["id"]).json()
+    survey = _create(client, project, lead, title="설문 돌리기", due_date=_d(6)).json()
+    return {"phase": ph, "slides": slides, "survey": survey}
+
+
+def test_propose_shows_before_after_and_drops_bad_items(client, project, people, plan, ai):
+    lead = people["minjun"]
+    _consent(client, lead)
+    s, sv, ph = plan["slides"], plan["survey"], plan["phase"]
+    fake = ai(Fixed({"changes": [
+        {"op": "update", "target": "task", "id": s["id"], "title": "", "description": "", "start_date": "",
+         "due_date": _d(5), "criteria": [], "phase": "", "reason": "발표가 당겨져서 마감을 앞당겨요."},
+        {"op": "update", "target": "phase", "id": ph["id"], "title": "", "description": "", "start_date": "",
+         "due_date": _d(7), "criteria": [], "phase": "", "reason": "단계도 줄여요."},
+        {"op": "add", "target": "task", "id": 0, "title": "리허설", "description": "한 번 맞춰 봐요.", "start_date": _d(5),
+         "due_date": _d(6), "criteria": ["리허설 녹음 링크"], "phase": "발표 준비", "reason": "발표 전에 연습해요."},
+        {"op": "delete", "target": "task", "id": sv["id"], "title": "", "description": "", "start_date": "", "due_date": "",
+         "criteria": [], "phase": "", "reason": "설문은 빼기로 했어요."},
+        {"op": "update", "target": "task", "id": 999999, "title": "없는 작업", "description": "", "start_date": "",
+         "due_date": "", "criteria": [], "phase": "", "reason": "x"},  # 없는 번호 → 버림
+        {"op": "update", "target": "task", "id": s["id"], "title": "발표 슬라이드", "description": "", "start_date": "",
+         "due_date": "", "criteria": [], "phase": "", "reason": "x"},  # 바뀌는 게 없음 → 버림
+        {"op": "add", "target": "task", "id": 0, "title": "지난 날짜", "description": "", "start_date": _d(-5),
+         "due_date": _d(-3), "criteria": [], "phase": "", "reason": "x"},
+    ], "note": "발표가 당겨져서 앞당겼어요."}))
+    out = client.post(_p(project, "/plan/revise"), json={"request": "중간 발표가 1주 당겨졌어"}, headers=lead.headers).json()
+    assert f"[T{s['id']}] 작업 '발표 슬라이드'" in fake.prompts[0] and "<request>" in fake.prompts[0]
+    assert "서연" not in fake.prompts[0]  # 이름은 팀원N
+    ch = {c["key"]: c for c in out["changes"]}
+    assert len(out["changes"]) == 5
+    assert ch["c1"]["before"]["due_date"] == _d(10) and ch["c1"]["after"] == {"due_date": _d(5)}
+    assert ch["c2"]["target"] == "phase" and ch["c2"]["before"]["due_date"] == _d(14)
+    assert ch["c3"]["after"]["phase_id"] == ph["id"] and ch["c3"]["id"] is None
+    assert ch["c4"]["op"] == "delete" and ch["c4"]["before"]["title"] == "설문 돌리기"
+    assert ch["c7"]["after"]["due_date"] >= _d(0)  # 지난 날짜는 오늘 뒤로
+    cur = client.get(_p(project, "/plan/drafts/current"), params={"kind": "REVISION"}, headers=lead.headers).json()
+    assert cur["id"] == out["draft_id"] and cur["data"]["changes"] == out["changes"]
+
+
+def test_apply_all_or_nothing_and_once(client, project, people, plan, ai):
+    lead, s = people["minjun"], people["seoyeon"]
+    _consent(client, lead)
+    ai(FakeClient())
+    draft = client.post(_p(project, "/plan/revise"), json={"request": "바뀌었어"}, headers=lead.headers).json()
+    sl, sv, ph = plan["slides"], plan["survey"], plan["phase"]
+    changes = [
+        {"op": "update", "target": "task", "id": sl["id"], "due_date": _d(5), "title": "발표 슬라이드 (줄임)"},
+        {"op": "add", "target": "phase", "title": "리허설 주간", "start_date": _d(5), "due_date": _d(7)},
+        {"op": "add", "target": "task", "title": "리허설", "due_date": _d(6), "phase_title": "리허설 주간",
+         "owner_ids": [s.id], "criteria": ["녹음 링크"]},
+        {"op": "delete", "target": "task", "id": sv["id"]},
+        {"op": "update", "target": "phase", "id": ph["id"], "due_date": _d(8)},
+    ]
+    # 서연은 마감을 못 바꿈 → 전부 취소
+    bad = client.post(_p(project, "/plan/revise/apply"), json={"changes": changes, "draft_id": draft["draft_id"]},
+                      headers=s.headers)
+    assert bad.status_code == 403
+    assert client.get(f"{_base(project)}/{sv['id']}", headers=lead.headers).status_code == 200  # 안 지워짐
+    assert len(client.get(_p(project, "/phases"), headers=lead.headers).json()) == 1
+
+    out = client.post(_p(project, "/plan/revise/apply"),
+                      json={"changes": changes, "draft_id": draft["draft_id"], "draft_version": draft["draft_version"]},
+                      headers=lead.headers).json()
+    assert out["updated_task_ids"] == [sl["id"]] and out["deleted_task_ids"] == [sv["id"]]
+    assert len(out["created_phase_ids"]) == 1 and out["updated_phase_ids"] == [ph["id"]]
+    new = client.get(f"{_base(project)}/{out['created_task_ids'][0]}", headers=lead.headers).json()
+    assert new["phase_id"] == out["created_phase_ids"][0] and new["assignees"][0]["user_id"] == s.id
+    t = client.get(f"{_base(project)}/{sl['id']}", headers=lead.headers).json()
+    assert (t["title"], t["due_date"]) == ("발표 슬라이드 (줄임)", _d(5))
+    again = client.post(_p(project, "/plan/revise/apply"), json={"changes": changes, "draft_id": draft["draft_id"]},
+                        headers=lead.headers)
+    assert again.status_code == 409 and again.json()["code"] == "PLAN_ALREADY_APPLIED"
+
+    err = client.post(_p(project, "/plan/revise/apply"), json={"changes": [
+        {"op": "update", "target": "task", "id": sl["id"], "title": "괜찮음"},
+        {"op": "add", "target": "task", "title": "마감 없음"}]}, headers=lead.headers)
+    assert err.status_code == 422 and err.json()["errors"][0]["field"].startswith("changes[1]")
+    assert client.get(f"{_base(project)}/{sl['id']}", headers=lead.headers).json()["title"] == "발표 슬라이드 (줄임)"
+
+
+def test_revise_with_chat_message(client, project, people, plan, ai, chat_ai):  # noqa: F811
+    lead = people["minjun"]
+    _consent(client, lead)
+    chat_ai(ChatRecorder(reply={"answer": "알겠어요."}))
+    msg = _ask(client, project, lead, "교수님이 설문 빼라고 하셨어").json()
+    fake = ai(Fixed({"changes": [], "note": "바꿀 게 없어요."}))
+    out = client.post(_p(project, "/plan/revise"), json={"request": "그거 반영해 줘", "message_id": msg["id"]},
+                      headers=lead.headers).json()
+    assert "<chat>" in fake.prompts[0] and "설문 빼라고" in fake.prompts[0] and out["changes"] == []
+    other = client.post(_p(project, "/plan/revise"), json={"request": "x", "message_id": msg["id"]},
+                        headers=people["seoyeon"].headers)
+    assert other.status_code in (403, 404)  # 남의 대화는 못 씀 (서연은 동의도 안 함)

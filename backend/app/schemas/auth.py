@@ -21,6 +21,10 @@ class SignupRequest(RequestModel):
     email: EmailStr
     password: str
     name: str = Field(min_length=1, max_length=50)
+    llm_consent: bool = Field(
+        default=False,
+        description="외부 AI 전송 동의 (가입 화면에서 필수로 받음). true면 가입과 함께 저장 → 따로 /users/me/llm-consent를 부르지 않아도 됨 (#33)",
+    )
 
     @field_validator("password")
     @classmethod

@@ -146,7 +146,7 @@ def test_list_tasks_filters_by_visible_range(client, project, people):
 
 def test_list_tasks_summary_fields(client, project, people, task):
     item = client.get(_base(project), headers=people["hyunwoo"].headers).json()[0]
-    assert item["assignees"] == [{"user_id": people["seoyeon"].id, "name": "서연"}]
+    assert item["assignees"] == [{"user_id": people["seoyeon"].id, "name": "서연", "withdrawn": False}]
     assert item["status"] == "NOT_STARTED"
     assert {"start_date", "due_date", "due_at", "flags", "created_by"} <= item.keys()
 

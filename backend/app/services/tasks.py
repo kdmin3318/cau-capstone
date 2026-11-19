@@ -8,7 +8,7 @@
 """
 
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.errors import AppError, field_error, forbidden
 from app.core.time import KST, due_at_from_date, kst_date, now_utc, today_kst
-from app.models import Attachment, Task, TaskAssignee, TaskEditLog, TaskPage, TaskStatusLog, TeamMember, User
+from app.models import Attachment, Task, TaskAssignee, TaskEditLog, TaskPage, TaskPageRevision, TaskStatusLog, TeamMember, User
 from app.models.codes import DONE_STATUSES, NEEDS_REVISION, NOT_STARTED, SUBMITTED, SUBMITTED_PARTIAL
 from app.schemas.task import TaskCreate, TaskUpdate
 from app.services import ai_check, task_state
@@ -101,6 +101,17 @@ def _check_assignees_are_members(db: Session, team_id: int, user_ids: list[int])
         raise field_error("assignee_ids", "프로젝트 멤버만 담당자로 지정할 수 있어요.")
 
 
+def _check_phase(db: Session, team_id: int, phase_id: int | None) -> None:
+    if phase_id is None:
+        return
+    from app.models import ProjectPhase
+
+    ok = db.scalar(select(ProjectPhase.id).where(ProjectPhase.id == phase_id, ProjectPhase.team_id == team_id,
+                                                 ProjectPhase.deleted_at.is_(None)))
+    if ok is None:
+        raise field_error("phase_id", "이 프로젝트의 단계를 골라 주세요.")
+
+
 def _check_dates(start: date, due: date) -> None:
     if due < start:
         raise field_error("due_date", "마감일은 시작일보다 빠를 수 없어요.")
@@ -117,12 +128,19 @@ def _log_edit(db: Session, task: Task, field: str, old, new, *, by: int) -> None
 
 # ---------- 추가 ----------
 
-def create_task(db: Session, ctx: ProjectContext, data: TaskCreate) -> Task:
+def create_task(db: Session, ctx: ProjectContext, data: TaskCreate, *, commit: bool = True) -> Task:
+    """commit=False: 여러 개를 한 번에 넣을 때 (계획 넣기). 부른 쪽이 commit."""
     now = now_utc()
     start = data.start_date or today_kst(now)
     _check_dates(start, data.due_date)
     _check_due_not_past(data.due_date, now)
     _check_assignees_are_members(db, ctx.team.id, data.assignee_ids)
+    _check_phase(db, ctx.team.id, data.phase_id)
+    ai_assignment = None
+    if data.ai_assignment is not None:  # AI 팀원에게 맡기기 (11/17): 자료가 이 프로젝트 것인지 보고 제목을 붙여 저장
+        from app.services import ai_deliverable
+
+        ai_assignment = ai_deliverable.normalize(db, ctx, data.ai_assignment, task_id=None)
 
     me = ctx.member.user_id
     task = Task(
@@ -135,6 +153,8 @@ def create_task(db: Session, ctx: ProjectContext, data: TaskCreate) -> Task:
         due_at=due_at_from_date(data.due_date),
         status=NOT_STARTED,
         created_by=me,
+        phase_id=data.phase_id,
+        ai_assignment=ai_assignment,
     )
     db.add(task)
     db.flush()
@@ -143,8 +163,11 @@ def create_task(db: Session, ctx: ProjectContext, data: TaskCreate) -> Task:
     for uid in data.assignee_ids:
         db.add(TaskAssignee(task_id=task.id, team_id=ctx.team.id, user_id=uid, assigned_by=me, start_reason="INITIAL"))
     db.add(TaskPage(task_id=task.id, content=""))
-    db.commit()
-    db.refresh(task)
+    if commit:
+        db.commit()
+        db.refresh(task)
+    else:
+        db.flush()
     return task
 
 
@@ -168,7 +191,8 @@ def list_tasks(db: Session, ctx: ProjectContext, *, date_from: date | None, date
 
 # ---------- 수정 ----------
 
-def update_task(db: Session, ctx: ProjectContext, task_id: int, data: TaskUpdate) -> Task:
+def update_task(db: Session, ctx: ProjectContext, task_id: int, data: TaskUpdate, *, commit: bool = True) -> Task:
+    """commit=False: 여러 개를 한 번에 바꿀 때 (계획 수정 반영). 부른 쪽이 commit."""
     now = now_utc()
     task = lock_and_judge(db, ctx, task_id, now)
 
@@ -189,6 +213,9 @@ def update_task(db: Session, ctx: ProjectContext, task_id: int, data: TaskUpdate
         _check_due_not_past(new_due, now)
     _check_dates(new_start, new_due)
 
+    if "phase_id" in fields and data.phase_id != task.phase_id:
+        _check_phase(db, ctx.team.id, data.phase_id)
+        task.phase_id = data.phase_id
     if "title" in fields and data.title != task.title:
         _log_edit(db, task, "TITLE", task.title, data.title, by=me)
         task.title = data.title
@@ -210,10 +237,24 @@ def update_task(db: Session, ctx: ProjectContext, task_id: int, data: TaskUpdate
         if task.due_at > now:
             task_state.reopen_after_due_extended(db, task, actor_id=me)
 
+    if "ai_assignment" in fields and data.ai_assignment is not None:
+        if task.ai_assignment is None:
+            raise field_error("ai_assignment", "사람이 맡은 작업은 AI 팀원에게 넘길 수 없어요. 새 작업으로 만들어 주세요.")
+        from app.services import ai_deliverable
+
+        task.ai_assignment = ai_deliverable.normalize(db, ctx, data.ai_assignment, task_id=task.id)
+
     if "assignee_ids" in fields and set(data.assignee_ids) != set(assignees):
+        if task.ai_assignment is not None:
+            raise field_error("assignee_ids", "AI 팀원은 혼자 맡아요. 사람 담당자와 같이 고를 수 없어요.")
+        if not data.assignee_ids:
+            raise field_error("assignee_ids", "담당자를 1명 이상 골라 주세요.")
         _check_assignees_are_members(db, ctx.team.id, data.assignee_ids)
         _replace_assignees(db, task, ctx, assignees, data.assignee_ids, now=now, by=me)
 
+    if not commit:
+        db.flush()
+        return task
     db.commit()
     db.refresh(task)
     return task
@@ -239,14 +280,17 @@ def _replace_assignees(
 
 # ---------- 삭제 ----------
 
-def delete_task(db: Session, ctx: ProjectContext, task_id: int) -> None:
+def delete_task(db: Session, ctx: ProjectContext, task_id: int, *, commit: bool = True) -> None:
     task = get_task(db, ctx, task_id, lock=True)
     perms = permissions_for(ctx, task, active_assignee_ids(db, task.id))
     if not perms.can_delete:
         raise forbidden("작업은 조장이나 만든 사람만 삭제할 수 있어요.")
     task.deleted_at = now_utc()
     _log_edit(db, task, "DELETED", task.title, None, by=ctx.member.user_id)
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
 
 
 # ---------- 본문 ----------
@@ -269,6 +313,7 @@ def save_page(db: Session, ctx: ProjectContext, task_id: int, *, content: str, b
             "다른 사람이 먼저 저장했어요. 최신 내용을 불러온 뒤 다시 저장해 주세요.",
         )
     if content != page.content:
+        _keep_revision(db, task.id, page.content, content, page.version + 1, ctx.member.user_id, now)
         page.content = content
         page.version += 1
         page.last_saved_at = now
@@ -279,6 +324,61 @@ def save_page(db: Session, ctx: ProjectContext, task_id: int, *, content: str, b
     db.refresh(page)
     db.refresh(task)
     return page, task
+
+
+REVISION_MERGE = timedelta(minutes=10)
+
+
+def body_diff_summary(old: str, new: str) -> str:
+    """'3줄 추가, 1줄 지움' (최근 활동·버전 목록에 보여 줄 수정 요약)."""
+    import difflib
+
+    added = removed = 0
+    for line in difflib.ndiff(old.splitlines(), new.splitlines()):
+        if line.startswith("+ ") and line[2:].strip():
+            added += 1
+        elif line.startswith("- ") and line[2:].strip():
+            removed += 1
+    parts = [f"{added}줄 추가" if added else "", f"{removed}줄 지움" if removed else ""]
+    return ", ".join(p for p in parts if p) or "띄어쓰기·줄바꿈 정리"
+
+
+def _keep_revision(db: Session, task_id: int, old: str, new: str, version: int, by: int, now: datetime) -> None:
+    """본문 버전 남기기. 자동 저장이라 같은 사람이 10분 안에 이어서 저장하면 마지막 버전에 합침."""
+    last = db.scalar(select(TaskPageRevision).where(TaskPageRevision.task_id == task_id)
+                     .order_by(TaskPageRevision.id.desc()).limit(1))
+    if last is not None and last.edited_by == by and now - last.saved_at < REVISION_MERGE and last.content == old:
+        last.content, last.page_version, last.saved_at = new, version, now
+        last.summary = body_diff_summary(last.previous, new)[:100]
+        return
+    db.add(TaskPageRevision(task_id=task_id, page_version=version, content=new, previous=old, edited_by=by,
+                            summary=body_diff_summary(old, new)[:100], started_at=now, saved_at=now))
+
+
+def _rev_dict(db: Session, r: TaskPageRevision, *, full: bool = False) -> dict:
+    from app.schemas.task import PersonRef
+
+    u = db.get(User, r.edited_by)
+    d = {"id": r.id, "version": r.page_version, "summary": r.summary, "started_at": r.started_at, "saved_at": r.saved_at,
+         "edited_by": PersonRef(user_id=u.id, name=u.name, withdrawn=u.deleted_at is not None)}
+    if full:
+        d |= {"content": r.content, "previous": r.previous}
+    return d
+
+
+def page_revisions(db: Session, ctx: ProjectContext, task_id: int, *, limit: int) -> list[dict]:
+    get_task(db, ctx, task_id)
+    rows = db.scalars(select(TaskPageRevision).where(TaskPageRevision.task_id == task_id)
+                      .order_by(TaskPageRevision.id.desc()).limit(limit))
+    return [_rev_dict(db, r) for r in rows]
+
+
+def page_revision(db: Session, ctx: ProjectContext, task_id: int, revision_id: int) -> dict:
+    get_task(db, ctx, task_id)
+    r = db.scalar(select(TaskPageRevision).where(TaskPageRevision.task_id == task_id, TaskPageRevision.id == revision_id))
+    if r is None:
+        raise AppError(404, "REVISION_NOT_FOUND", "그 버전을 찾을 수 없어요.")
+    return _rev_dict(db, r, full=True)
 
 
 # ---------- 링크 ----------
@@ -313,6 +413,7 @@ def delete_link(db: Session, ctx: ProjectContext, task_id: int, link_id: int) ->
     if link is None:
         raise AppError(404, "LINK_NOT_FOUND", "링크를 찾을 수 없어요.")
     link.deleted_at = now
+    link.deleted_by = ctx.member.user_id
     db.flush()
     task_state.after_content_change(db, task, actor_id=ctx.member.user_id, now=now)
     db.commit()

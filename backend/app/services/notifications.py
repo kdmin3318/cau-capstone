@@ -486,7 +486,8 @@ def attention(db: Session, ctx: ProjectContext) -> list[Attention]:
     has_assignee = exists().where(TaskAssignee.task_id == Task.id, TaskAssignee.status == "ACTIVE")
     for task in db.scalars(
         select(Task)
-        .where(Task.team_id == ctx.team.id, Task.deleted_at.is_(None), Task.status.not_in(DONE_STATUSES), ~has_assignee)
+        .where(Task.team_id == ctx.team.id, Task.deleted_at.is_(None), Task.status.not_in(DONE_STATUSES), ~has_assignee,
+               Task.ai_assignment.is_(None))  # AI 팀원 작업은 원래 사람 담당자가 없음
         .order_by(Task.due_at)
     ).all():
         last = db.scalar(

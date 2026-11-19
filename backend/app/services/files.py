@@ -200,6 +200,7 @@ def delete_file(db: Session, ctx: ProjectContext, task_id: int, file_id: int) ->
     if att is None:
         raise AppError(404, "FILE_NOT_FOUND", "파일을 찾을 수 없어요.")
     att.deleted_at = now
+    att.deleted_by = ctx.member.user_id
     remove_from_disk = not _in_any_submission(db, task.id, att.id)
     if remove_from_disk:
         att.extracted_text = None  # 다시 쓸 일이 없음

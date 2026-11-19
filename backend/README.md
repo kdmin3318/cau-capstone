@@ -185,6 +185,50 @@ LLM_THINKING_LEVEL=minimal
 AI 판정 실험 결과에 맞게 바꾸면 됩니다 (바꾸면 `PROMPT_VERSION`도 올려 주세요. 지난 결과 재사용이 버전별로 나뉩니다).
 담당자 모두가 `PUT /api/users/me/llm-consent`로 동의해야 그 작업을 AI로 확인합니다.
 
+## AI 호출 기록 (속도·실패·비용)
+
+AI를 부를 때마다 `ai_calls` 테이블에 한 줄씩 남습니다 (11/16 회의). 채팅(`ASK`)·첫 계획(`PLAN`)·완료 조건 추천(`CRITERIA`)·
+팀 메모(`MEMORY`)·완료 조건 확인(`JUDGE`·`PREVIEW`)이 모두 같은 모양이라 기능끼리 바로 비교할 수 있어요.
+
+| 남는 것 | 설명 |
+| --- | --- |
+| 기능, 팀, 누른 사람 | 1분 주기 판정처럼 사람이 없으면 비어 있음 |
+| 모델, 프롬프트 버전 | 각 서비스 파일의 `PROMPT_VERSION` |
+| 성공/실패, 실패 종류 | `TIMEOUT`, `HTTP_503`, `BAD_JSON`, `BLOCKED`, `CUT_OFF`, `NETWORK`, `OTHER` |
+| 걸린 시간, 요청 수 | 503 등으로 바로 다시 해 본 시간·횟수까지 포함 |
+| 입력·출력·생각 토큰, 비용 | 비용은 단가를 적었을 때만 계산 (안 적어도 토큰은 남아서 나중에 계산 가능) |
+
+요약 보기:
+
+```bash
+python -m app.scripts.ai_usage            # 최근 7일, 기능·버전별 호출 수·실패율·평균/p95 시간·토큰·비용
+python -m app.scripts.ai_usage --days 30 --team 3
+```
+
+비용을 보려면 `.env`에 단가(100만 토큰당 달러, 공식 요금표 값)를 적으세요. 출력 단가는 Gemini '생각' 토큰에도 같이 매깁니다.
+
+```env
+LLM_PRICE_INPUT_PER_MTOK=0.10   # 예시 값. 실제 단가는 요금표에서 확인
+LLM_PRICE_OUTPUT_PER_MTOK=0.40
+```
+
+**시스템 프롬프트를 고치면 그 파일의 `PROMPT_VERSION`을 꼭 올려 주세요** (`assistant.py`, `plan_ai.py`, `criteria_ai.py`, `memory.py`, `ai_check.py`).
+그래야 버전끼리 속도·실패·비용을 나눠 볼 수 있어요. 기록 저장이 실패해도 AI 기능은 그대로 동작합니다 (경고 로그만 남음).
+
+## AI 기능별 평가 지표
+
+기능마다 무엇을 재고 목표가 얼마인지는 [`evals/metrics.md`](evals/metrics.md). 실제 사용 기록에서 바로 뽑히는 지표는:
+
+```bash
+python -m app.scripts.ai_metrics --days 30   # 판정 판단 불가·인용 확인율, 초안 반영률, 채팅 기억 되돌림률, 결과물 출처율 …
+```
+
+판정 시험(`python -m evals.run_eval`)은 '억울한 미충족률'(사람은 충족인데 AI가 미충족)도 같이 보여 줘요.
+
+## 알림 흐름 끝까지 확인 (빈 DB 전용)
+
+중간 점검 → 미제출 → 24시간 응답 없음 → 조장 알림이 **진짜 서버의 1분 주기 루프**로 가는지 확인하는 스크립트: [`e2e/alerts.py`](e2e/alerts.py) (실행 방법은 파일 맨 위). 11/17 결과 모두 통과.
+
 ## 첨부 파일
 
 올린 파일은 `backend/uploads/`(`UPLOAD_DIR`)에 무작위 이름으로 저장됩니다 (커밋되지 않음).
