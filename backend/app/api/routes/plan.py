@@ -20,12 +20,16 @@ from app.schemas.plan import (
     PlanDraftRequest,
     PlanDraftSave,
     PlanDraftStored,
+    RevisionApplyOut,
+    RevisionApplyRequest,
+    RevisionDraftOut,
+    RevisionRequest,
     SplitOut,
     SplitRequest,
 )
 from app.schemas.project import PersonBrief
 from app.services import phases as phase_service
-from app.services import plan_ai, plan_drafts
+from app.services import plan_ai, plan_drafts, plan_revise
 
 router = APIRouter(prefix="/projects/{project_id}", tags=["plan"])
 
@@ -162,3 +166,36 @@ def split_phase(project_id: int, body: SplitRequest, ctx: Project, user: Current
     return SplitOut(**plan_ai.split_phase(db, ctx, user, phase_id=body.phase_id, title=body.title,
                                           description=body.description, start_date=body.start_date,
                                           end_date=body.end_date, hint=body.hint))
+
+
+
+# ---------- 대화 후 계획 수정 초안 (11/17) ----------
+
+@router.post(
+    "/plan/revise",
+    response_model=RevisionDraftOut,
+    summary="계획 수정 초안 받기 (바뀐 상황 → 추가·변경·삭제 제안, 초안으로 저장)",
+    description="지금 큰 단계·작업과 팀 메모, (선택) 채팅 대화를 보고 고칠 것을 제안해요. 아무것도 바꾸지 않아요. "
+    "화면에서 고친 뒤 POST /plan/revise/apply로 한 번에 반영. 하루 횟수는 계획 받기와 같이 셈.",
+    responses={403: {"description": "PLAN_CONSENT_REQUIRED"}, 404: {"description": "MESSAGE_NOT_FOUND"},
+               429: {"description": "PLAN_DAILY_LIMIT"}, 502: {"description": "PLAN_AI_FAILED"},
+               503: {"description": "PLAN_AI_OFF"}},
+)
+def revise(project_id: int, body: RevisionRequest, ctx: Project, user: CurrentUser, db: DbSession) -> RevisionDraftOut:
+    return RevisionDraftOut(**plan_revise.propose(db, ctx, user, request=body.request, message_id=body.message_id))
+
+
+@router.post(
+    "/plan/revise/apply",
+    response_model=RevisionApplyOut,
+    summary="계획 수정 반영 (한 번에)",
+    description="고친 변경 목록을 한 번에 반영해요. 하나라도 틀리면 아무것도 안 바뀌어요 (errors[].field에 changes[i]). "
+    "권한은 평소와 같아요 (마감은 조장만, 작업 삭제는 조장·만든 사람). draft_id를 주면 그 초안은 '반영됨'.",
+    responses={400: {"description": "PLAN_EMPTY · PLAN_TOO_MANY"}, 403: {"description": "권한 없음"},
+               404: {"description": "TASK_NOT_FOUND · PHASE_NOT_FOUND · PLAN_DRAFT_NOT_FOUND"},
+               409: {"description": "PLAN_ALREADY_APPLIED · PLAN_DRAFT_CLOSED · VERSION_CONFLICT"},
+               422: {"description": "VALIDATION_ERROR"}},
+)
+def apply_revision(project_id: int, body: RevisionApplyRequest, ctx: Project, db: DbSession) -> RevisionApplyOut:
+    return RevisionApplyOut(**plan_revise.apply(db, ctx, body.changes, draft_id=body.draft_id,
+                                                draft_version=body.draft_version))

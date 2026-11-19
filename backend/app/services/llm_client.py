@@ -307,6 +307,8 @@ class FakeClient:
             return LlmReply(_fake_plan(user), self.model)
         if "tasks" in schema.get("properties", {}):
             return LlmReply(_fake_split(user), self.model)
+        if "changes" in schema.get("properties", {}):
+            return LlmReply(_fake_revise(user), self.model)
         return self._fake_answer(user)
 
     def _fake_answer(self, user: str) -> LlmReply:
@@ -390,13 +392,36 @@ def _fake_split(user: str) -> dict:
     from datetime import date, timedelta
 
     m = re.search(r"기간: (\d{4}-\d{2}-\d{2}).*?~ (\d{4}-\d{2}-\d{2})", user)
-    lo, hi = (date.fromisoformat(m.group(1)), date.fromisoformat(m.group(2))) if m else (date.today(), date.today())
+    from app.core.time import today_kst
+
+    lo, hi = (date.fromisoformat(m.group(1)), date.fromisoformat(m.group(2))) if m else (today_kst(), today_kst())
     step = max((hi - lo).days // 3, 0)
     names = ["자료 모으기", "초안 쓰기", "함께 점검하기"]
     return {"tasks": [{"title": n, "description": "가짜 AI 예시예요.", "start_date": (lo + timedelta(days=step * i)).isoformat(),
                        "due_date": min(lo + timedelta(days=step * (i + 1)), hi).isoformat(),
                        "criteria": ["결과물 1문단 이상", "출처 링크"]} for i, n in enumerate(names)],
             "note": "가짜 AI 예시예요."}
+
+
+def _fake_revise(user: str) -> dict:
+    """계획 수정 가짜 답: 첫 작업 마감을 이틀 미루고, 점검 작업 하나 추가."""
+    from datetime import date, timedelta
+
+    today = re.search(r"오늘: (\d{4}-\d{2}-\d{2})", user)
+    from app.core.time import today_kst
+
+    base = date.fromisoformat(today.group(1)) if today else today_kst()
+    changes = []
+    m = re.search(r"^\[T(\d+)\] 작업 '([^']+)'.*? ~ (\d{4}-\d{2}-\d{2})", user, re.MULTILINE)
+    if m:
+        due = date.fromisoformat(m.group(3)) + timedelta(days=2)
+        changes.append({"op": "update", "target": "task", "id": int(m.group(1)), "title": "", "description": "",
+                        "start_date": "", "due_date": due.isoformat(), "criteria": [], "phase": "",
+                        "reason": "가짜 AI 예시예요. 마감을 이틀 미뤄요."})
+    changes.append({"op": "add", "target": "task", "id": 0, "title": "바뀐 일정 함께 점검하기", "description": "가짜 AI 예시예요.",
+                    "start_date": base.isoformat(), "due_date": (base + timedelta(days=2)).isoformat(),
+                    "criteria": ["점검 회의록"], "phase": "", "reason": "가짜 AI 예시예요."})
+    return {"changes": changes, "note": "가짜 AI 예시예요."}
 
 
 def get_client() -> LlmClient | None:

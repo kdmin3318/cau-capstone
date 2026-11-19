@@ -185,7 +185,8 @@ def list_tasks(db: Session, ctx: ProjectContext, *, date_from: date | None, date
 
 # ---------- 수정 ----------
 
-def update_task(db: Session, ctx: ProjectContext, task_id: int, data: TaskUpdate) -> Task:
+def update_task(db: Session, ctx: ProjectContext, task_id: int, data: TaskUpdate, *, commit: bool = True) -> Task:
+    """commit=False: 여러 개를 한 번에 바꿀 때 (계획 수정 반영). 부른 쪽이 commit."""
     now = now_utc()
     task = lock_and_judge(db, ctx, task_id, now)
 
@@ -234,6 +235,9 @@ def update_task(db: Session, ctx: ProjectContext, task_id: int, data: TaskUpdate
         _check_assignees_are_members(db, ctx.team.id, data.assignee_ids)
         _replace_assignees(db, task, ctx, assignees, data.assignee_ids, now=now, by=me)
 
+    if not commit:
+        db.flush()
+        return task
     db.commit()
     db.refresh(task)
     return task
@@ -259,14 +263,17 @@ def _replace_assignees(
 
 # ---------- 삭제 ----------
 
-def delete_task(db: Session, ctx: ProjectContext, task_id: int) -> None:
+def delete_task(db: Session, ctx: ProjectContext, task_id: int, *, commit: bool = True) -> None:
     task = get_task(db, ctx, task_id, lock=True)
     perms = permissions_for(ctx, task, active_assignee_ids(db, task.id))
     if not perms.can_delete:
         raise forbidden("작업은 조장이나 만든 사람만 삭제할 수 있어요.")
     task.deleted_at = now_utc()
     _log_edit(db, task, "DELETED", task.title, None, by=ctx.member.user_id)
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
 
 
 # ---------- 본문 ----------
