@@ -41,11 +41,26 @@ class TaskCard(BaseModel):
     status: str
 
 
+class MemoryUpdateOut(BaseModel):
+    """대화 중 AI 팀원이 팀 메모에 적은 것 (11/16 회의). 채팅에 '팀 메모에 적었어요: …' + [되돌리기]."""
+
+    summary: str = Field(description="'팀 메모에 적었어요: 중간 점검 12/4'")
+    lines: list[str] = Field(description="새로 적은 줄 (사람 줄과 다르면 '(확인 필요) …' 줄)")
+    version: int = Field(description="적은 뒤의 메모 version")
+    undone: bool = Field(description="이미 되돌렸으면 true → [되돌리기] 숨기기")
+
+
 class AnswerOut(BaseModel):
     answer: str
     quote: QuoteOut | None = None
     sources: list[SourceOut] = []
     tasks: list[TaskCard] = Field(default=[], description="작업 목록으로 답할 때 카드 (DB 값으로 만듦)")
+    memory_update: MemoryUpdateOut | None = Field(None, description="이 대화에서 팀 메모에 적었으면")
+
+
+class UndoMemoryOut(BaseModel):
+    undone_lines: list[str]
+    memory_version: int
 
 
 class MessageOut(BaseModel):
