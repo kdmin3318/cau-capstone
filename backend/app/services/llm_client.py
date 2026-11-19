@@ -305,6 +305,8 @@ class FakeClient:
             return LlmReply(_fake_memory(user), self.model)
         if "phases" in schema.get("properties", {}):
             return LlmReply(_fake_plan(user), self.model)
+        if "tasks" in schema.get("properties", {}):
+            return LlmReply(_fake_split(user), self.model)
         return self._fake_answer(user)
 
     def _fake_answer(self, user: str) -> LlmReply:
@@ -381,6 +383,20 @@ def _fake_plan(user: str) -> dict:
          "due_date": first.isoformat(), "criteria": ["정한 아이디어 1개", "다음 할 일 3개 이상"], "phase": names[0]},
     ]
     return {"phases": phases, "tasks": tasks, "note": "가짜 AI 예시예요. 날짜와 작업은 고칠 수 있어요."}
+
+
+def _fake_split(user: str) -> dict:
+    """작업 쪼개기 가짜 답: 단계 기간을 셋으로 나눈 조사·초안·점검 작업."""
+    from datetime import date, timedelta
+
+    m = re.search(r"기간: (\d{4}-\d{2}-\d{2}).*?~ (\d{4}-\d{2}-\d{2})", user)
+    lo, hi = (date.fromisoformat(m.group(1)), date.fromisoformat(m.group(2))) if m else (date.today(), date.today())
+    step = max((hi - lo).days // 3, 0)
+    names = ["자료 모으기", "초안 쓰기", "함께 점검하기"]
+    return {"tasks": [{"title": n, "description": "가짜 AI 예시예요.", "start_date": (lo + timedelta(days=step * i)).isoformat(),
+                       "due_date": min(lo + timedelta(days=step * (i + 1)), hi).isoformat(),
+                       "criteria": ["결과물 1문단 이상", "출처 링크"]} for i, n in enumerate(names)],
+            "note": "가짜 AI 예시예요."}
 
 
 def get_client() -> LlmClient | None:
