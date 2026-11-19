@@ -379,11 +379,7 @@ def _build_prompt(db: Session, m: TeamMemory) -> tuple[str | None, list[int], di
     more = len(rows) > BATCH
     for r in rows[:BATCH]:  # 오래된 것부터 (나중 기록이 앞 기록을 고칠 수 있게)
         if r.created_by in consented and r.last_edited_by in consented:
-            body = scrub(r.body.strip())
-            if len(body) > RECORD_EXCERPT:
-                body = body[-RECORD_EXCERPT:]  # 긴 대화는 최근 쪽
-            who = f" · {scrub(r.source)}" if r.source else ""
-            part = f"[기록 R{r.id}] {KIND_KO.get(r.kind, r.kind)} · {r.occurred_on.month}/{r.occurred_on.day}{who} · '{scrub(r.title)}'\n{body}"
+            part = record_part(r.id, r.kind, r.occurred_on, r.source, r.title, r.body, scrub)
             if len(part) > budget:
                 more = True
                 break
@@ -400,9 +396,21 @@ def _build_prompt(db: Session, m: TeamMemory) -> tuple[str | None, list[int], di
     upto = (last_seen or m.ai_synced_at) if more else None
     if not parts:
         return None, [], {}, upto
-    member_line = "팀원: " + ", ".join(alias[u.id] for u in members)
-    prompt = f"{member_line}\n\n<memory>\n{scrub(m.body)}\n</memory>\n\n<records>\n" + "\n\n".join(parts) + "\n</records>"
+    prompt = compose_prompt([alias[u.id] for u in members], scrub(m.body), parts)
     return prompt, used, {a: n for n, a in names}, upto
+
+
+def record_part(rid: int, kind: str, occurred_on, source: str | None, title: str, body: str, scrub) -> str:
+    """기록 한 건을 AI에 보낼 글로. 평가(evals/memory)도 이 함수를 그대로 씀."""
+    text = scrub(body.strip())
+    if len(text) > RECORD_EXCERPT:
+        text = text[-RECORD_EXCERPT:]  # 긴 대화는 최근 쪽
+    who = f" · {scrub(source)}" if source else ""
+    return f"[기록 R{rid}] {KIND_KO.get(kind, kind)} · {occurred_on.month}/{occurred_on.day}{who} · '{scrub(title)}'\n{text}"
+
+
+def compose_prompt(aliases: list[str], memo_body: str, parts: list[str]) -> str:
+    return f"팀원: {', '.join(aliases)}\n\n<memory>\n{memo_body}\n</memory>\n\n<records>\n" + "\n\n".join(parts) + "\n</records>"
 
 
 def _restore(text: str, back: dict[str, str]) -> str:
@@ -443,7 +451,8 @@ def sync_team(team_id: int, now: datetime, session_factory=SessionLocal, *, user
         return changed
 
 
-REFRESH_STALE = timedelta(minutes=3)  # 이보다 오래 '읽는 중'이면 서버가 중간에 멈춘 것으로 봄
+# 이보다 오래 '읽는 중'이면 서버가 중간에 멈춘 것으로 봄. 최악: 3번 × (40초 + 시간 초과 재시도 40초) = 4분
+REFRESH_STALE = timedelta(minutes=6)
 REFRESH_ROUNDS = 3
 
 

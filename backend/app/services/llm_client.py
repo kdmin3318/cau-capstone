@@ -174,6 +174,7 @@ GEMINI_RESPONSE_SCHEMA = {
 GEMINI_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 GEMINI_QUICK_RETRIES = 1
 GEMINI_RETRY_WAIT_SECONDS = 2.0
+# 시간 초과도 한 번 더 (11/17: #34 실험에서 시간 초과 6번). 판정은 0번 (1분 주기 재판정이 있어서)
 _sleep = time.sleep  # 테스트에서 바꿔 끼움
 
 
@@ -184,6 +185,7 @@ class GeminiClient:
         self.model = s.LLM_MODEL
         self._key = s.LLM_API_KEY
         self._timeout = s.LLM_TIMEOUT_SECONDS
+        self._timeout_retries = 1  # ai_log.logged가 기능마다 바꿈
         self._thinking_level = s.LLM_THINKING_LEVEL
 
     def complete_json(self, system: str, user: str, *, criteria: list[str], content: str) -> LlmReply:
@@ -205,7 +207,9 @@ class GeminiClient:
             "contents": [{"role": "user", "parts": [{"text": user}]}],
             "generationConfig": config,
         }
-        for attempt in range(1 + GEMINI_QUICK_RETRIES):
+        tries = 1 + max(GEMINI_QUICK_RETRIES, self._timeout_retries)
+        timeouts = 0
+        for attempt in range(tries):
             try:
                 r = httpx.post(
                     GEMINI_URL.format(model=self.model),
@@ -223,6 +227,11 @@ class GeminiClient:
                     _sleep(GEMINI_RETRY_WAIT_SECONDS)
                     continue
                 raise LlmError(f"Gemini 호출 실패: HTTP {status}", attempts=attempt + 1) from e
+            except httpx.TimeoutException as e:
+                if timeouts < self._timeout_retries and attempt < tries - 1:
+                    timeouts += 1
+                    continue  # 바로 한 번 더 (기다리지 않음: 이미 제한 시간만큼 기다렸음)
+                raise LlmError(f"Gemini 호출 실패: {type(e).__name__}", attempts=attempt + 1) from e
             except (httpx.HTTPError, ValueError) as e:
                 raise LlmError(f"Gemini 호출 실패: {type(e).__name__}", attempts=attempt + 1) from e
         attempts = attempt + 1
