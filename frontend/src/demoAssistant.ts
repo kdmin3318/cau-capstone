@@ -54,6 +54,10 @@ function state(id: string) {
       nextRecord: 1,
     }
 
+    if(id === "demo-empty"){
+      value.records=[{id:90,kind:"MEETING",title:"탈퇴 전 이서연의 회의 기록",source:"팀 회의",occurred_on:new Date().toLocaleDateString("sv-SE"),body:"## 정한 것\n예전 계정의 기록은 새 계정에 합치지 않고 남기기로 했어요.",preview:"예전 계정으로 남긴 기록이에요.",version:1,created_by:{name:"이서연",withdrawn:true},can_delete:false,tasks:[{id:90,title:"탈퇴 계정 표시 확인",deleted:false}]}]
+      value.memory.ai_pending=true;value.nextRecord=91
+    }
     states.set(id, value)
   }
 
@@ -82,6 +86,17 @@ export async function demoAssistant(
       : {}
 
   if (section === "assistant") {
+    if (action === "messages" && method === "POST" && parts[6] === "undo-memory") {
+      const msg=s.messages.find(m=>m.id===Number(parts[5]));const update=msg?.answer?.memory_update
+      if(!msg||!update)throw new ApiError(404,{code:"MEMORY_UPDATE_NOT_FOUND",message:"메모 변경을 찾을 수 없어요."})
+      const removable=s.memory.lines?.filter(line=>line.kind==="CHAT"&&line.chat_message_ids.includes(msg.id))??[]
+      if(update.undone||!removable.length)throw new ApiError(409,{code:"MEMORY_UNDO_NOTHING",message:"되돌릴 줄이 없어요."})
+      const indexes=new Set(removable.map(line=>line.index));const lines=s.memory.body.split("\n");s.memory.body=lines.filter((_,i)=>!indexes.has(i)).join("\n")
+      s.memory.lines=s.memory.lines?.filter(line=>!indexes.has(line.index)).map(line=>({...line,index:line.index-removable.filter(r=>r.index<line.index).length}))
+      s.memory.version++;s.memory.updated_at=new Date().toISOString();s.memory.updated_by={name:"김민준"};update.undone=true
+      s.revisions.push({version:s.memory.version,source:"REVERT",summary:"채팅에서 적은 메모 되돌림",body:s.memory.body,created_at:s.memory.updated_at,record_ids:[],chat_message_id:msg.id})
+      return {undone_lines:removable.length,memory_version:s.memory.version}
+    }
     if (action === "messages") return structuredClone(s.messages)
 
     if (action === "ask") {
@@ -105,7 +120,7 @@ export async function demoAssistant(
             sources: [{ type: "CALENDAR", label: "팀 달력" }],
             tasks: tasks.map((task) => ({
               ...task,
-              id: Number(task.id),
+              id: task.id,
               due_label: task.due_at.slice(5, 10),
             })),
           }
@@ -123,12 +138,19 @@ export async function demoAssistant(
             tasks: [],
           }
 
-      const msg = {
+      const msg: AssistantMessage = {
         id: s.messages.length + 1,
         question: payload.question,
         answer,
       }
 
+      if(/기억해|메모해|하기로|정했/.test(payload.question) && msg.answer){
+        const text=String(payload.question).trim();const line="- "+text
+        s.memory.body+="\n"+line;s.memory.version++;s.memory.updated_at=new Date().toISOString();s.memory.updated_by=null
+        s.memory.lines=[...(s.memory.lines??[]),{index:s.memory.body.split("\n").length-1,text:line,section:"역할",kind:"CHAT",records:[],chat_message_ids:[msg.id],author:null,needs_check:false}]
+        msg.answer.memory_update={summary:"팀 메모에 적었어요: "+text,lines:[text],version:s.memory.version,undone:false}
+        s.revisions.push({version:s.memory.version,source:"CHAT",summary:"대화에서 팀 메모 추가 (데모)",body:s.memory.body,created_at:s.memory.updated_at,record_ids:[],chat_message_id:msg.id})
+      }
       s.messages.push(msg)
       return structuredClone(msg)
     }
@@ -204,26 +226,9 @@ export async function demoAssistant(
       for (const record of s.records)
         counts[record.kind] = (counts[record.kind] ?? 0) + 1
 
-      return {
-        counts,
-        items: structuredClone(
-          s.records
-            .filter(
-              (record) =>
-                (!url.searchParams.get("kind") ||
-                  record.kind === url.searchParams.get("kind")) &&
-                (!url.searchParams.get("task_id") ||
-                  record.tasks.some(
-                    (task) =>
-                      String(task.id) === url.searchParams.get("task_id"),
-                  )),
-            )
-            .sort(
-              (a, b) =>
-                b.occurred_on.localeCompare(a.occurred_on) || b.id - a.id,
-            ),
-        ),
-      }
+      const filtered=s.records.filter(record=>(!url.searchParams.get("kind")||record.kind===url.searchParams.get("kind"))&&(!url.searchParams.get("task_id")||record.tasks.some(task=>String(task.id)===url.searchParams.get("task_id")))).sort((a,b)=>b.occurred_on.localeCompare(a.occurred_on)||b.id-a.id)
+      const limit=url.searchParams.get("limit")
+      return {counts,total:filtered.length,items:structuredClone(limit?filtered.slice(0,Number(limit)):filtered)}
     }
 
     const index = s.records.findIndex((record) => String(record.id) === action)
@@ -248,9 +253,9 @@ export async function demoAssistant(
       can_delete: true,
       preview: payload.body.slice(0, 60),
       tasks: tasks
-        .filter((task) => payload.task_ids.includes(Number(task.id)))
+        .filter((task) => payload.task_ids.some((id:string|number)=>String(id)===String(task.id)))
         .map((task) => ({
-          id: Number(task.id),
+          id: task.id,
           title: task.title,
           deleted: false,
         })),
@@ -272,7 +277,19 @@ export async function demoAssistant(
       )
     }
 
+    const recordSources = () => s.records.map(r=>({id:r.id,title:r.title,kind:r.kind,deleted:false}))
+    const metadata = () => {
+      s.memory.pending={count:s.memory.ai_pending?s.records.length:0,records:s.memory.ai_pending?recordSources():[],waiting_consent:0,estimated_seconds:2}
+      s.memory.refresh ??= {status:"IDLE",started_at:null,finished_at:null}
+      s.memory.lines ??= s.memory.body.split("\n").flatMap((text,index)=>text.trim()&&!text.startsWith("#")?[{index,text,section:"정한 것",kind:"HUMAN" as const,records:[],chat_message_ids:[],author:{name:"김민준"},needs_check:false}]:[])
+    }
+    metadata()
     if (method === "GET") return structuredClone(s.memory)
+    if(s.memory.refresh?.status === "RUNNING") throw new ApiError(409,{message:"다른 팀원이 메모를 반영 중이에요."})
+    if(action === "refresh"){
+      s.memory.refresh={status:"RUNNING",started_at:new Date().toISOString(),finished_at:null}
+      await new Promise(resolve=>setTimeout(resolve,1800))
+    }
 
     if (action !== "refresh" && payload.base_version !== s.memory.version)
       throw new ApiError(409, {
@@ -317,12 +334,21 @@ export async function demoAssistant(
               ? "이전 버전으로 되돌림"
               : "AI 팀원 기억 수정",
         record_ids: action === "refresh" ? s.records.map((r) => r.id) : [],
+        records: action === "refresh" ? recordSources() : [],
         created_at: new Date().toISOString(),
       })
     }
 
-    if (action === "refresh") s.memory.ai_pending = false
-
+    let sectionName=""
+    s.memory.lines=s.memory.body.split("\n").flatMap((text,index)=>{
+      if(text.startsWith("#")){sectionName=text.replace(/^#+\s*/,"");return []}
+      if(!text.trim())return []
+      const old=s.memory.lines?.find(line=>line.text===text)
+      const record=action === "refresh" ? s.records.find(r=>text==="- "+r.title) : null
+      return [{index,text,section:sectionName,kind:record?"RECORD" as const:old?.kind??"HUMAN" as const,records:record?[{id:record.id,title:record.title,kind:record.kind,deleted:false}]:old?.records??[],chat_message_ids:old?.chat_message_ids??[],author:record?null:old?.author??{name:"김민준"},needs_check:text.includes("(확인 필요)")}]
+    })
+    if (action === "refresh") {s.memory.ai_pending = false;s.memory.refresh={status:"DONE",started_at:s.memory.refresh?.started_at??null,finished_at:new Date().toISOString()}}
+    metadata()
     return structuredClone(s.memory)
   }
 

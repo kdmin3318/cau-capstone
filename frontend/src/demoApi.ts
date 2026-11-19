@@ -1,11 +1,12 @@
+import {demoPlan,checkDemoPlan,applyDemoPlan,demoRevisionPlan} from "./demoPlan"
 import { demoAssistant } from "./demoAssistant"
 import { dateKey, getWeek } from "./schedule"
 export const demoMode = import.meta.env.DEV && new URLSearchParams(location.search).get("demo") === "1"
 export const demoEmail = "minjun@example.com"
-const people = [{id:"1",name:"김민준",email:demoEmail},{id:"2",name:"이서연",email:"seoyeon@example.com"},{id:"3",name:"박지훈",email:"jihoon@example.com"},{id:"4",name:"최유진",email:"yujin@example.com"}]
+const people: {id:string;name:string;email:string;withdrawn?:boolean}[] = [{id:"1",name:"김민준",email:demoEmail},{id:"2",name:"이서연",email:"seoyeon@example.com"},{id:"3",name:"박지훈",email:"jihoon@example.com"},{id:"4",name:"최유진",email:"yujin@example.com"}]
 const projects = [
  {id:"demo",name:"캡스톤 협업 프로젝트",description:"팀 홈과 작업 상세를 확인하는 테스트 공간",invite_code:"DEMO2026",my_role:"LEADER",members:people,member_count:4},
- {id:"demo-empty",name:"새 프로젝트 연습",description:"작업이 없는 화면을 확인해 보세요.",invite_code:"EMPTY123",my_role:"MEMBER",members:people.slice(0,2),member_count:2},
+ {id:"demo-empty",name:"새 프로젝트 연습",description:"탈퇴한 예전 계정과 같은 이름의 현재 팀원을 비교하는 테스트 프로젝트",invite_code:"EMPTY123",my_role:"MEMBER",members:people.slice(0,2),member_count:2},
 ]
 const monday=getWeek(dateKey(new Date()))[0]
 const day=(offset:number)=>{const value=new Date(monday);value.setDate(value.getDate()+offset);return dateKey(value)}
@@ -13,29 +14,43 @@ type DemoTask = {ai_assignment?:{formats:string[];instructions:string}|null;id:s
 const tasks:Record<string,DemoTask[]> = {demo:[
  {id:"1",title:"프로젝트 목표 정리",start_date:day(0),due_at:day(2),status:"SUBMITTED",assignees:[people[0]],created_by:demoEmail,completion_criteria:["목표 3개 정리","역할 분담 확인"]},
  {id:"2",title:"메인화면 UI 검토",start_date:day(1),due_at:day(4),status:"DRAFTING",assignees:[people[0],people[1]],created_by:demoEmail,completion_criteria:["화면 흐름 확인","모바일 화면 검토"]},
- {id:"3",title:"API 연결 검토",start_date:day(4),due_at:day(9),status:"NOT_STARTED",assignees:[people[2],people[3]],created_by:demoEmail,completion_criteria:["요청 형식 확인","오류 처리 확인"]},
+ {id:"3",title:"API 연결 검토",start_date:day(4),due_at:day(9),status:"NOT_STARTED",assignees:[people[2],people[3]],created_by:demoEmail,completion_criteria:["요청 형식 확인","꼼꼼하게 오류 처리 확인하기"]},
  {id:"4",title:"팀원 피드백 반영",start_date:day(2),due_at:day(5),status:"MISSED",assignees:[people[1]],created_by:demoEmail,completion_criteria:["피드백 정리","수정 사항 확인"]},
- ],"demo-empty":[]}
-const pages: Record<string,{content:string;version:number;last_saved_at:string|null;last_edited_by?:{name:string}}> = {}
+ ],"demo-empty":[{id:"90",title:"탈퇴 계정 표시 확인",start_date:day(0),due_at:day(2),status:"SUBMITTED",assignees:[people[0],{...people[1],id:"90",withdrawn:true}],created_by:demoEmail,completion_criteria:["예전 계정에만 (탈퇴) 표시","현재 계정과 댓글 작성자 구분"]}]}
+const pages: Record<string,{content:string;version:number;last_saved_at:string|null;last_edited_by?:{name:string;withdrawn?:boolean}}> = {"demo-empty/90":{content:"# 탈퇴 계정 표시 테스트\n\n같은 이름인 이서연의 예전 계정과 현재 계정을 비교해 보세요.\n\n- 예전 계정: 이서연 (탈퇴), 사용자 ID 90\n- 현재 계정: 이서연, 사용자 ID 2\n\n아래 댓글과 최근 활동, 관련 기록에서 표시를 확인할 수 있어요.",version:2,last_saved_at:new Date().toISOString(),last_edited_by:{name:"이서연",withdrawn:true}}}
 const links: Record<string,{id:string;url:string;title:string}[]> = {}
-type DemoComment = { id: string; author: {user_id:number;name:string}; body:string|null; deleted:boolean;created_at:string;edited_at:string|null;can_edit:boolean;can_delete:boolean }
+type DemoComment = { id: string; author: {user_id:number;name:string;withdrawn?:boolean}; body:string|null; deleted:boolean;created_at:string;edited_at:string|null;can_edit:boolean;can_delete:boolean }
 const comments:Record<string,DemoComment[]> = {"demo/2":[
  {id:"c1",author:{user_id:2,name:"이서연"},body:"모바일 화면에서도 버튼 간격을 확인해 주세요.",deleted:false,created_at:new Date().toISOString(),edited_at:null,can_edit:false,can_delete:true},
  {id:"c2",author:{user_id:1,name:"김민준"},body:"확인하고 수정 내용을 공유할게요.",deleted:false,created_at:new Date().toISOString(),edited_at:null,can_edit:true,can_delete:true}
 ]}
+comments["demo-empty/90"]=[
+ {id:"withdrawn-old",author:{user_id:90,name:"이서연",withdrawn:true},body:"탈퇴 전에 예전 계정으로 남긴 댓글이에요. 작성자 이름에 (탈퇴)가 표시돼요.",deleted:false,created_at:new Date(Date.now()-120000).toISOString(),edited_at:null,can_edit:false,can_delete:false},
+ {id:"withdrawn-new",author:{user_id:2,name:"이서연",withdrawn:false},body:"같은 이름의 현재 계정이 남긴 댓글이에요. 이 이름에는 (탈퇴)가 붙지 않아요.",deleted:false,created_at:new Date(Date.now()-60000).toISOString(),edited_at:null,can_edit:false,can_delete:false}
+]
+const withdrawnActivity=[
+ {type:"COMMENT_ADDED",detail:{comment_id:"withdrawn-new",preview:"같은 이름의 현재 계정이 남긴 댓글이에요."},actor:{name:"이서연",withdrawn:false}},
+ {type:"BODY_EDITED",detail:{revision_id:90,version:2,summary:"계정 구분 안내 2줄 추가"},actor:{name:"이서연",withdrawn:true}},
+ {type:"TASK_EDITED",detail:{field:"TITLE",key:"title",from:"기존 계정 기록",to:"탈퇴 계정 표시 확인"},actor:{name:"김민준",withdrawn:false}},
+ {type:"COMMENT_ADDED",detail:{comment_id:"withdrawn-old",preview:"탈퇴 전에 예전 계정으로 남긴 댓글이에요."},actor:{name:"이서연",withdrawn:true}}
+].map((a,i)=>({...a,at:new Date(Date.now()-i*60000).toISOString(),task:{id:90,title:"탈퇴 계정 표시 확인",deleted:false}}))
 let consentAt: string | null = null
 const demoProfile: Record<string, unknown> = {id:1,email:demoEmail,name:"김민준",email_verified:true,contact_hours:"평일 10:00 - 22:00",bio:"샘플 데이터예요. 실제 서비스에서는 내가 적은 소개가 보여요.",completed_task_count:3}
 let nextFileId=1
 const uploads=new Map<string,{id:number;name:string;size_bytes:number;task:{id:string;title:string};created_by:{name:string};created_at:string;download_path:string;file:File}>()
 export function demoBlob(path:string){const item=uploads.get(path);if(!item)throw new Error("파일을 찾을 수 없어요.");return item.file}
 export async function demoRequest(path:string, init:RequestInit={}):Promise<unknown>{
+ if(/^\/projects\/[^/]+\/plan\/revise(?:\/apply)?$/.test(path))return demoRevisionPlan(path,init,tasks[path.split("/")[2]]??[],people)
+ if(/^\/projects\/[^/]+\/(plan\/drafts|phases)(?:[/?]|$)/.test(path))return demoPlan(path,init)
  if(init.signal?.aborted)throw new DOMException("Aborted","AbortError")
  if(/^\/projects\/[^/]+\/(assistant|criteria|records|memory)(?:[/?]|$)/.test(path))return demoAssistant(path,init,tasks[path.split("/")[2]]??[])
  if(/^\/projects\/[^/]+\/initial-plan$/.test(path)&&init.method==="POST"){
   const id=path.split("/")[2];const input=JSON.parse(String(init.body));const list=input.phases.flatMap((p:any)=>p.tasks)
   if(!tasks[id])throw new Error("프로젝트를 찾을 수 없어요.")
-  if(!list.length||list.some((t:any)=>!t.title?.trim()||!t.due||t.due<dateKey(new Date())))throw new Error("작업명과 오늘 이후 마감일을 확인해 주세요.")
+  checkDemoPlan(id,input)
+  if((!list.length&&!input.phases.length)||list.some((t:any)=>!t.title?.trim()||!t.due||t.due<dateKey(new Date())))throw new Error("작업명과 오늘 이후 마감일을 확인해 주세요.")
   const created=list.map((t:any)=>({id:crypto.randomUUID(),title:t.title.trim(),start_date:t.start||dateKey(new Date()),due_at:t.due,status:"NOT_STARTED",assignees:t.owner?people.filter(p=>p.id===t.owner):[people[0]],created_by:demoEmail,completion_criteria:t.conditions.split("\n").map((v:string)=>v.trim()).filter(Boolean)}))
+  applyDemoPlan(id,input)
   tasks[id].push(...created);return {created:created.length}
  }
  if(init.body instanceof FormData && init.method==="POST"){
@@ -60,7 +75,8 @@ export async function demoRequest(path:string, init:RequestInit={}):Promise<unkn
  if(path==="/users/me")return {...demoProfile,llm_consent_at:consentAt}
  // Team files and activity are not simulated in the demo: show empty lists instead of an error
  if(/^\/projects\/[^/]+\/files$/.test(path))return [...uploads.values()].filter(f=>f.download_path.startsWith(path.slice(0,-5)+"tasks/")&&tasks[path.split("/")[2]]?.some(t=>t.id===f.task.id))
- if(/^\/projects\/[^/]+\/activity(\?.*)?$/.test(path))return []
+ if(/^\/projects\/[^/]+\/activity(\?.*)?$/.test(path)){const u=new URL(path,location.origin);return u.pathname.includes("/demo-empty/")?structuredClone(withdrawnActivity.filter(a=>(!u.searchParams.get("task_id")||u.searchParams.get("task_id")==="90")&&(!u.searchParams.get("before")||a.at<u.searchParams.get("before")!)).slice(0,Number(u.searchParams.get("limit")||20))):[]}
+ if(path==="/projects/demo-empty/tasks/90/page/revisions/90")return {id:90,version:2,summary:"계정 구분 안내 추가",content:pages["demo-empty/90"].content,previous:"# 탈퇴 계정 표시 테스트\n기존 계정 기록이에요."}
  if(path==="/projects" && (!init.method||init.method==="GET"))return structuredClone(projects)
  if(path==="/projects" && init.method==="POST"){
   const project={id:crypto.randomUUID(),name:body.name,description:body.description,invite_code:crypto.randomUUID().slice(0,8).toUpperCase(),my_role:"LEADER",members:[people[0]],member_count:1}
