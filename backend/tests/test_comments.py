@@ -19,7 +19,7 @@ def test_any_member_can_comment_and_list_is_oldest_first(client, project, people
     assert r1.status_code == 201, r1.text
     c1 = r1.json()
     assert c1["body"] == "가격대는 공식 홈페이지 기준으로 맞추자"  # 앞뒤 공백 지움
-    assert c1["author"] == {"user_id": people["seoyeon"].id, "name": "서연"}
+    assert c1["author"] == {"user_id": people["seoyeon"].id, "name": "서연", "withdrawn": False}
     assert c1["can_edit"] and c1["can_delete"] and not c1["deleted"]
     _post(client, project, t, people["minjun"], "10/18까지 초안 보면 좋겠어")
 

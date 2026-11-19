@@ -28,7 +28,7 @@ from app.services.tasks import permissions_for
 def _people(db: Session, ids: set[int]) -> dict[int, PersonRef]:
     if not ids:
         return {}
-    return {u.id: PersonRef(user_id=u.id, name=u.name) for u in db.scalars(select(User).where(User.id.in_(ids)))}
+    return {u.id: PersonRef(user_id=u.id, name=u.name, withdrawn=u.deleted_at is not None) for u in db.scalars(select(User).where(User.id.in_(ids)))}
 
 
 def _assignees(db: Session, task_ids: list[int]) -> dict[int, list[PersonRef]]:
@@ -36,13 +36,13 @@ def _assignees(db: Session, task_ids: list[int]) -> dict[int, list[PersonRef]]:
     if not task_ids:
         return out
     rows = db.execute(
-        select(TaskAssignee.task_id, User.id, User.name)
+        select(TaskAssignee.task_id, User.id, User.name, User.deleted_at)
         .join(User, User.id == TaskAssignee.user_id)
         .where(TaskAssignee.task_id.in_(task_ids), TaskAssignee.status == "ACTIVE")
         .order_by(TaskAssignee.started_at, TaskAssignee.id)
     )
-    for task_id, uid, name in rows:
-        out[task_id].append(PersonRef(user_id=uid, name=name))
+    for task_id, uid, name, deleted_at in rows:
+        out[task_id].append(PersonRef(user_id=uid, name=name, withdrawn=deleted_at is not None))
     return out
 
 

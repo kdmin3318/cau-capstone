@@ -113,6 +113,7 @@ class TaskUpdate(RequestModel):
 class PersonRef(BaseModel):
     user_id: int
     name: str
+    withdrawn: bool = Field(False, description="탈퇴한 계정. 같은 이메일로 다시 가입한 새 계정과 이름이 같을 수 있어서 \"(탈퇴)\"로 구분")
 
 
 class Permissions(BaseModel):

@@ -30,7 +30,7 @@ _errors = {
 
 def _person(users: dict, uid: int) -> PersonBrief:
     u = users.get(uid)
-    return PersonBrief(user_id=uid, name=u.name if u else "(알 수 없음)")
+    return PersonBrief.of(u) if u else PersonBrief(user_id=uid, name="(알 수 없음)")
 
 
 def _summaries(db: Session, rows: list[TeamRecord]) -> list[RecordSummary]:

@@ -109,6 +109,13 @@ class MemberRemoved(BaseModel):
 class PersonBrief(BaseModel):
     user_id: int
     name: str
+    # 탈퇴한 계정 (11/16 회의: 같은 이메일로 다시 가입하면 예전 계정과 새 계정이 같은 이름으로 둘 다 보임).
+    # 예전 기록의 작성자는 예전 계정 그대로라 화면에서 "(탈퇴)"로 구분해 주세요
+    withdrawn: bool = False
+
+    @classmethod
+    def of(cls, user) -> "PersonBrief":
+        return cls(user_id=user.id, name=user.name, withdrawn=user.deleted_at is not None)
 
 
 class TaskBrief(BaseModel):

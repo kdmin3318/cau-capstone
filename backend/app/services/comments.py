@@ -28,12 +28,12 @@ def _get(db: Session, task_id: int, comment_id: int) -> TaskComment:
 
 def out(db: Session, ctx: ProjectContext, comments: list[TaskComment]) -> list[CommentOut]:
     ids = {c.author_id for c in comments}
-    names = {uid: name for uid, name in db.execute(select(User.id, User.name).where(User.id.in_(ids)))} if ids else {}
+    names = {uid: (name, gone) for uid, name, gone in db.execute(select(User.id, User.name, User.deleted_at.is_not(None)).where(User.id.in_(ids)))} if ids else {}
     me = ctx.member.user_id
     return [
         CommentOut(
             id=c.id,
-            author=PersonRef(user_id=c.author_id, name=names[c.author_id]),
+            author=PersonRef(user_id=c.author_id, name=names[c.author_id][0], withdrawn=names[c.author_id][1]),
             body=None if c.deleted_at else c.body,
             deleted=c.deleted_at is not None,
             created_at=c.created_at,
