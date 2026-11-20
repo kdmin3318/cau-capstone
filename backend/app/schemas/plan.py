@@ -217,6 +217,8 @@ class SplitOut(BaseModel):
     note: str
     dropped: int
     remaining_today: int
+    memory_refresh: dict | None = Field(default=None, description="만들기 전에 기억을 먼저 정리한 결과 {records, chats, changed, failed} (11/20). "
+                                          "changed면 'AI 팀원 기억을 먼저 정리했어요' 안내")
     ai_usage: dict | None = Field(default=None, description="팀 오늘 AI 사용량 {used_tokens, limit_tokens, percent, by_feature} (11/20: 횟수 대신 이걸 보여 주기)")
 
 
@@ -245,6 +247,8 @@ class RevisionDraftOut(BaseModel):
     changes: list[RevisionChange]
     note: str
     remaining_today: int
+    memory_refresh: dict | None = Field(default=None, description="만들기 전에 기억을 먼저 정리한 결과 {records, chats, changed, failed} (11/20). "
+                                          "changed면 'AI 팀원 기억을 먼저 정리했어요' 안내")
     ai_usage: dict | None = Field(default=None, description="팀 오늘 AI 사용량 {used_tokens, limit_tokens, percent, by_feature} (11/20: 횟수 대신 이걸 보여 주기)")
 
 

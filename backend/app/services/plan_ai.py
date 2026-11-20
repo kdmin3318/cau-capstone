@@ -479,6 +479,9 @@ def split_phase(db: Session, ctx: ProjectContext, user: User, *, phase_id: int |
     lines.append("</phase>")
     if existing:
         lines += ["<existing>", *[f"- {t.title}" for t in existing], "</existing>"]
+    from app.services.memory import refresh_before_plan
+
+    refreshed = refresh_before_plan(db, ctx)  # 11/20 #45: 안 읽은 기록·채팅을 먼저 기억에
     memo = memory_for_prompt(db, ctx.team.id)
     if memo:
         lines += ["<memory>", memo, "</memory>"]
@@ -508,6 +511,7 @@ def split_phase(db: Session, ctx: ProjectContext, user: User, *, phase_id: int |
     if log.status == "FAILED":
         raise AppError(502, "PLAN_AI_FAILED", "AI 팀원이 지금 답하지 못했어요. 잠시 후 다시 받아 주세요.")
     result["phase"] = {"id": phase_id, "title": title, "start_date": lo, "end_date": hi}
+    result["memory_refresh"] = refreshed
     result["remaining_today"] = ai_budget.remaining_estimate(db, ctx.team.id, "SPLIT")  # 예전 칸 (어림)
     result["ai_usage"] = ai_budget.usage(db, ctx.team.id)
     return result

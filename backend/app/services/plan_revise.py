@@ -199,6 +199,10 @@ def propose(db: Session, ctx: ProjectContext, user: User, *, request: str, messa
         if chat is None:
             raise AppError(404, "MESSAGE_NOT_FOUND", "그 대화를 찾을 수 없어요.")
 
+    # 11/20 동민 #45: 계획은 기억을 중심으로. 안 읽은 기록·채팅을 먼저 기억에 반영 (실패해도 지금 기억으로 이어서)
+    from app.services.memory import refresh_before_plan
+
+    refreshed = refresh_before_plan(db, ctx)
     today = today_kst()
     names = _names(db, ctx.team.id)
     phases, tasks, owners = _current(db, ctx.team.id)
@@ -242,6 +246,7 @@ def propose(db: Session, ctx: ProjectContext, user: User, *, request: str, messa
     draft = plan_drafts.replace_open(db, ctx, kind="REVISION", force=force,
                                      data={"request": request, "message_id": message_id, "changes": changes, "note": note})
     return {"draft_id": draft.id, "draft_version": draft.version, "changes": changes, "note": note,
+            "memory_refresh": refreshed,
             "remaining_today": ai_budget.remaining_estimate(db, ctx.team.id, "REVISE"),  # 예전 칸 (어림)
             "ai_usage": ai_budget.usage(db, ctx.team.id)}
 

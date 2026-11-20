@@ -150,3 +150,61 @@ def test_revision_draft_not_wiped_by_other_member(client, project, people, ai):
     assert r.status_code == 409 and r.json()["code"] == "PLAN_DRAFT_IN_USE"
     assert client.post(_p(project, "/plan/revise"), json={"request": "다른 거", "force": True},
                        headers=lead.headers).status_code == 200
+
+
+# ---------- 11/20 동민 #45: 계획 수정 전에 기억부터 (채팅에서만 정한 것도) ----------
+
+def _chat(db, project, who, question, answer="알겠어요.", memory_update=None):
+    from app.models import AssistantMessage
+
+    m = AssistantMessage(team_id=project["id"], user_id=who.id, kind="ASK", question=question, status="DONE",
+                         answer={"answer": answer, **({"memory_update": memory_update} if memory_update else {})})
+    db.add(m)
+    db.commit()
+    return m.id
+
+
+def test_revise_reads_new_chats_into_memory_first(client, project, people, ai, db, monkeypatch):  # noqa: F811
+    from app.services import memory
+    from tests.test_memory import Recorder as MemRecorder
+
+    lead = people["minjun"]
+    _consent(client, lead)
+    decided = _chat(db, project, lead, "민준: 중간 점검 12/4로 하기로 했어")
+    _chat(db, project, lead, "이미 적은 대화", memory_update={"lines": ["x"], "undone": False})  # 대화 중 이미 적음
+    mem = MemRecorder({"edits": [{"op": "add", "section": "일정", "text": "12/4 중간 점검", "old": "", "from": [f"C{decided}"]}],
+                       "summary": "중간 점검 날짜"})
+    monkeypatch.setattr(memory, "get_client", lambda: mem)
+    class Rec(FakeClient):
+        def __init__(self):
+            self.prompts: list[str] = []
+
+        def chat_json(self, system, user, *, schema):
+            self.prompts.append(user)
+            return super().chat_json(system, user, schema=schema)
+
+    rec = ai(Rec())
+    out = client.post(_p(project, "/plan/revise"), json={"request": "일정 맞춰 줘"}, headers=lead.headers).json()
+    assert out["memory_refresh"] == {"records": False, "chats": 1, "changed": True, "failed": False}
+    sent = mem.prompts[0]
+    assert f"[대화 C{decided}]" in sent and "이미 적은 대화" not in sent and "민준" not in sent  # 이름은 팀원N
+    assert "12/4 중간 점검" in rec.prompts[0].split("<memory>")[1]  # 계획 수정이 새 기억을 봄
+    m = client.get(f"/api/projects/{project['id']}/memory", headers=lead.headers).json()
+    line = {x["text"]: x for x in m["lines"]}["12/4 중간 점검"]
+    assert line["kind"] == "CHAT" and line["chat_message_ids"] == [decided]
+    # 다시 누르면 읽은 채팅은 다시 안 읽음
+    client.post(_p(project, "/plan/revise"), json={"request": "다시", "force": True}, headers=lead.headers)
+    assert len(mem.prompts) == 1
+
+
+def test_revise_goes_on_when_memory_fails(client, project, people, ai, db, monkeypatch):  # noqa: F811
+    from app.services import memory
+    from tests.test_memory import Recorder as MemRecorder
+
+    lead = people["minjun"]
+    _consent(client, lead)
+    _chat(db, project, lead, "발표는 서연이 하기로 했어")
+    monkeypatch.setattr(memory, "get_client", lambda: MemRecorder(error="HTTP 503"))
+    ai(FakeClient())
+    res = client.post(_p(project, "/plan/revise"), json={"request": "x"}, headers=lead.headers)
+    assert res.status_code == 200 and res.json()["memory_refresh"]["failed"] is True

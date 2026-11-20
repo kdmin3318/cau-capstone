@@ -54,6 +54,8 @@ class TeamMemory(Base):
     ai_skipped: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
     # 16,000자보다 긴 기록을 나눠 읽는 중이면 {"id": 기록 id, "offset": 다음에 읽을 글자 위치, "updated_at": 기록 수정 시각}
     ai_cursor: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    # 계획 만들기 전에 읽은 채팅의 마지막 시각 (11/20 동민 #45: 채팅에서만 정한 것도 계획에 들어가게)
+    chat_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # '지금 반영' 상태 (11/17 인준: 새로고침 없이 화면 갱신, 다른 팀원 화면에도 '읽는 중')
     refresh_status: Mapped[str] = mapped_column(String(8), nullable=False, server_default="IDLE")
     refresh_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
