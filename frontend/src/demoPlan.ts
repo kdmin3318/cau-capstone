@@ -17,7 +17,7 @@ export function demoPlan(path:string,init:RequestInit){
  if(parts[3]==="phases"){
  if(parts[4]==="split"){
  const phase=body.phase_id?list.find(p=>p.id===body.phase_id):body;if(!phase)throw new ApiError(404,{message:"단계가 없어요."})
- return {phase,tasks:["자료 조사","내용 정리"].map(title=>({title:phase.title+" · "+title,description:"테스트용 작업 제안",start_date:phase.start_date,due_date:phase.end_date,criteria:["근거와 결과 정리"]})),note:"테스트용 작업 쪼개기 제안이에요.",remaining_today:49}
+ return {phase,tasks:["자료 조사","내용 정리"].map(title=>({title:phase.title+" · "+title,description:"테스트용 작업 제안",start_date:phase.start_date,due_date:phase.end_date,criteria:["근거와 결과 정리"]})),note:"테스트용 AI 작업 추천이에요.",remaining_today:49}
  }
  if(method==="GET")return structuredClone(list)
  if(parts[4]==="order"){phases.set(project,body.ids.map((id:number,i:number)=>({...list.find(p=>p.id===id),position:i})));return null}

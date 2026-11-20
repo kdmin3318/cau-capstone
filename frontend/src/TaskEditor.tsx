@@ -1,3 +1,4 @@
+import AiTeamUsage from "./AiTeamUsage"
 import { personName } from "./people"
 import { demoMode } from "./demoApi"
 import { request, unwrap } from "./api"
@@ -9,7 +10,7 @@ import { saveTask, deleteTask } from "./taskApi"
 const field="mt-2 w-full rounded-xl border border-line bg-white p-3 text-sm outline-none focus:border-brand disabled:bg-surface disabled:text-muted"
 const primary="rounded-xl bg-brand px-5 py-3 text-sm font-bold text-white hover:bg-brand-hover disabled:opacity-50"
 const secondary="rounded-xl border border-line px-5 py-3 text-sm font-bold text-muted hover:bg-surface disabled:opacity-50"
-export default function TaskEditor({projectId,people,task,defaultDue="",onClose,onSaved}:{projectId:string;people:Person[];task?:Task;defaultDue?:string;onClose:()=>void;onSaved:()=>void}) {
+export default function TaskEditor({projectId,people,task,defaultDue="",defaultStart="",onClose,onSaved}:{projectId:string;people:Person[];task?:Task;defaultDue?:string;defaultStart?:string;onClose:()=>void;onSaved:()=>void}) {
  const dialog=useRef<HTMLDialogElement>(null)
  const busy=useRef(false)
  const [pending,setPending]=useState(false)
@@ -57,7 +58,7 @@ export default function TaskEditor({projectId,people,task,defaultDue="",onClose,
    <label className="block text-sm font-bold">작업명<input autoFocus name="title" required maxLength={100} defaultValue={task?.title} placeholder="작업 이름을 입력하세요" className={field}/></label>
    <fieldset><legend className="text-sm font-bold">담당자 <span className="font-normal text-muted">(한 명 이상)</span></legend><div className="mt-2 flex flex-wrap gap-2">{people.map(person=><label key={person.id} className="choice-pill"><input type="checkbox" name="assignee" value={person.id} checked={selected.includes(person.id)} onChange={event=>{setAiSelected(false);setSelected(current=>event.target.checked?[...current,person.id]:current.filter(id=>id!==person.id))}} className="sr-only"/><span aria-hidden="true" className="choice-avatar">{person.name.slice(0,1)}</span>{person.name}</label>)}<label className="choice-pill"><input type="checkbox" name="ai_assignee" checked={aiSelected} onChange={e=>{setAiSelected(e.target.checked);if(e.target.checked)setSelected([])}} className="sr-only"/><span aria-hidden="true" className="choice-avatar">✦</span>AI 팀원</label>{!people.length&&<p className="text-sm text-muted">선택 가능한 프로젝트 멤버가 없어요.</p>}</div></fieldset>
    {aiSelected&&<section className="ai-delegation"><p className="mb-4 text-xs text-violet-700">AI 팀원은 혼자 맡아요 · 사람과 같이 고를 수 없어요</p><fieldset><legend className="text-sm font-bold">만들 결과물</legend><p className="mt-1 text-xs text-muted">하나 또는 둘 다 선택할 수 있어요.</p><div className="ai-output-options">{["보고서","PPT"].map(format=><label key={format} className="ai-output-option"><input className="sr-only" type="checkbox" name="ai_format" value={format} checked={aiFormats.includes(format)} onChange={e=>setAiFormats(old=>e.target.checked?[...old,format]:old.filter(v=>v!==format))}/><strong>{format==="PPT"?"발표 초안 (pptx)":"보고서 취합본"}</strong><span>{format==="PPT"?"기본 슬라이드 구성과 발표 대본을 준비해요":"선택한 작업을 한 문서로 모아 정리해요"}</span></label>)}</div></fieldset><AiSourcePicker projectId={projectId} taskId={task?.id} initial={task?.aiAssignment?.sources||[]}/><p className="mt-2 text-xs text-muted">{demoMode?"테스트에서는 선택한 형식과 자료만 저장돼요. 실제 파일은 생성되지 않아요.":"작업을 추가한 뒤 결과물 화면에서 보고서·PPT를 생성할 수 있어요."}</p></section>}
-   <fieldset hidden={aiSelected} disabled={aiSelected} className="space-y-5"><div className="grid gap-4 sm:grid-cols-2"><label className="block text-sm font-bold">시작일 <span className="font-normal text-muted">(선택)</span><input type="date" name="start" defaultValue={task?.start} className={field}/><span className="mt-1 block text-xs font-normal text-muted">비우면 오늘로 설정돼요.</span></label><label className="block text-sm font-bold">마감<input type="date" name="due" required disabled={!canEditDue} defaultValue={task?.due||defaultDue} className={field}/>{!canEditDue&&<span className="mt-1 block text-xs font-normal text-muted">마감일은 조장만 수정할 수 있어요.</span>}</label></div>
+   <fieldset hidden={aiSelected} disabled={aiSelected} className="space-y-5"><div className="grid gap-4 sm:grid-cols-2"><label className="block text-sm font-bold">시작일 <span className="font-normal text-muted">(선택)</span><input type="date" name="start" defaultValue={task?.start||defaultStart} className={field}/><span className="mt-1 block text-xs font-normal text-muted">비우면 오늘로 설정돼요.</span></label><label className="block text-sm font-bold">마감<input type="date" name="due" required disabled={!canEditDue} defaultValue={task?.due||defaultDue} className={field}/>{!canEditDue&&<span className="mt-1 block text-xs font-normal text-muted">마감일은 조장만 수정할 수 있어요.</span>}</label></div>
    <fieldset><legend className="text-sm font-bold">완료 조건 <span className="font-normal text-muted">(선택)</span></legend>
     <p className="mt-1 text-xs text-muted">결과물에서 확인할 수 있는 조건을 한 줄에 하나씩 적어 주세요.</p>
     <ConditionRows initial={task?.conditions??["","",""]} projectId={projectId} taskId={task?.id}/>
@@ -130,7 +131,7 @@ export function ConditionRows({initial,projectId,taskId,title,onRowsChange}:{ini
    <button type="button" disabled={pending||rows.length>=20} className="criteria-add" onClick={()=>{setRows(old=>[...old,{id:nextRow.current++,value:""}]);invalidate()}}>＋ 조건 추가</button>
   </fieldset>
   {error&&<p role="alert" className="mt-2 text-xs text-danger">{error}</p>}
-  {result&&<div className="criteria-result-footer">{result.suggestions.length>0&&<div className="criteria-inline-review"><ul>{result.suggestions.map((text,i)=><li key={i}>{text}</li>)}</ul><button type="button" className="criteria-accept" onClick={()=>{setRows(result.suggestions.map(value=>({id:nextRow.current++,value})));invalidate()}}>추천 조건 넣기</button></div>}{result.note&&<p>{result.note}</p>}<small>오늘 추천·점검 {result.remaining_today}회 남음</small></div>}
+  {result&&<div className="criteria-result-footer">{result.suggestions.length>0&&<div className="criteria-inline-review"><ul>{result.suggestions.map((text,i)=><li key={i}>{text}</li>)}</ul><button type="button" className="criteria-accept" onClick={()=>{setRows(result.suggestions.map(value=>({id:nextRow.current++,value})));invalidate()}}>추천 조건 넣기</button></div>}{result.note&&<p>{result.note}</p>}{projectId&&<AiTeamUsage projectId={projectId}/>}</div>}
  </div>
 }
 
@@ -138,6 +139,7 @@ export function ConditionRows({initial,projectId,taskId,title,onRowsChange}:{ini
 type AiSource = {kind:string;id:string;title:string;confirmed?:boolean;owner?:string}
 function AiSourcePicker({projectId,taskId,initial}:{projectId:string;taskId?:string|number;initial:AiSource[]}){
  const [items,setItems]=useState<AiSource[]>([])
+ const initialized=useRef(false)
  const [selected,setSelected]=useState(initial.map(s=>s.kind+":"+s.id))
  const [loading,setLoading]=useState(true)
  const [error,setError]=useState("")
@@ -148,9 +150,10 @@ function AiSourcePicker({projectId,taskId,initial}:{projectId:string;taskId?:str
   const base="/projects/"+encodeURIComponent(projectId)
   Promise.all([request(base+"/tasks",{signal:controller.signal}),request(base+"/files",{signal:controller.signal})]).then(([tasks,files])=>{
    if(controller.signal.aborted)return
-   const work=unwrap(tasks) as {id:string|number;title:string;ai_assignment?:unknown;status:string;assignees?:{name:string}[]}[]
+   const work=unwrap(tasks) as {id:string|number;title:string;ai_assignment?:unknown;status:string;confirmed?:boolean;assignees?:{name:string}[]}[]
    const documents=unwrap(files) as {id:string|number;name:string}[]
-   setItems([...work.filter(t=>String(t.id)!==String(taskId)&&!t.ai_assignment).map(t=>({kind:"TASK",id:String(t.id),title:t.title,confirmed:t.status==="COMPLETED",owner:t.assignees?.map(p=>personName(p)).join(" · ")})),...documents.filter(f=>/\.(pdf|docx?|hwp|hwpx|txt|md)$/i.test(f.name)).map(f=>({kind:"FILE",id:String(f.id),title:f.name}))])
+   setItems([...work.filter(t=>String(t.id)!==String(taskId)&&!t.ai_assignment).map(t=>({kind:"TASK",id:String(t.id),title:t.title,confirmed:t.confirmed??t.status==="COMPLETED",owner:t.assignees?.map(p=>personName(p)).join(" · ")})),...documents.filter(f=>/\.(pdf|docx?|pptx|hwp|hwpx|txt|md)$/i.test(f.name)).map(f=>({kind:"FILE",id:String(f.id),title:f.name}))])
+   if(!initialized.current){initialized.current=true;if(taskId===undefined&&!initial.length)setSelected(work.filter(t=>!t.ai_assignment&&(t.confirmed??t.status==="COMPLETED")).slice(0,30).map(t=>"TASK:"+t.id))}
   }).catch(e=>{if(!controller.signal.aborted)setError(e instanceof Error?e.message:"자료를 불러오지 못했어요.")}).finally(()=>{if(!controller.signal.aborted)setLoading(false)})
   return()=>controller.abort()
  },[projectId,taskId,retry])
@@ -158,8 +161,8 @@ function AiSourcePicker({projectId,taskId,initial}:{projectId:string;taskId?:str
  return <fieldset className="mt-5 min-w-0"><legend className="text-sm font-bold">합칠 작업·자료</legend><p className="mt-1 text-xs text-muted">현재 작업·일정과 등록된 보고서에서 사용할 자료를 골라 주세요. 여러 개를 함께 선택할 수 있어요.</p>
  <div className="mt-3 flex gap-2">{[["TASK","현재 작업·일정"],["FILE","등록된 보고서"]].map(([key,label])=><button key={key} type="button" aria-pressed={tab===key} onClick={()=>setTab(key)} className={"rounded-lg border px-3 py-2 text-sm "+(tab===key?"border-brand bg-white font-bold text-brand":"border-line text-muted")}>{label}</button>)}</div>
  <div className="mt-3 max-h-48 space-y-1 overflow-y-auto rounded-lg border border-line bg-white p-2">
- {loading?<p role="status" className="p-2 text-sm text-muted">자료를 불러오는 중…</p>:error?<div role="alert" className="p-2 text-sm">{error}<button type="button" onClick={()=>setRetry(v=>v+1)} className="ml-2 text-brand">다시 시도</button></div>:!visible.length?<p className="p-2 text-sm text-muted">{tab==="FILE"?"등록된 보고서가 없어요. 작업의 첨부 파일에 보고서를 올리면 여기에 표시돼요.":"선택할 작업·일정이 없어요."}</p>:visible.map(item=>{const key=item.kind+":"+item.id;return <label key={key} className="flex items-start gap-2 rounded-md p-2 text-sm hover:bg-surface"><input type="checkbox" checked={selected.includes(key)} onChange={e=>setSelected(old=>e.target.checked?[...old,key]:old.filter(v=>v!==key))} className="mt-1 shrink-0"/><span className="min-w-0 flex-1 break-words">{item.title}{item.owner&&<small className="mt-1 block text-muted">{item.owner}</small>}</span><span className={"source-state "+(item.confirmed?"is-confirmed":"")}>{item.kind==="FILE"?"첨부 자료":item.confirmed?"확인됨":"아직 · 빈칸으로"}</span></label>})}
+ {loading?<p role="status" className="p-2 text-sm text-muted">자료를 불러오는 중…</p>:error?<div role="alert" className="p-2 text-sm">{error}<button type="button" onClick={()=>setRetry(v=>v+1)} className="ml-2 text-brand">다시 시도</button></div>:!visible.length?<p className="p-2 text-sm text-muted">{tab==="FILE"?"등록된 보고서가 없어요. 작업의 첨부 파일에 보고서를 올리면 여기에 표시돼요.":"선택할 작업·일정이 없어요."}</p>:visible.map(item=>{const key=item.kind+":"+item.id;return <label key={key} className="flex items-start gap-2 rounded-md p-2 text-sm hover:bg-surface"><input type="checkbox" checked={selected.includes(key)} onChange={e=>setSelected(old=>e.target.checked?[...old,key]:old.filter(v=>v!==key))} className="mt-1 shrink-0"/><span className="min-w-0 flex-1 break-words">{item.title}{item.owner&&<small className="mt-1 block text-muted">{item.owner}</small>}</span><span className={"source-state "+(item.confirmed?"is-confirmed":"")}>{item.kind==="FILE"?"첨부 자료":item.confirmed?"확인됨":"진행 중"}</span></label>})}
  </div>
  {!loading&&!error&&items.filter(item=>selected.includes(item.kind+":"+item.id)).map(item=><input key={item.kind+item.id} type="hidden" name="ai_source" value={JSON.stringify(item)}/>)}
- <p className="mt-2 text-xs text-muted">확인됨 {items.filter(item=>selected.includes(item.kind+":"+item.id)&&item.confirmed).length} / 선택 {items.filter(item=>selected.includes(item.kind+":"+item.id)).length}개</p><p className="mt-2 text-xs text-muted">확인 전 작업은 빈칸으로 표시해요. 자동 취합·재생성은 서버 연결 후 제공됩니다.</p></fieldset>
+ <p className="mt-2 text-xs text-muted">확인됨 {items.filter(item=>selected.includes(item.kind+":"+item.id)&&item.confirmed).length} / 선택 {items.filter(item=>selected.includes(item.kind+":"+item.id)).length}개</p><p className="mt-2 text-xs text-muted">완료된 작업을 먼저 선택했어요. 진행 중인 작업도 직접 선택할 수 있어요.</p></fieldset>
 }

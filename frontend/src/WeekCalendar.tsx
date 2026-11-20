@@ -1,29 +1,23 @@
-import { displayStatus, statusColor } from "./TaskStatusBadge"
-import type { Task } from "./TeamPlan"
-import { dateKey, taskDates } from "./schedule"
-
-export default function WeekCalendar({week,month,today,tasks,onOpen,onAdd}:{week:Date[];month:number;today:string;tasks:Task[];onOpen:(id:string|number)=>void;onAdd:(date:string)=>void}) {
-  const keys=week.map(dateKey)
-  const lanes:number[]=[]
-  const segments=tasks.flatMap(task=>{
-    const range=taskDates(task,today)
-    const matching=keys.map((key,index)=>key>=range.start && key<=range.due ? index : -1).filter(index=>index>=0)
-    if(!matching.length)return []
-    return [{task,start:matching[0],end:matching[matching.length-1],before:range.start<keys[0],after:range.due>keys[6]}]
-  }).sort((a,b)=>a.start-b.start || b.end-a.end || String(a.task.id).localeCompare(String(b.task.id))).map(segment=>{
-    let row=lanes.findIndex(end=>end<segment.start)
-    if(row<0){row=lanes.length;lanes.push(segment.end)}else lanes[row]=segment.end
-    return {...segment,row}
-  })
-
-  return <section className="border-b border-line last:border-b-0" aria-label={`${keys[0]} 주간 일정`}>
-    <div className="month-dates">{week.map((day,index) =>
-      <button key={keys[index]} data-outside={day.getMonth()!==month} aria-current={keys[index]===today ? "date" : undefined} onClick={() => onAdd(keys[index])} aria-label={`${keys[index]} 작업 추가`}><span>{day.getDate()}</span></button>
-    )}</div>
-    <div className="month-events relative grid grid-cols-7" style={{gridTemplateRows:`repeat(${Math.max(lanes.length,1)}, 22px)`}}>
-      {keys.map((key,index)=><div aria-hidden="true" key={key} style={{gridColumn:index+1,gridRow:`1 / ${Math.max(lanes.length,1)+1}`}} className={`pointer-events-none border-r border-line last:border-0 ${key===today?"bg-brand-soft/30":""}`}/>)}
-      {segments.map(({task,start,end,row,before,after})=><button key={task.id} data-task-id={task.id} data-continues-before={before} data-continues-after={after} onClick={()=>onOpen(task.id)} style={{gridColumn:`${start+1} / ${end+2}`,gridRow:row+1}} title={`${task.title} · ${task.aiAssignment?"AI 팀원":task.owner} · ${task.start} ~ ${task.due} · ${displayStatus(task.status)}`} aria-label={`${task.title}, ${task.aiAssignment?"AI 팀원, ":""}${displayStatus(task.status)}${task.flags?.includes("LATE")?", 지각":""}${before?", 이전 주에서 이어짐":""}${after?", 다음 주로 이어짐":""}`} className={`z-10 mx-1 flex min-w-0 items-center gap-2 rounded-lg border px-3 text-left text-xs font-bold transition hover:brightness-95 ${task.aiAssignment?"status-ai-task":statusColor(task.status)}`}><span className="shrink-0">{before?"←":""}</span>{task.aiAssignment&&<span className="shrink-0" aria-hidden="true">✦ AI</span>}<span className="truncate">{task.title}</span>{task.flags?.includes("LATE") && <span className="shrink-0 rounded bg-warning-soft px-1 text-warning">지각</span>}<span className="ml-auto shrink-0">{after?"→":""}</span></button>)}
-
-    </div>
-  </section>
+import {useState} from "react"
+import {displayStatus,statusColor} from "./TaskStatusBadge"
+import type {Task} from "./TeamPlan"
+import {dateKey,taskDates} from "./schedule"
+export type CalendarPhase={id:number;title:string;start_date:string;end_date:string;color:string}
+export const phaseColor=(index:number)=>`hsl(${(42+index*137.508)%360} 78% 78% / .65)`
+export default function WeekCalendar({week,month,today,tasks,phases=[],selection=[],onOpen,onAdd}:{selection?:string[];phases?:CalendarPhase[];week:Date[];month:number;today:string;tasks:Task[];onOpen:(id:string|number)=>void;onAdd:(date:string)=>void}){
+ const keys=week.map(dateKey),[expanded,setExpanded]=useState(false)
+ const selectedDays=keys.map((key,i)=>selection.length===2&&key>=selection[0]&&key<=selection[1]?i:-1).filter(i=>i>=0)
+ const lanes:number[]=[]
+ const segments=tasks.flatMap(task=>{const range=taskDates(task,today);const days=keys.map((d,i)=>d>=range.start&&d<=range.due?i:-1).filter(i=>i>=0);return days.length?[{task,start:days[0],end:days[days.length-1],before:range.start<keys[0],after:range.due>keys[6]}]:[]}).sort((a,b)=>a.start-b.start||b.end-a.end||String(a.task.id).localeCompare(String(b.task.id))).map(segment=>{let row=lanes.findIndex(end=>end<segment.start);if(row<0){row=lanes.length;lanes.push(segment.end)}else lanes[row]=segment.end;return {...segment,row}})
+ const visible=segments.filter(s=>expanded||s.row<3),rows=Math.max(1,expanded?lanes.length:Math.min(lanes.length,3)),hidden=segments.length-visible.length
+ const labels=new Map<string,string>();const unnamed=tasks.filter(t=>t.title.trim()==="새 작업").sort((a,b)=>String(a.id).localeCompare(String(b.id)))
+ unnamed.forEach((t,i)=>labels.set(String(t.id),`새 작업 ${i+1}`))
+ const title=(t:Task)=>labels.get(String(t.id))||t.title
+ const bands=phases.flatMap(p=>{const days=keys.map((d,i)=>d>=p.start_date&&d<=p.end_date?i:-1).filter(i=>i>=0);return days.length?[{...p,start:days[0],end:days[days.length-1]}]:[]})
+ return <section className="deadline-week border-b border-line last:border-b-0" aria-label={`${keys[0]} 주간 일정`}>
+ {bands.length>0&&<div className="calendar-date-markers" aria-label="프로젝트 단계 기간">{bands.map(p=><div key={p.id} className="calendar-date-marker" role="img" aria-label={`${p.title}: ${p.start_date}부터 ${p.end_date}까지`} title={`${p.title} · ${p.start_date} → ${p.end_date}`} style={{gridColumn:`${p.start+1} / ${p.end+2}`,gridRow:1,background:p.color}}/>)}</div>}
+ <div className="month-dates">{selectedDays.length>0&&<div aria-hidden="true" className="calendar-selection-band" style={{left:`${selectedDays[0]/7*100}%`,width:`${selectedDays.length/7*100}%`,borderTopLeftRadius:keys[selectedDays[0]]===selection[0]?4:0,borderBottomLeftRadius:keys[selectedDays[0]]===selection[0]?4:0,borderTopRightRadius:keys[selectedDays[selectedDays.length-1]]===selection[1]?4:0,borderBottomRightRadius:keys[selectedDays[selectedDays.length-1]]===selection[1]?4:0}}/>}{week.map((day,i)=><button className="period-date" data-calendar-date={keys[i]} data-selection-start={keys[i]===selection[0]} data-selection-end={keys[i]===selection[1]} data-selected={selection.length===2&&keys[i]>=selection[0]&&keys[i]<=selection[1]} key={keys[i]} data-outside={day.getMonth()!==month} aria-current={keys[i]===today?"date":undefined} aria-label={`${keys[i]} 작업 추가`} onClick={e=>{if(e.detail===0)onAdd(keys[i])}}><span>{day.getDate()}</span></button>)}</div>
+ <div className="month-events relative grid grid-cols-7" style={{gridTemplateRows:`repeat(${rows},22px)`}}>{keys.map((key,i)=><div aria-hidden="true" key={key} style={{gridColumn:i+1,gridRow:`1 / ${rows+1}`}} className="pointer-events-none border-r border-line last:border-0"/>)}{visible.map(({task,start,end,row,before,after})=><button key={task.id} data-task-id={task.id} onClick={()=>onOpen(task.id)} style={{gridColumn:`${start+1} / ${end+2}`,gridRow:row+1}} title={`${title(task)} · ${task.start} ~ ${task.due} · ${displayStatus(task.status)}`} aria-label={`${title(task)}, ${displayStatus(task.status)}, ${task.start}부터 ${task.due}까지`} className={`z-10 mx-1 flex min-w-0 items-center gap-2 rounded border px-2 text-left text-xs ${task.aiAssignment?"status-ai-task":task.status==="시작 전"?"period-not-started":statusColor(task.status)}`}><span>{before?"←":""}</span><span className="truncate">{task.aiAssignment?"✦ ":""}{title(task)}</span>{task.flags?.includes("LATE")&&<small>지각</small>}<span className="ml-auto">{after?"→":""}</span></button>)}</div>
+ {hidden>0&&<button className="deadline-more" onClick={()=>setExpanded(true)}>+{hidden}개 더보기</button>}{expanded&&lanes.length>3&&<button className="deadline-more" onClick={()=>setExpanded(false)}>접기</button>}
+ </section>
 }
