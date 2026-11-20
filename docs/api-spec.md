@@ -884,6 +884,9 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
 - 초안은 `kind: "REVISION"`으로 저장 (`GET /plan/drafts/current?kind=REVISION`, `PUT /plan/drafts/{id}`로 고친 것 저장)
 - AI에 보내는 것: 단계·작업(이름·담당·상태·기간·단계·조건, 60개), AI 팀원 기억, 고른 대화, 요청 (이름은 팀원N). 하루 사용량은 팀 공용 (4-10)
 - **먼저 기억 정리 (11/20 동민 #45)**: 수정안을 만들기 전에 안 읽은 기록과 **기억에 안 들어간 채팅**(대화 중 이미 적은 건 빼고, 최근 14일·30개)을 AI 팀원 기억에 먼저 반영하고, 그 기억으로 계획을 고쳐요. 채팅에서는 '정했다'고 말한 것만 넣어요 (질문·제안만 있는 대화는 안 넣음). 응답 `memory_refresh: {records, chats, changed, failed}` → `changed`면 'AI 팀원 기억을 먼저 정리했어요' 안내. 실패해도 지금 기억으로 이어서 만들어요 (`failed: true`). [AI로 작업 쪼개기]도 같음
+- **진행 단계 보여 주기 (11/20)**: 화면은 `POST /projects/{id}/plan/prepare`를 먼저 불러서 "1/2 AI 팀원 기억 정리 중", 끝나면 `POST /plan/revise`(또는 `/phases/split`)로 "2/2 계획 만드는 중"
+  - 응답 `{records, chats, changed, failed, skipped}`. `skipped`는 팀 사용량을 다 써서 건너뜀. 실패·건너뜀이어도 그냥 2단계로
+  - 2단계 안에서도 한 번 더 확인하지만, 새 기록·채팅이 없으면 AI를 안 불러서 바로 지나가요
 
 ### 반영 `POST /projects/{id}/plan/revise/apply` · 한 번에
 ```json
@@ -960,7 +963,8 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
 ```
 - 세는 것: 채팅(ASK)·첫 계획(PLAN)·작업 쪼개기(SPLIT)·계획 수정(REVISE)·조건 추천(CRITERIA)·기억 반영(MEMORY)·결과물(OUTPUT)의 입력+출력 토큰 (`ai_calls`)
 - **마감 판정·미리 확인은 안 세고 안 막아요** (서비스 핵심. 작업마다 하루 10번은 그대로)
-- 한도 `AI_TEAM_DAILY_TOKENS`(기본 100만). 다 쓰면 각 기능이 원래 코드로 429 (`ASSISTANT_DAILY_LIMIT` · `CRITERIA_DAILY_LIMIT` · `PLAN_DAILY_LIMIT` · `AI_OUTPUT_DAILY_LIMIT`), 메시지는 "오늘 팀이 쓸 수 있는 AI 사용량을 다 썼어요."
+- 한도 `AI_TEAM_DAILY_TOKENS`(기본 100만). 다 쓰면 각 기능이 원래 코드로 429 (`ASSISTANT_DAILY_LIMIT` · `CRITERIA_DAILY_LIMIT` · `PLAN_DAILY_LIMIT` · `AI_OUTPUT_DAILY_LIMIT` · [지금 반영] `MEMORY_DAILY_LIMIT`)
+- [지금 반영]은 3번까지 나눠 읽는 중에 다 쓰면 거기까지만 하고 `ai_pending: true`. 계획 전 기억 정리는 다 썼으면 건너뛰어요, 메시지는 "오늘 팀이 쓸 수 있는 AI 사용량을 다 썼어요."
 - 화면: 횟수 대신 **사용량 막대**("오늘 팀 AI 사용량 35%"). 채팅·조건 추천·계획 응답에도 `ai_usage`가 같은 모양으로 와요
 - 예전 `remaining_today`(남은 횟수)는 화면을 바꿀 때까지 남겨 둠: 남은 토큰 ÷ 그 기능 최근 평균으로 어림한 값
 

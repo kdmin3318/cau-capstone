@@ -185,7 +185,7 @@ def test_revise_reads_new_chats_into_memory_first(client, project, people, ai, d
 
     rec = ai(Rec())
     out = client.post(_p(project, "/plan/revise"), json={"request": "일정 맞춰 줘"}, headers=lead.headers).json()
-    assert out["memory_refresh"] == {"records": False, "chats": 1, "changed": True, "failed": False}
+    assert out["memory_refresh"] == {"records": False, "chats": 1, "changed": True, "failed": False, "skipped": False}
     sent = mem.prompts[0]
     assert f"[대화 C{decided}]" in sent and "이미 적은 대화" not in sent and "민준" not in sent  # 이름은 팀원N
     assert "12/4 중간 점검" in rec.prompts[0].split("<memory>")[1]  # 계획 수정이 새 기억을 봄
@@ -208,3 +208,37 @@ def test_revise_goes_on_when_memory_fails(client, project, people, ai, db, monke
     ai(FakeClient())
     res = client.post(_p(project, "/plan/revise"), json={"request": "x"}, headers=lead.headers)
     assert res.status_code == 200 and res.json()["memory_refresh"]["failed"] is True
+
+
+def test_prepare_then_revise_shows_two_steps(client, project, people, ai, db, monkeypatch):
+    """11/20 동민: 화면이 '1/2 기억 정리 중' → '2/2 계획 만드는 중'을 보여 줄 수 있게 따로 부르기."""
+    from app.services import memory
+    from tests.test_memory import Recorder as MemRecorder
+
+    lead = people["minjun"]
+    _consent(client, lead)
+    _chat(db, project, lead, "발표 연습은 11/26으로 하기로 했어")
+    mem = MemRecorder({"edits": [{"op": "add", "section": "일정", "text": "11/26 발표 연습", "old": ""}], "summary": ""})
+    monkeypatch.setattr(memory, "get_client", lambda: mem)
+    ai(FakeClient())
+    first = client.post(_p(project, "/plan/prepare"), headers=lead.headers).json()
+    assert first == {"records": False, "chats": 1, "changed": True, "failed": False, "skipped": False}
+    out = client.post(_p(project, "/plan/revise"), json={"request": "일정 맞춰 줘"}, headers=lead.headers).json()
+    assert out["memory_refresh"]["chats"] == 0 and len(mem.prompts) == 1  # 이미 정리해서 바로 지나감
+    assert client.post(_p(project, "/plan/prepare"), headers=people["hyunwoo"].headers).status_code == 403
+
+
+def test_prepare_skips_when_budget_used(client, project, people, ai, db, settings, monkeypatch):
+    from app.services import memory
+    from tests.test_ai_budget import spend
+    from tests.test_memory import Recorder as MemRecorder
+
+    lead = people["minjun"]
+    _consent(client, lead)
+    _chat(db, project, lead, "발표는 서연이 하기로 했어")
+    mem = MemRecorder()
+    monkeypatch.setattr(memory, "get_client", lambda: mem)
+    monkeypatch.setattr(settings, "AI_TEAM_DAILY_TOKENS", 1_000)
+    spend(db, project["id"], 1_000, "ASK")
+    out = client.post(_p(project, "/plan/prepare"), headers=lead.headers).json()
+    assert out["skipped"] is True and mem.prompts == []

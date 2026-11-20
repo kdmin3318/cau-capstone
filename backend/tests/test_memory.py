@@ -424,3 +424,33 @@ def test_failed_piece_is_read_again(client, project, people, ai, db, monkeypatch
     fake.error = None
     memory.sync_team(project["id"], now_utc())
     assert "000 대화" in fake.prompts[1]  # AI가 실패한 조각은 건너뛰지 않음
+
+
+# ---------- 11/20 동민: [지금 반영]도 팀 하루 AI 사용량 안에서 ----------
+
+def test_refresh_blocked_when_team_budget_used(client, project, people, ai, db, settings, monkeypatch):
+    from tests.test_ai_budget import spend
+
+    s = people["seoyeon"]
+    _consent(client, s)
+    _new(client, project, s, title="회의", body="발표는 PPT로")
+    fake = ai(Recorder())
+    monkeypatch.setattr(settings, "AI_TEAM_DAILY_TOKENS", 1_000)
+    spend(db, project["id"], 1_000, "ASK")
+    res = _refresh(client, project, s)
+    assert res.status_code == 429 and res.json()["code"] == "MEMORY_DAILY_LIMIT" and fake.prompts == []
+    m = client.get(f"/api/projects/{project['id']}/memory", headers=s.headers).json()
+    assert m["ai_pending"] is True and m["refresh"]["status"] != "RUNNING"  # 읽는 중으로 남지 않음
+
+
+def test_refresh_stops_between_rounds_when_budget_runs_out(client, project, people, ai, monkeypatch):
+    s = people["seoyeon"]
+    _consent(client, s)
+    monkeypatch.setattr(memory, "BATCH", 1)
+    for i in range(3):
+        _new(client, project, s, title=f"회의{i}", body=f"내용 {i}")
+    fake = ai(Recorder())
+    calls = iter([True])  # 첫 묶음 뒤에 다 썼다고 치기
+    monkeypatch.setattr(memory, "_over_budget", lambda db, t: next(calls, True))
+    m = _refresh(client, project, s).json()
+    assert len(fake.prompts) == 1 and m["ai_pending"] is True

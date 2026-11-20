@@ -279,3 +279,12 @@ class RevisionApplyOut(BaseModel):
     created_phase_ids: list[int]
     updated_phase_ids: list[int]
     deleted_phase_ids: list[int]
+
+
+class MemoryRefreshOut(BaseModel):
+    """계획 전 기억 정리 결과 (POST /plan/prepare, 계획 수정·쪼개기 응답의 memory_refresh)."""
+    records: bool = Field(description="안 읽은 기록을 읽었나")
+    chats: int = Field(description="읽은 채팅 수 (대화 중 이미 적은 건 빼고)")
+    changed: bool = Field(description="기억이 바뀌었나 → 'AI 팀원 기억을 먼저 정리했어요' 안내")
+    failed: bool = Field(description="AI가 실패함 (계획은 지금 기억으로 이어서)")
+    skipped: bool = Field(default=False, description="팀 하루 AI 사용량을 다 써서 정리를 건너뜀")

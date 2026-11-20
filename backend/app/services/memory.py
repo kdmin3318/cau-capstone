@@ -33,7 +33,7 @@ from app.models import (
     TeamRecord,
     User,
 )
-from app.services import ai_check, ai_log
+from app.services import ai_budget, ai_check, ai_log
 from app.services.llm_client import LlmError, get_client
 from app.services.projects import ProjectContext
 
@@ -535,11 +535,18 @@ def refresh_now(db: Session, ctx: ProjectContext) -> tuple[TeamMemory, bool]:
     if refresh_state(m) == "RUNNING":
         db.commit()
         raise AppError(409, "MEMORY_REFRESHING", "다른 팀원이 누른 반영을 AI 팀원이 읽고 있어요. 잠시만 기다려 주세요.")
+    try:
+        ai_budget.check(db, ctx.team.id, code="MEMORY_DAILY_LIMIT")  # 11/20 동민: 팀 하루 AI 사용량
+    except AppError:
+        db.commit()
+        raise
     m.refresh_status, m.refresh_started_at, m.refresh_finished_at = "RUNNING", now_utc(), None
     db.commit()
 
     changed, failed = False, None
-    for _ in range(REFRESH_ROUNDS):
+    for i in range(REFRESH_ROUNDS):
+        if i and _over_budget(db, ctx.team.id):  # 나눠 읽는 중에 다 쓰면 거기까지만 (남은 건 ai_pending)
+            break
         try:
             changed |= sync_team(ctx.team.id, now_utc(), user_id=ctx.member.user_id)
         except LlmError as e:
@@ -567,6 +574,11 @@ CHAT_SWEEP_DAYS = 14  # 처음이면 이만큼 전부터
 CHAT_PART_MAX = 1_200  # 채팅 하나 (질문 + 답)
 
 
+def _over_budget(db: Session, team_id: int) -> bool:
+    u = ai_budget.usage(db, team_id)
+    return u["used_tokens"] >= u["limit_tokens"]
+
+
 def _sweep_chats(team_id: int, session_factory=SessionLocal, *, user_id: int | None = None) -> dict:
     """기억에 아직 안 들어간 채팅을 읽고 기억에 반영. {chats, changed}. AI가 실패하면 LlmError.
 
@@ -577,6 +589,8 @@ def _sweep_chats(team_id: int, session_factory=SessionLocal, *, user_id: int | N
     if client is None:
         return {"chats": 0, "changed": False}
     with session_factory() as db:
+        if _over_budget(db, team_id):
+            return {"chats": 0, "changed": False}
         m = get_or_create(db, team_id)
         since = m.chat_synced_at or (now_utc() - timedelta(days=CHAT_SWEEP_DAYS))
         rows = list(db.scalars(select(AssistantMessage).where(
@@ -631,9 +645,15 @@ def refresh_before_plan(db: Session, ctx: ProjectContext) -> dict:
     """계획 수정·작업 쪼개기 전에: 안 읽은 기록 + 기억에 안 들어간 채팅을 먼저 기억에 반영.
 
     실패해도 계획은 이어서 만듦 (지금 기억으로). 다른 팀원이 [지금 반영]을 누른 중이면 기록은 건너뜀.
-    돌려주는 것 {records: 기록을 읽었나, chats: 읽은 채팅 수, changed: 기억이 바뀌었나, failed: 실패했나} → 화면 안내용."""
-    out = {"records": False, "chats": 0, "changed": False, "failed": False}
+    돌려주는 것 {records: 기록을 읽었나, chats: 읽은 채팅 수, changed: 기억이 바뀌었나, failed: 실패했나,
+    skipped: 팀 사용량을 다 써서 건너뛰었나} → 화면 안내용.
+    화면은 POST /plan/prepare로 이것만 먼저 부르고('1/2 기억 정리 중'), 그다음 계획 수정('2/2')을 부르면 됨.
+    그때 계획 수정 안에서 다시 부르지만 새 기록·채팅이 없으면 AI를 안 부르고 바로 지나감."""
+    out = {"records": False, "chats": 0, "changed": False, "failed": False, "skipped": False}
     if get_client() is None:
+        return out
+    if _over_budget(db, ctx.team.id):  # 다 썼으면 기억 정리는 건너뛰고 지금 기억으로
+        out["skipped"] = True
         return out
     m = get_or_create(db, ctx.team.id)
     db.commit()

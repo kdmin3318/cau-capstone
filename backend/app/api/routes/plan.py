@@ -9,6 +9,7 @@ from app.api.deps import CurrentUser, DbSession
 from app.api.routes.projects import Project
 from app.models import User
 from app.schemas.plan import (
+    MemoryRefreshOut,
     PhaseCreate,
     PhaseOrder,
     PhaseOut,
@@ -178,6 +179,25 @@ def split_phase(project_id: int, body: SplitRequest, ctx: Project, user: Current
 
 
 # ---------- 대화 후 계획 수정 초안 (11/17) ----------
+
+@router.post(
+    "/plan/prepare",
+    response_model=MemoryRefreshOut,
+    summary="계획 수정·작업 쪼개기 전 1단계: AI 팀원 기억 정리 (11/20 동민: 진행 단계 보여 주기)",
+    description="안 읽은 기록과 기억에 안 들어간 채팅을 먼저 기억에 반영해요. 화면은 이걸 먼저 부르는 동안 '1/2 AI 팀원 기억 정리 중', "
+    "끝나면 POST /plan/revise(또는 /phases/split)를 부르면서 '2/2 계획 만드는 중'을 보여 주면 돼요. "
+    "안 불러도 계획 수정이 알아서 정리하지만 단계가 안 보여요. 새 기록·채팅이 없으면 AI를 안 불러서 바로 끝나요. "
+    "실패하거나(failed) 팀 사용량을 다 썼으면(skipped) 그냥 다음 단계로 가면 돼요.",
+    responses={403: {"description": "PLAN_CONSENT_REQUIRED"}},
+)
+def prepare(project_id: int, ctx: Project, user: CurrentUser, db: DbSession) -> MemoryRefreshOut:
+    from app.core.errors import AppError
+    from app.services.memory import refresh_before_plan
+
+    if user.llm_consent_at is None:
+        raise AppError(403, "PLAN_CONSENT_REQUIRED", "AI 팀원에게 받으려면 외부 AI 전송에 동의해 주세요.")
+    return MemoryRefreshOut(**refresh_before_plan(db, ctx))
+
 
 @router.post(
     "/plan/revise",
