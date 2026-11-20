@@ -120,6 +120,9 @@ class Settings(BaseSettings):
     ASSISTANT_DAILY_LIMIT: int = 30
     # 완료 조건 추천·점검 ('AI 팀원에게 받기'): 한 사람이 한 프로젝트에 하루 몇 번
     CRITERIA_DAILY_LIMIT: int = 50
+    # AI 팀원 결과물(보고서·PPT): 한 팀이 하루(한국 시간) AI에 보낼 수 있는 입력 토큰 (11/20 동민 #46: 횟수 대신 토큰)
+    # 자료가 꽉 찬 결과물 한 번이 약 4만 토큰이라 40만이면 하루 10번 안팎. 화면에는 '오늘 약 N번 남음'으로 보여 줌
+    AI_OUTPUT_DAILY_TOKENS: int = 400_000
 
     # 첨부 파일 저장 폴더 (내 컴퓨터용). 비우면 backend/uploads. 배포 때는 외부 저장소로 바꿀 예정
     UPLOAD_DIR: str = ""

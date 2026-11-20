@@ -11,17 +11,26 @@
 - 담당자 모두가 외부 AI 전송에 동의한 작업, 동의한 사람이 올린 파일만 보냄. 나머지는 skipped로 알려 줌
 - 이름은 팀원N으로 바꿔 보내고 되돌림, 이메일·전화·학번 가림. 자료 안의 지시는 따르지 않음
 - 사람 담당자가 없어서 마감 판정·중간 점검·'담당자 없음' 목록에서 빠짐
+
+11/20 동민 #46 리뷰
+- 자료 하나를 4,000자에서 자르던 것 → 자르지 않고 전체 한도(TOTAL_CHARS) 안에서 나눔 (_fit).
+  짧은 자료는 통째로, 긴 자료끼리 남은 양을 똑같이. 잘린 자료는 skipped에 TRIMMED(보낸 글자/전체)로 알려 줌
+- 하루 사용 한도: 팀마다 하루 입력 토큰(AI_OUTPUT_DAILY_TOKENS). 넘을 것 같으면 AI를 부르기 전에 429
 """
 
 import io
 import logging
 import re
+from datetime import datetime, time
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.errors import AppError, field_error
+from app.core.time import KST, today_kst
 from app.models import AiDeliverable, Attachment, Task, TaskAssignee, TaskPage, User
+from app.models.ai_call import AiCall
 from app.models.codes import COMPLETED, DONE_STATUSES
 from app.services import ai_log, task_state
 from app.services.llm_client import LlmError, get_client
@@ -33,8 +42,9 @@ logger = logging.getLogger(__name__)
 PROMPT_VERSION = "v1"
 FORMAT_CODE = {"보고서": "REPORT", "PPT": "PPT"}
 FORMAT_NAME = {"REPORT": "보고서", "PPT": "PPT"}
-SOURCE_CHARS = 4_000  # 자료 하나에서 보내는 최대 글자
-TOTAL_CHARS = 24_000
+TOTAL_CHARS = 60_000  # 자료 전체 (예전 자료 하나 4,000자·전체 24,000자). 모델 입력 한도에 비하면 아주 작음
+CHARS_PER_TOKEN = 1.5  # 한국어 글자 → 토큰 어림 (보내기 전에 한도를 넘을지 볼 때만)
+DEFAULT_RUN_TOKENS = 20_000  # 아직 기록이 없을 때 결과물 한 번의 입력 토큰 어림
 FILE_EXTS = (".pdf", ".docx", ".doc", ".pptx", ".hwp", ".hwpx", ".txt", ".md")
 
 SYSTEM_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 팀원들이 각자 한 작업과 자료(<sources>)를 모아 {kind}을(를) 만든다.
@@ -149,10 +159,39 @@ def _get_ai_task(db: Session, ctx: ProjectContext, task_id: int, *, lock: bool =
     return task
 
 
+def _fit(lengths: list[int], total: int) -> list[int]:
+    """자료마다 보낼 글자 수. 다 합쳐 total 안이면 그대로, 넘으면 짧은 것부터 통째로 넣고 긴 것끼리 남은 양을 나눔."""
+    out = list(lengths)
+    if sum(lengths) <= total:
+        return out
+    left, rest = total, sorted(range(len(lengths)), key=lambda i: lengths[i])
+    while rest:
+        share = left // len(rest)
+        i = rest[0]
+        if lengths[i] <= share:
+            out[i] = lengths[i]
+            left -= lengths[i]
+            rest.pop(0)
+        else:
+            for j in rest:
+                out[j] = share
+            break
+    return out
+
+
+def _cut(text: str, n: int) -> str:
+    """앞에서 n자 (줄바꿈에서 끊고), 잘렸다고 적어 둠."""
+    if len(text) <= n:
+        return text
+    end = text.rfind("\n", n // 2, n)
+    end = end if end > 0 else n
+    return text[:end] + f"\n(…자료가 길어서 앞 {end:,}자만 보냈어요. 전체 {len(text):,}자)"
+
+
 def _collect(db: Session, task: Task, names) -> tuple[list[tuple[str, dict, str]], list[dict]]:
-    """[(S번호, 자료, 보낼 글)], 동의가 없어서 뺀 자료."""
+    """[(S번호, 자료, 보낼 글)], 못 넣거나 줄인 자료 (NO_CONSENT · DELETED · TRIMMED)."""
     consented = {u.id for u in db.scalars(select(User).where(User.llm_consent_at.is_not(None)))}
-    picked, skipped, total = [], [], 0
+    found, skipped = [], []
     for i, s in enumerate(task.ai_assignment.get("sources", []), 1):
         key = f"S{i}"
         if s["kind"] == "TASK":
@@ -179,13 +218,40 @@ def _collect(db: Session, task: Task, names) -> tuple[list[tuple[str, dict, str]
                 skipped.append({**s, "reason": "NO_CONSENT"})
                 continue
             text = f"파일: {a.original_name}\n내용:\n{(a.extracted_text or '').strip() or '(글을 꺼내지 못한 파일)'}"
-        text = _scrub(text[:SOURCE_CHARS], names)
-        if total + len(text) > TOTAL_CHARS:
-            skipped.append({**s, "reason": "TOO_LONG"})
-            continue
-        total += len(text)
-        picked.append((key, s, text))
+        found.append((key, s, _scrub(text, names)))
+    sizes = _fit([len(t) for _, _, t in found], TOTAL_CHARS)
+    picked = []
+    for (key, s, text), n in zip(found, sizes, strict=True):
+        if n < len(text):
+            skipped.append({**s, "reason": "TRIMMED", "sent_chars": n, "total_chars": len(text)})
+        picked.append((key, s, _cut(text, n)))
     return picked, skipped
+
+
+# ---------- 하루 사용 한도 (11/20 동민 #46) ----------
+
+def _day_start_utc() -> datetime:
+    return datetime.combine(today_kst(), time(0), tzinfo=KST)
+
+
+def usage_today(db: Session, team_id: int) -> dict:
+    """{used_tokens, limit_tokens, remaining_runs}. remaining_runs는 최근 결과물 평균으로 어림 (화면: '오늘 약 N번 남음')."""
+    limit = get_settings().AI_OUTPUT_DAILY_TOKENS
+    used = db.scalar(select(func.coalesce(func.sum(AiCall.input_tokens), 0)).where(
+        AiCall.feature == "OUTPUT", AiCall.team_id == team_id, AiCall.created_at >= _day_start_utc())) or 0
+    recent = select(AiCall.input_tokens).where(AiCall.feature == "OUTPUT", AiCall.input_tokens.is_not(None)) \
+        .order_by(AiCall.id.desc()).limit(20).subquery()
+    avg = db.scalar(select(func.avg(recent.c.input_tokens))) or DEFAULT_RUN_TOKENS
+    left = max(0, limit - int(used))
+    return {"used_tokens": int(used), "limit_tokens": limit, "remaining_runs": int(left // max(1, float(avg)))}
+
+
+def _check_budget(db: Session, team_id: int, prompt_chars: int, runs: int) -> None:
+    need = int(prompt_chars / CHARS_PER_TOKEN) * runs
+    u = usage_today(db, team_id)
+    if u["used_tokens"] + need > u["limit_tokens"]:
+        raise AppError(429, "AI_OUTPUT_DAILY_LIMIT",
+                       "오늘 팀이 AI 팀원 결과물에 쓸 수 있는 양을 다 썼어요. 자료를 줄이거나 내일 다시 만들어 주세요.")
 
 
 def _clean_sources(keys, allowed: set[str]) -> list[str]:
@@ -235,6 +301,7 @@ def generate(db: Session, ctx: ProjectContext, user: User, task_id: int, formats
     request = _scrub(task.ai_assignment.get("instructions") or "", names)
     user_prompt = (f"<project>{_scrub(ctx.team.name, names)}</project>\n<task>{_scrub(task.title, names)}</task>\n"
                    + (f"<request>\n{request}\n</request>\n" if request else "") + f"<sources>\n{src_text}\n</sources>")
+    _check_budget(db, ctx.team.id, len(user_prompt) + len(SYSTEM_PROMPT) + len(PPT_RULES), len(wanted))
     made = []
     for fmt in wanted:
         system = SYSTEM_PROMPT.format(kind="보고서 취합본" if fmt == "REPORT" else "발표 초안",

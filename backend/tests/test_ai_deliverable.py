@@ -184,3 +184,62 @@ def test_ai_metrics_from_real_records(client, project, people, work, ai, db):
     assert d["완료율 (만든 작업 중 [완료])"] == 1 and d["완료까지 평균 버전"] == 2
     assert m["3. 첫 계획 초안"]["초안 수"] == 1 and m["3. 첫 계획 초안"]["초안 반영률 (반영 / 반영+버림)"] is None
     assert m["1. 완료 조건 판정"]["판정 항목 수"] == 0
+
+
+# ---------- 11/20 동민 #46 리뷰: 자료 4,000자 잘림 · 사용 한도 ----------
+
+def test_fit_keeps_short_sources_whole():
+    assert ai_deliverable._fit([100, 200], 1000) == [100, 200]
+    assert ai_deliverable._fit([100, 5000, 5000], 1100) == [100, 500, 500]  # 짧은 건 통째로, 긴 것끼리 나눔
+    assert ai_deliverable._fit([300, 400, 5000], 1000) == [300, 350, 350]
+    assert sum(ai_deliverable._fit([7000, 9000, 8000], 10_000)) <= 10_000
+
+
+def test_long_source_not_cut_at_4000(client, project, people, work, ai):
+    lead, s = people["minjun"], people["seoyeon"]
+    a, _ = work
+    _consent(client, lead, s)
+    long_body = "앞부분 결론: 노션이 가장 비싸요\n" + "\n".join(f"{i:04d} 조사 줄" for i in range(1200))  # 약 11,000자
+    client.put(f"{_base(project)}/{a['id']}/page", json={"content": long_body}, headers=s.headers)
+    t = _ai_task(client, project, lead, [{"kind": "TASK", "id": a["id"]}], formats=["보고서"]).json()
+    fake = ai(Rec())
+    out = client.post(f"{_base(project)}/{t['id']}/ai-deliverable", json={}, headers=s.headers).json()
+    sent = fake.prompts[0][1]
+    assert "앞부분 결론" in sent and "1199 조사 줄" in sent  # 예전엔 4,000자에서 끊겼음
+    assert out["latest"][0]["skipped"] == [] and out["usage"]["limit_tokens"] > 0
+
+
+def test_too_long_sources_are_trimmed_and_told(client, project, people, work, ai, monkeypatch):
+    lead, s = people["minjun"], people["seoyeon"]
+    a, _ = work
+    _consent(client, lead, s)
+    monkeypatch.setattr(ai_deliverable, "TOTAL_CHARS", 1000)
+    client.put(f"{_base(project)}/{a['id']}/page", json={"content": "\n".join(f"{i:04d} 줄" for i in range(800))},
+               headers=s.headers)
+    t = _ai_task(client, project, lead, [{"kind": "TASK", "id": a["id"]}], formats=["PPT"]).json()
+    fake = ai(Rec())
+    out = client.post(f"{_base(project)}/{t['id']}/ai-deliverable", json={}, headers=s.headers).json()
+    [sk] = out["latest"][0]["skipped"]
+    assert sk["reason"] == "TRIMMED" and sk["sent_chars"] <= 1000 < sk["total_chars"]
+    assert "자료가 길어서 앞" in fake.prompts[0][1]
+
+
+def test_daily_token_limit_stops_before_calling_ai(client, project, people, work, ai, db, monkeypatch, settings):
+    from app.models.ai_call import AiCall
+
+    lead, s = people["minjun"], people["seoyeon"]
+    a, _ = work
+    _consent(client, lead, s)
+    t = _ai_task(client, project, lead, [{"kind": "TASK", "id": a["id"]}]).json()
+    url = f"{_base(project)}/{t['id']}/ai-deliverable"
+    monkeypatch.setattr(settings, "AI_OUTPUT_DAILY_TOKENS", 50_000)
+    db.add(AiCall(feature="OUTPUT", team_id=project["id"], provider="gemini", model="m", prompt_version="v1",
+                  status="OK", duration_ms=1, input_tokens=49_900))
+    db.commit()
+    assert client.get(url, headers=s.headers).json()["usage"] == {"used_tokens": 49_900, "limit_tokens": 50_000,
+                                                                  "remaining_runs": 0}
+    fake = ai(Rec())
+    res = client.post(url, json={}, headers=s.headers)
+    assert res.status_code == 429 and res.json()["code"] == "AI_OUTPUT_DAILY_LIMIT" and fake.prompts == []
+    monkeypatch.setattr(settings, "AI_OUTPUT_DAILY_TOKENS", 200_000)  # 한도를 올리면 다시 됨
+    assert client.post(url, json={}, headers=s.headers).status_code == 200

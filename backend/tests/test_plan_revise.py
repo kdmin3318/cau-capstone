@@ -135,7 +135,7 @@ def test_revise_with_chat_message(client, project, people, plan, ai, chat_ai):  
     assert other.status_code in (403, 404)  # 남의 대화는 못 씀 (서연은 동의도 안 함)
 
 
-def test_revision_draft_not_wiped_by_other_member(client, project, people, ai):  # noqa: F811
+def test_revision_draft_not_wiped_by_other_member(client, project, people, ai):
     """11/20 동민 #45: 누가 수정안을 검토하는데 다른 팀원이 새 수정안을 받으면 앞 것이 사라지던 문제."""
     lead, s = people["minjun"], people["seoyeon"]
     _consent(client, lead, s, people["hyunwoo"])

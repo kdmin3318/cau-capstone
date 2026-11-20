@@ -283,11 +283,13 @@ def _deliverable_state(db, ctx, task_id: int) -> DeliverableState:
     assignment = ai_deliverable.enrich(db, {task.id: task.ai_assignment})[task.id]
     order = {"REPORT": 0, "PPT": 1}
     return DeliverableState(task_id=task.id, status=task.status, assignment=assignment, attempts=attempts,
+                            usage=ai_deliverable.usage_today(db, ctx.team.id),
                             latest=[_deliverable_out(db, ctx, task.id, d)
                                     for d in sorted(latest.values(), key=lambda d: order[d.format])])
 
 
 _ai_errors = {400: {"description": "NOT_AI_TASK · AI_NO_SOURCES"}, 403: {"description": "AI_CONSENT_REQUIRED"},
+              429: {"description": "AI_OUTPUT_DAILY_LIMIT (팀의 하루 입력 토큰 한도)"},
               404: {"description": "TASK_NOT_FOUND"}, 502: {"description": "AI_FAILED"}, 503: {"description": "AI_OFF"}}
 
 

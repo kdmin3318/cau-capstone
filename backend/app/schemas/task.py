@@ -350,7 +350,8 @@ class DeliverableOut(BaseModel):
     content: dict = Field(description="보고서 {title, summary, sections:[{heading, body, sources}]} · "
                           "PPT {title, slides:[{title, bullets, note, sources}]}. sources는 S1 같은 자료 번호")
     sources: list[DeliverableSource]
-    skipped: list[dict] = Field(description="못 넣은 자료 {kind, id, title, reason: NO_CONSENT·DELETED·TOO_LONG}")
+    skipped: list[dict] = Field(description="못 넣거나 줄인 자료 {kind, id, title, reason}. reason: NO_CONSENT·DELETED·"
+                                "TRIMMED(길어서 앞부분만 보냄: sent_chars·total_chars 같이 옴)")
     download_path: str = Field(description="GET 하면 .docx·.pptx (로그인 토큰 필요)")
     created_by: PersonRef
     created_at: datetime
@@ -362,3 +363,5 @@ class DeliverableState(BaseModel):
     assignment: dict = Field(description="{formats, instructions, sources:[{kind, id, title, confirmed, owner}]}")
     latest: list[DeliverableOut] = Field(description="형식마다 최신 결과물")
     attempts: int = Field(description="만든 횟수 (실패 포함)")
+    usage: dict = Field(default_factory=dict, description="팀의 오늘 사용량 {used_tokens, limit_tokens, remaining_runs}. "
+                        "화면에는 '오늘 약 {remaining_runs}번 남음'으로 (11/20)")

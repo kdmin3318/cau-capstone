@@ -122,7 +122,8 @@ def test_only_creator_or_leader_can_replace_draft(client, project, people, ai): 
     _consent(client, lead, s, h)
 
     class Counting(FakeClient):
-        prompts: list = []
+        def __init__(self):
+            self.prompts: list[str] = []
 
         def chat_json(self, system, user, schema=None):
             self.prompts.append(user)
