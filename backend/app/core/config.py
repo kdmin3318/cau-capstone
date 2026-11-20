@@ -116,13 +116,9 @@ class Settings(BaseSettings):
     # 출력 단가는 Gemini '생각' 토큰에도 같이 매김 (Gemini 요금 방식)
     LLM_PRICE_INPUT_PER_MTOK: float = 0.0
     LLM_PRICE_OUTPUT_PER_MTOK: float = 0.0
-    # AI 팀원 질문: 한 사람이 한 프로젝트에 하루(한국 시간) 물어볼 수 있는 횟수
-    ASSISTANT_DAILY_LIMIT: int = 30
-    # 완료 조건 추천·점검 ('AI 팀원에게 받기'): 한 사람이 한 프로젝트에 하루 몇 번
-    CRITERIA_DAILY_LIMIT: int = 50
-    # AI 팀원 결과물(보고서·PPT): 한 팀이 하루(한국 시간) AI에 보낼 수 있는 입력 토큰 (11/20 동민 #46: 횟수 대신 토큰)
-    # 자료가 꽉 찬 결과물 한 번이 약 4만 토큰이라 40만이면 하루 10번 안팎. 화면에는 '오늘 약 N번 남음'으로 보여 줌
-    AI_OUTPUT_DAILY_TOKENS: int = 400_000
+    # 팀 하루(한국 시간) AI 사용량: 채팅·계획·쪼개기·계획 수정·조건 추천·기억 반영·결과물을 통틀어 토큰 (11/20 동민).
+    # 예전 기능별 횟수(채팅 30번·조건 추천 50번)를 대신함. 마감 판정은 안 셈. 화면에는 사용량(%)만
+    AI_TEAM_DAILY_TOKENS: int = 1_000_000
 
     # 첨부 파일 저장 폴더 (내 컴퓨터용). 비우면 backend/uploads. 배포 때는 외부 저장소로 바꿀 예정
     UPLOAD_DIR: str = ""

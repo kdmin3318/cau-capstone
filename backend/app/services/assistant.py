@@ -30,7 +30,6 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.time import KST, now_utc, today_kst
 from app.models import (
@@ -43,7 +42,7 @@ from app.models import (
     User,
 )
 from app.models.codes import DONE_STATUSES
-from app.services import ai_check, ai_log, retrieval
+from app.services import ai_budget, ai_check, ai_log, retrieval
 from app.services import memory as memory_service
 from app.services.llm_client import LlmError, get_client
 from app.services.memory import memory_for_prompt
@@ -340,7 +339,8 @@ def unavailable(db: Session, ctx: ProjectContext, user: User) -> str | None:
         return "AI_OFF"
     if user.llm_consent_at is None:
         return "CONSENT_REQUIRED"
-    if used_today(db, ctx, user.id) >= get_settings().ASSISTANT_DAILY_LIMIT:
+    u = ai_budget.usage(db, ctx.team.id)
+    if u["used_tokens"] >= u["limit_tokens"]:
         return "DAILY_LIMIT"
     return None
 
@@ -348,7 +348,7 @@ def unavailable(db: Session, ctx: ProjectContext, user: User) -> str | None:
 UNAVAILABLE = {
     "AI_OFF": (503, "지금은 AI 팀원을 쓸 수 없어요. (서버에 AI 설정이 없어요)"),
     "CONSENT_REQUIRED": (403, "AI 팀원에게 물어보려면 외부 AI 전송에 동의해 주세요. 동의한 팀원의 글만 AI에게 보내요."),
-    "DAILY_LIMIT": (429, "오늘 물어볼 수 있는 횟수를 다 썼어요. 내일 다시 물어봐 주세요."),
+    "DAILY_LIMIT": (429, ai_budget.MESSAGE),
 }
 
 
@@ -511,14 +511,14 @@ def overview(db: Session, ctx: ProjectContext, user: User) -> dict:
     """채팅 창 위 한 줄 + 상태: '팀 작업 10개와 댓글·일정을 보고 답해요'."""
     task_count = db.scalar(select(func.count()).select_from(Task).where(Task.team_id == ctx.team.id, Task.deleted_at.is_(None))) or 0
     reason = unavailable(db, ctx, user)
-    limit = get_settings().ASSISTANT_DAILY_LIMIT
     return {
         "available": reason is None,
         "unavailable_code": reason,
         "unavailable_message": UNAVAILABLE[reason][1] if reason else None,
         "task_count": task_count,
         "subtitle": f"팀 작업 {task_count}개와 댓글·일정·AI 팀원 기억을 보고 답해요",
-        "remaining_today": max(0, limit - used_today(db, ctx, user.id)),
+        "remaining_today": ai_budget.remaining_estimate(db, ctx.team.id, "ASK"),  # 예전 칸 (어림)
+        "ai_usage": ai_budget.usage(db, ctx.team.id),
         "suggestions": suggestions(db, ctx, user.id),
         "notice": "작업 내용·댓글·일정은 누구 것이든 답해요 · AI 팀원 확인 피드백은 담당자에게만 보여서 답하지 않아요",
     }

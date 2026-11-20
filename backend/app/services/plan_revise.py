@@ -14,12 +14,11 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.time import kst_date, today_kst
 from app.models import AssistantMessage, ProjectPhase, Task, TaskAssignee, User
 from app.schemas.task import TaskCreate, TaskUpdate
-from app.services import ai_log, plan_drafts
+from app.services import ai_budget, ai_log, plan_drafts
 from app.services.assistant import STATUS_KO
 from app.services.criteria_ai import _dedupe
 from app.services.llm_client import LlmError, get_client
@@ -34,7 +33,6 @@ from app.services.plan_ai import (
     _names,
     _restore,
     _scrub,
-    _used_today,
 )
 from app.services.projects import ProjectContext
 
@@ -191,9 +189,7 @@ def propose(db: Session, ctx: ProjectContext, user: User, *, request: str, messa
         raise AppError(503, "PLAN_AI_OFF", "지금은 AI 팀원에게 계획 수정을 받을 수 없어요.")
     if user.llm_consent_at is None:
         raise AppError(403, "PLAN_CONSENT_REQUIRED", "AI 팀원에게 받으려면 외부 AI 전송에 동의해 주세요.")
-    limit = get_settings().CRITERIA_DAILY_LIMIT
-    if _used_today(db, ctx, user.id) >= limit:
-        raise AppError(429, "PLAN_DAILY_LIMIT", "오늘 AI 팀원에게 받을 수 있는 횟수를 다 썼어요. 내일 다시 받아 주세요.")
+    ai_budget.check(db, ctx.team.id, code="PLAN_DAILY_LIMIT")
     plan_drafts.guard_replace(db, ctx, "REVISION", force=force)  # 남이 검토하던 수정안이면 AI 부르기 전에 멈춤
     chat = None
     if message_id is not None:
@@ -246,7 +242,8 @@ def propose(db: Session, ctx: ProjectContext, user: User, *, request: str, messa
     draft = plan_drafts.replace_open(db, ctx, kind="REVISION", force=force,
                                      data={"request": request, "message_id": message_id, "changes": changes, "note": note})
     return {"draft_id": draft.id, "draft_version": draft.version, "changes": changes, "note": note,
-            "remaining_today": max(0, limit - _used_today(db, ctx, user.id))}
+            "remaining_today": ai_budget.remaining_estimate(db, ctx.team.id, "REVISE"),  # 예전 칸 (어림)
+            "ai_usage": ai_budget.usage(db, ctx.team.id)}
 
 
 # ---------- 반영 ----------

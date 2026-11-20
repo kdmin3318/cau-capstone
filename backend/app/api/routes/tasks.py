@@ -277,13 +277,13 @@ def _deliverable_out(db, ctx, task_id: int, d) -> DeliverableOut:
 
 
 def _deliverable_state(db, ctx, task_id: int) -> DeliverableState:
-    from app.services import ai_deliverable
+    from app.services import ai_budget, ai_deliverable
 
     task, latest, attempts = ai_deliverable.latest(db, ctx, task_id)
     assignment = ai_deliverable.enrich(db, {task.id: task.ai_assignment})[task.id]
     order = {"REPORT": 0, "PPT": 1}
     return DeliverableState(task_id=task.id, status=task.status, assignment=assignment, attempts=attempts,
-                            usage=ai_deliverable.usage_today(db, ctx.team.id),
+                            usage=ai_budget.usage(db, ctx.team.id),
                             latest=[_deliverable_out(db, ctx, task.id, d)
                                     for d in sorted(latest.values(), key=lambda d: order[d.format])])
 

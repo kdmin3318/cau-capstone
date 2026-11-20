@@ -92,6 +92,16 @@ def read_project(ctx: Project, db: DbSession) -> ProjectDetail:
     return _detail(db, ctx)
 
 
+@router.get("/{project_id}/ai-usage", summary="팀 오늘 AI 사용량 (모든 AI 기능 공용, 11/20 동민)",
+            description="채팅·계획·작업 쪼개기·계획 수정·조건 추천·기억 반영·결과물을 통틀어 팀 하루(한국 시간) 토큰. "
+            "화면에는 횟수 대신 사용량 막대로. 마감 판정은 세지 않아요. 다 쓰면 각 기능이 429를 돌려줘요.",
+            responses=_member_errors)
+def ai_usage(ctx: Project, db: DbSession) -> dict:
+    from app.services import ai_budget
+
+    return ai_budget.usage(db, ctx.team.id)
+
+
 # ---------- 팀 관리 (조장) ----------
 
 _leader_errors = {**_member_errors, 403: {"description": "LEADER_ONLY: 조장만 / NOT_PROJECT_MEMBER"}}

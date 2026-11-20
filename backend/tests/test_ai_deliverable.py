@@ -232,14 +232,14 @@ def test_daily_token_limit_stops_before_calling_ai(client, project, people, work
     _consent(client, lead, s)
     t = _ai_task(client, project, lead, [{"kind": "TASK", "id": a["id"]}]).json()
     url = f"{_base(project)}/{t['id']}/ai-deliverable"
-    monkeypatch.setattr(settings, "AI_OUTPUT_DAILY_TOKENS", 50_000)
-    db.add(AiCall(feature="OUTPUT", team_id=project["id"], provider="gemini", model="m", prompt_version="v1",
-                  status="OK", duration_ms=1, input_tokens=49_900))
+    monkeypatch.setattr(settings, "AI_TEAM_DAILY_TOKENS", 50_000)
+    db.add(AiCall(feature="ASK", team_id=project["id"], provider="gemini", model="m", prompt_version="v1",
+                  status="OK", duration_ms=1, input_tokens=49_900))  # 채팅에서 거의 다 씀 (팀 공용)
     db.commit()
-    assert client.get(url, headers=s.headers).json()["usage"] == {"used_tokens": 49_900, "limit_tokens": 50_000,
-                                                                  "remaining_runs": 0}
+    u = client.get(url, headers=s.headers).json()["usage"]
+    assert (u["used_tokens"], u["limit_tokens"], u["percent"]) == (49_900, 50_000, 100)
     fake = ai(Rec())
     res = client.post(url, json={}, headers=s.headers)
     assert res.status_code == 429 and res.json()["code"] == "AI_OUTPUT_DAILY_LIMIT" and fake.prompts == []
-    monkeypatch.setattr(settings, "AI_OUTPUT_DAILY_TOKENS", 200_000)  # 한도를 올리면 다시 됨
+    monkeypatch.setattr(settings, "AI_TEAM_DAILY_TOKENS", 200_000)  # 한도를 올리면 다시 됨
     assert client.post(url, json={}, headers=s.headers).status_code == 200

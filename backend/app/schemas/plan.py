@@ -66,6 +66,7 @@ class PlanDraftOut(BaseModel):
     final_due: date
     style: PlanStyle
     remaining_today: int = Field(description="'AI 팀원에게 받기'(조건 추천)와 같이 세는 오늘 남은 횟수")
+    ai_usage: dict | None = Field(default=None, description="팀 오늘 AI 사용량 {used_tokens, limit_tokens, percent, by_feature} (11/20: 횟수 대신 이걸 보여 주기)")
     draft_id: int = Field(description="서버에 저장된 초안 (11/17). 고치면 PUT /plan/drafts/{draft_id}, 넣을 때 draft_id 같이")
     draft_version: int
 
@@ -216,6 +217,7 @@ class SplitOut(BaseModel):
     note: str
     dropped: int
     remaining_today: int
+    ai_usage: dict | None = Field(default=None, description="팀 오늘 AI 사용량 {used_tokens, limit_tokens, percent, by_feature} (11/20: 횟수 대신 이걸 보여 주기)")
 
 
 # ---------- 대화 후 계획 수정 초안 (11/17) ----------
@@ -243,6 +245,7 @@ class RevisionDraftOut(BaseModel):
     changes: list[RevisionChange]
     note: str
     remaining_today: int
+    ai_usage: dict | None = Field(default=None, description="팀 오늘 AI 사용량 {used_tokens, limit_tokens, percent, by_feature} (11/20: 횟수 대신 이걸 보여 주기)")
 
 
 class RevisionApplyChange(RequestModel):

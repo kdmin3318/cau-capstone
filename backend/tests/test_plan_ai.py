@@ -92,7 +92,7 @@ def test_dates_counts_and_duplicates_are_fixed_by_server(client, project, people
     assert design["criteria"] == ["화면 5개", "화면마다 버튼 설명"]
     assert body["dropped"] == 3
     assert body["note"].startswith("발표 1주 전")
-    assert body["style"] == "daily" and body["remaining_today"] == 49
+    assert body["style"] == "daily" and body["remaining_today"] > 0 and body["ai_usage"]["limit_tokens"] > 0
 
 
 def test_full_style_keeps_later_tasks_and_caps_count(client, project, people, ai):
@@ -140,7 +140,7 @@ def test_prompt_has_project_context(client, project, people, ai):
     assert "팀원 수: 3" in fake.prompts[1]  # 안 보내면 지금 팀원 수
 
 
-def test_rules_consent_due_limit_failure(client, project, people, ai, monkeypatch, settings):
+def test_rules_consent_due_limit_failure(client, project, people, ai, monkeypatch, settings, db):
     me = people["minjun"]
     ai(Recorder())
     assert _draft(client, project, me).json()["code"] == "PLAN_CONSENT_REQUIRED"
@@ -155,12 +155,11 @@ def test_rules_consent_due_limit_failure(client, project, people, ai, monkeypatc
     res = _draft(client, project, me)
     assert res.status_code == 502 and res.json()["code"] == "PLAN_AI_FAILED"
 
-    # 조건 추천과 같은 횟수를 나눠 씀
-    monkeypatch.setattr(settings, "CRITERIA_DAILY_LIMIT", 2)
-    ai(Recorder({"suggestions": ["a"]}))
-    assert client.post(f"/api/projects/{project['id']}/criteria/assist", json={"title": "자료조사"},
-                       headers=me.headers).status_code == 200
-    assert _draft(client, project, me).json()["remaining_today"] == 0
+    # 팀 공용 하루 토큰을 다 쓰면 (11/20)
+    from tests.test_ai_budget import spend
+
+    monkeypatch.setattr(settings, "AI_TEAM_DAILY_TOKENS", 1_000)
+    spend(db, project["id"], 1_000, "ASK")
     res = _draft(client, project, me)
     assert res.status_code == 429 and res.json()["code"] == "PLAN_DAILY_LIMIT"
 

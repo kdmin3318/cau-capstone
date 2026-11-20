@@ -363,5 +363,5 @@ class DeliverableState(BaseModel):
     assignment: dict = Field(description="{formats, instructions, sources:[{kind, id, title, confirmed, owner}]}")
     latest: list[DeliverableOut] = Field(description="형식마다 최신 결과물")
     attempts: int = Field(description="만든 횟수 (실패 포함)")
-    usage: dict = Field(default_factory=dict, description="팀의 오늘 사용량 {used_tokens, limit_tokens, remaining_runs}. "
-                        "화면에는 '오늘 약 {remaining_runs}번 남음'으로 (11/20)")
+    usage: dict = Field(default_factory=dict, description="팀 오늘 AI 사용량 {used_tokens, limit_tokens, percent, by_feature}. "
+                        "모든 AI 기능 공용 (11/20 동민). 화면에는 사용량 막대로")

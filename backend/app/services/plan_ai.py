@@ -7,7 +7,7 @@
 - draft는 초안(plan_drafts)으로 서버에 저장 (11/17: 새로고침해도 이어서 고치기). 화면에서 고치고(PUT)
   담당을 고른 뒤 apply('계획 넣기')로 단계와 작업을 한 번에 만듦. 같은 초안은 두 번 반영 못 함
 - 날짜·개수·중복은 프롬프트에 부탁하지 않고 서버가 직접 맞춤 (판정 실험 교훈: 규칙을 더하면 다른 게 깨짐)
-- 하루 횟수는 'AI 팀원에게 받기'(완료 조건 추천)와 같이 셈 (kind=CRITERIA, 하루 CRITERIA_DAILY_LIMIT)
+- 하루 사용량은 팀 공용 토큰 (ai_budget, 11/20 동민: 기능별 횟수 없앰)
 - 큰 단계는 project_phases로 저장 (11/17). 작업이 없는 단계도 저장 (daily의 나중 단계)
 - [AI로 작업 쪼개기] split_phase: 큰 단계 하나를 독립 작업 여러 개로 (저장 안 함, 11/17 인준)
 """
@@ -18,12 +18,11 @@ from datetime import date, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.time import kst_date, today_kst
 from app.models import AssistantMessage, Task, TeamMember, User
 from app.schemas.task import TaskCreate
-from app.services import ai_check, ai_log
+from app.services import ai_budget, ai_check, ai_log
 from app.services.criteria_ai import _dedupe
 from app.services.llm_client import LlmError, get_client
 from app.services.projects import ProjectContext
@@ -290,11 +289,6 @@ def _iso(result: dict) -> dict:
 
 # ---------- 화면에서: 'AI 팀원에게 첫 계획 받기' ----------
 
-def _used_today(db: Session, ctx: ProjectContext, user_id: int) -> int:
-    from app.services.assistant import used_today
-
-    return used_today(db, ctx, user_id, kind="CRITERIA")
-
 
 def draft(db: Session, ctx: ProjectContext, user: User, *, final_due: date, style: str = "daily",
           outputs: list[str] | None = None, team_size: int | None = None, goal: str | None = None,
@@ -315,9 +309,7 @@ def draft(db: Session, ctx: ProjectContext, user: User, *, final_due: date, styl
         raise AppError(400, "PLAN_DUE_PAST", "최종 마감이 오늘보다 앞이에요. 날짜를 다시 골라 주세요.")
     if final_due > today + FAR_LIMIT:
         raise AppError(400, "PLAN_DUE_TOO_FAR", "최종 마감은 1년 안으로 골라 주세요.")
-    limit = get_settings().CRITERIA_DAILY_LIMIT
-    if _used_today(db, ctx, user.id) >= limit:
-        raise AppError(429, "PLAN_DAILY_LIMIT", "오늘 AI 팀원에게 받을 수 있는 횟수를 다 썼어요. 내일 다시 받아 주세요.")
+    ai_budget.check(db, ctx.team.id, code="PLAN_DAILY_LIMIT")
     plan_drafts.guard_replace(db, ctx, "INITIAL", force=force)  # 남이 고치던 초안이면 AI 부르기 전에 멈춤
 
     names = _names(db, ctx.team.id)
@@ -349,7 +341,8 @@ def draft(db: Session, ctx: ProjectContext, user: User, *, final_due: date, styl
     saved = plan_drafts.replace_open(db, ctx, kind="INITIAL", force=force,
                                      data={**_iso(result), "final_due": final_due.isoformat(), "style": style})
     result["draft_id"], result["draft_version"] = saved.id, saved.version
-    result["remaining_today"] = max(0, limit - _used_today(db, ctx, user.id))
+    result["remaining_today"] = ai_budget.remaining_estimate(db, ctx.team.id, "PLAN")  # 예전 칸 (어림)
+    result["ai_usage"] = ai_budget.usage(db, ctx.team.id)
     return result
 
 
@@ -468,9 +461,7 @@ def split_phase(db: Session, ctx: ProjectContext, user: User, *, phase_id: int |
         raise AppError(400, "PHASE_REQUIRED", "쪼갤 단계(phase_id 또는 이름·기간)를 보내 주세요.")
     if end_date < start_date:
         raise AppError(400, "PHASE_DATES", "단계 기간을 확인해 주세요.")
-    limit = get_settings().CRITERIA_DAILY_LIMIT
-    if _used_today(db, ctx, user.id) >= limit:
-        raise AppError(429, "PLAN_DAILY_LIMIT", "오늘 AI 팀원에게 받을 수 있는 횟수를 다 썼어요. 내일 다시 받아 주세요.")
+    ai_budget.check(db, ctx.team.id, code="PLAN_DAILY_LIMIT")
 
     today = today_kst()
     lo, hi = max(start_date, today), max(end_date, today)
@@ -517,5 +508,6 @@ def split_phase(db: Session, ctx: ProjectContext, user: User, *, phase_id: int |
     if log.status == "FAILED":
         raise AppError(502, "PLAN_AI_FAILED", "AI 팀원이 지금 답하지 못했어요. 잠시 후 다시 받아 주세요.")
     result["phase"] = {"id": phase_id, "title": title, "start_date": lo, "end_date": hi}
-    result["remaining_today"] = max(0, limit - _used_today(db, ctx, user.id))
+    result["remaining_today"] = ai_budget.remaining_estimate(db, ctx.team.id, "SPLIT")  # 예전 칸 (어림)
+    result["ai_usage"] = ai_budget.usage(db, ctx.team.id)
     return result

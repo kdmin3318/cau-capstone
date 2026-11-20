@@ -15,24 +15,20 @@
 11/20 동민 #46 리뷰
 - 자료 하나를 4,000자에서 자르던 것 → 자르지 않고 전체 한도(TOTAL_CHARS) 안에서 나눔 (_fit).
   짧은 자료는 통째로, 긴 자료끼리 남은 양을 똑같이. 잘린 자료는 skipped에 TRIMMED(보낸 글자/전체)로 알려 줌
-- 하루 사용 한도: 팀마다 하루 입력 토큰(AI_OUTPUT_DAILY_TOKENS). 넘을 것 같으면 AI를 부르기 전에 429
+- 하루 사용량: 팀 공용 토큰(ai_budget). 보낼 글 길이로 어림해서 넘을 것 같으면 AI를 부르기 전에 429
 """
 
 import io
 import logging
 import re
-from datetime import datetime, time
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
 from app.core.errors import AppError, field_error
-from app.core.time import KST, today_kst
 from app.models import AiDeliverable, Attachment, Task, TaskAssignee, TaskPage, User
-from app.models.ai_call import AiCall
 from app.models.codes import COMPLETED, DONE_STATUSES
-from app.services import ai_log, task_state
+from app.services import ai_budget, ai_log, task_state
 from app.services.llm_client import LlmError, get_client
 from app.services.plan_ai import _names, _restore, _scrub
 from app.services.projects import ProjectContext
@@ -43,8 +39,6 @@ PROMPT_VERSION = "v1"
 FORMAT_CODE = {"보고서": "REPORT", "PPT": "PPT"}
 FORMAT_NAME = {"REPORT": "보고서", "PPT": "PPT"}
 TOTAL_CHARS = 60_000  # 자료 전체 (예전 자료 하나 4,000자·전체 24,000자). 모델 입력 한도에 비하면 아주 작음
-CHARS_PER_TOKEN = 1.5  # 한국어 글자 → 토큰 어림 (보내기 전에 한도를 넘을지 볼 때만)
-DEFAULT_RUN_TOKENS = 20_000  # 아직 기록이 없을 때 결과물 한 번의 입력 토큰 어림
 FILE_EXTS = (".pdf", ".docx", ".doc", ".pptx", ".hwp", ".hwpx", ".txt", ".md")
 
 SYSTEM_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 팀원들이 각자 한 작업과 자료(<sources>)를 모아 {kind}을(를) 만든다.
@@ -228,32 +222,6 @@ def _collect(db: Session, task: Task, names) -> tuple[list[tuple[str, dict, str]
     return picked, skipped
 
 
-# ---------- 하루 사용 한도 (11/20 동민 #46) ----------
-
-def _day_start_utc() -> datetime:
-    return datetime.combine(today_kst(), time(0), tzinfo=KST)
-
-
-def usage_today(db: Session, team_id: int) -> dict:
-    """{used_tokens, limit_tokens, remaining_runs}. remaining_runs는 최근 결과물 평균으로 어림 (화면: '오늘 약 N번 남음')."""
-    limit = get_settings().AI_OUTPUT_DAILY_TOKENS
-    used = db.scalar(select(func.coalesce(func.sum(AiCall.input_tokens), 0)).where(
-        AiCall.feature == "OUTPUT", AiCall.team_id == team_id, AiCall.created_at >= _day_start_utc())) or 0
-    recent = select(AiCall.input_tokens).where(AiCall.feature == "OUTPUT", AiCall.input_tokens.is_not(None)) \
-        .order_by(AiCall.id.desc()).limit(20).subquery()
-    avg = db.scalar(select(func.avg(recent.c.input_tokens))) or DEFAULT_RUN_TOKENS
-    left = max(0, limit - int(used))
-    return {"used_tokens": int(used), "limit_tokens": limit, "remaining_runs": int(left // max(1, float(avg)))}
-
-
-def _check_budget(db: Session, team_id: int, prompt_chars: int, runs: int) -> None:
-    need = int(prompt_chars / CHARS_PER_TOKEN) * runs
-    u = usage_today(db, team_id)
-    if u["used_tokens"] + need > u["limit_tokens"]:
-        raise AppError(429, "AI_OUTPUT_DAILY_LIMIT",
-                       "오늘 팀이 AI 팀원 결과물에 쓸 수 있는 양을 다 썼어요. 자료를 줄이거나 내일 다시 만들어 주세요.")
-
-
 def _clean_sources(keys, allowed: set[str]) -> list[str]:
     out = []
     for k in keys or []:
@@ -301,7 +269,8 @@ def generate(db: Session, ctx: ProjectContext, user: User, task_id: int, formats
     request = _scrub(task.ai_assignment.get("instructions") or "", names)
     user_prompt = (f"<project>{_scrub(ctx.team.name, names)}</project>\n<task>{_scrub(task.title, names)}</task>\n"
                    + (f"<request>\n{request}\n</request>\n" if request else "") + f"<sources>\n{src_text}\n</sources>")
-    _check_budget(db, ctx.team.id, len(user_prompt) + len(SYSTEM_PROMPT) + len(PPT_RULES), len(wanted))
+    ai_budget.check(db, ctx.team.id, code="AI_OUTPUT_DAILY_LIMIT",
+                    need_chars=(len(user_prompt) + len(SYSTEM_PROMPT) + len(PPT_RULES)) * len(wanted))
     made = []
     for fmt in wanted:
         system = SYSTEM_PROMPT.format(kind="보고서 취합본" if fmt == "REPORT" else "발표 초안",
