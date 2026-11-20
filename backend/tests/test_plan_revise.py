@@ -133,3 +133,20 @@ def test_revise_with_chat_message(client, project, people, plan, ai, chat_ai):  
     other = client.post(_p(project, "/plan/revise"), json={"request": "x", "message_id": msg["id"]},
                         headers=people["seoyeon"].headers)
     assert other.status_code in (403, 404)  # 남의 대화는 못 씀 (서연은 동의도 안 함)
+
+
+def test_revision_draft_not_wiped_by_other_member(client, project, people, ai):  # noqa: F811
+    """11/20 동민 #45: 누가 수정안을 검토하는데 다른 팀원이 새 수정안을 받으면 앞 것이 사라지던 문제."""
+    lead, s = people["minjun"], people["seoyeon"]
+    _consent(client, lead, s, people["hyunwoo"])
+    ai(FakeClient())
+    mine = client.post(_p(project, "/plan/revise"), json={"request": "중간 발표가 당겨졌어"}, headers=s.headers).json()
+    r = client.post(_p(project, "/plan/revise"), json={"request": "다른 거"}, headers=people["hyunwoo"].headers)
+    assert r.status_code == 403 and r.json()["code"] == "PLAN_DRAFT_OWNED"
+    cur = client.get(_p(project, "/plan/drafts/current?kind=REVISION"), headers=s.headers).json()
+    assert cur["id"] == mine["draft_id"] and cur["status"] == "OPEN"
+    # 조장도 서연이 방금 받은(=검토 중인) 수정안이면 한 번 묻고, 확인하면 새로 받음
+    r = client.post(_p(project, "/plan/revise"), json={"request": "다른 거"}, headers=lead.headers)
+    assert r.status_code == 409 and r.json()["code"] == "PLAN_DRAFT_IN_USE"
+    assert client.post(_p(project, "/plan/revise"), json={"request": "다른 거", "force": True},
+                       headers=lead.headers).status_code == 200

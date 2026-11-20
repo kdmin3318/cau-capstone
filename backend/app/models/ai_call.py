@@ -24,7 +24,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
 
-FEATURES = ("ASK", "PLAN", "CRITERIA", "MEMORY", "JUDGE", "PREVIEW", "OUTPUT")
+FEATURES = ("ASK", "PLAN", "SPLIT", "REVISE", "CRITERIA", "MEMORY", "JUDGE", "PREVIEW", "OUTPUT")
 
 
 class AiCall(Base):

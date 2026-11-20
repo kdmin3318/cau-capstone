@@ -43,7 +43,8 @@ router = APIRouter(prefix="/projects/{project_id}", tags=["plan"])
     "작업은 아직 안 만들어요. 화면에서 고치고 담당자를 고른 뒤 POST /projects/{id}/initial-plan(draft_id 포함)으로 넣으세요. 팀원 누구나.",
     responses={
         400: {"description": "PLAN_GOAL_REQUIRED · PLAN_DUE_PAST · PLAN_DUE_TOO_FAR"},
-        403: {"description": "PLAN_CONSENT_REQUIRED"},
+        403: {"description": "PLAN_CONSENT_REQUIRED · PLAN_DRAFT_OWNED (남이 만든 초안이 열려 있음: 만든 사람·조장만 새로 받기)"},
+        409: {"description": "PLAN_DRAFT_IN_USE (다른 팀원이 3분 안에 고침 → 확인 후 force=true)"},
         429: {"description": "PLAN_DAILY_LIMIT ('AI 팀원에게 받기'와 같이 하루 50번)"},
         502: {"description": "PLAN_AI_FAILED"},
         503: {"description": "PLAN_AI_OFF"},
@@ -52,7 +53,7 @@ router = APIRouter(prefix="/projects/{project_id}", tags=["plan"])
 def draft(project_id: int, body: PlanDraftRequest, ctx: Project, user: CurrentUser, db: DbSession) -> PlanDraftOut:
     return PlanDraftOut(**plan_ai.draft(
         db, ctx, user, final_due=body.final_due, style=body.style, outputs=body.outputs, team_size=body.team_size,
-        goal=body.goal, way=body.way_of_working, note=body.note,
+        goal=body.goal, way=body.way_of_working, note=body.note, force=body.force,
     ))
 
 
@@ -75,36 +76,43 @@ def apply(project_id: int, body: PlanApplyRequest, ctx: Project, db: DbSession) 
 
 # ---------- 초안 저장 (11/17) ----------
 
-def _stored(db: Session, d) -> PlanDraftStored:
+def _stored(db: Session, d, ctx) -> PlanDraftStored:
     u = db.get(User, d.updated_by) if d.updated_by else None
+    c = db.get(User, d.created_by) if d.created_by else None
     return PlanDraftStored(id=d.id, kind=d.kind, status=d.status, data=d.data, version=d.version,
-                           updated_by=PersonBrief.of(u) if u else None, updated_at=d.updated_at, applied_at=d.applied_at)
+                           created_by=PersonBrief.of(c) if c else None,
+                           updated_by=PersonBrief.of(u) if u else None, updated_at=d.updated_at, applied_at=d.applied_at,
+                           can_replace=plan_drafts.can_replace(ctx, d))
 
 
 @router.get("/plan/drafts/current", response_model=PlanDraftStored, summary="열려 있는 초안 (새로고침 뒤 이어서 고치기)",
             responses={404: {"description": "PLAN_DRAFT_NOT_FOUND"}})
 def current_draft(project_id: int, ctx: Project, db: DbSession,
                   kind: Annotated[Literal["INITIAL", "REVISION"], Query()] = "INITIAL") -> PlanDraftStored:
-    return _stored(db, plan_drafts.current(db, ctx, kind))
+    return _stored(db, plan_drafts.current(db, ctx, kind), ctx)
 
 
 @router.post("/plan/drafts", response_model=PlanDraftStored, status_code=status.HTTP_201_CREATED,
-             summary="초안 직접 만들기 (AI 없이). 앞에 열린 같은 종류 초안은 버림")
+             summary="초안 직접 만들기 (AI 없이). 앞에 열린 같은 종류 초안은 버림",
+             responses={403: {"description": "PLAN_DRAFT_OWNED"}, 409: {"description": "PLAN_DRAFT_IN_USE"}})
 def create_draft(project_id: int, body: PlanDraftCreate, ctx: Project, db: DbSession) -> PlanDraftStored:
-    return _stored(db, plan_drafts.replace_open(db, ctx, kind=body.kind, data=body.data))
+    return _stored(db, plan_drafts.replace_open(db, ctx, kind=body.kind, data=body.data, force=body.force), ctx)
 
 
 @router.put("/plan/drafts/{draft_id}", response_model=PlanDraftStored, summary="초안 저장 (자동 저장)",
             responses={404: {"description": "PLAN_DRAFT_NOT_FOUND"},
                        409: {"description": "VERSION_CONFLICT · PLAN_ALREADY_APPLIED · PLAN_DRAFT_CLOSED"}})
 def save_draft(project_id: int, draft_id: int, body: PlanDraftSave, ctx: Project, db: DbSession) -> PlanDraftStored:
-    return _stored(db, plan_drafts.save(db, ctx, draft_id, body.data, body.base_version))
+    return _stored(db, plan_drafts.save(db, ctx, draft_id, body.data, body.base_version), ctx)
 
 
-@router.delete("/plan/drafts/{draft_id}", status_code=status.HTTP_204_NO_CONTENT, summary="초안 버리기",
-               responses={409: {"description": "PLAN_ALREADY_APPLIED"}})
-def discard_draft(project_id: int, draft_id: int, ctx: Project, db: DbSession) -> Response:
-    plan_drafts.discard(db, ctx, draft_id)
+@router.delete("/plan/drafts/{draft_id}", status_code=status.HTTP_204_NO_CONTENT,
+               summary="초안 버리기 (만든 사람·조장만)",
+               responses={403: {"description": "PLAN_DRAFT_OWNED"},
+                          409: {"description": "PLAN_ALREADY_APPLIED · PLAN_DRAFT_IN_USE (확인 후 ?force=true)"}})
+def discard_draft(project_id: int, draft_id: int, ctx: Project, db: DbSession,
+                  force: Annotated[bool, Query()] = False) -> Response:
+    plan_drafts.discard(db, ctx, draft_id, force=force)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -177,12 +185,15 @@ def split_phase(project_id: int, body: SplitRequest, ctx: Project, user: Current
     summary="계획 수정 초안 받기 (바뀐 상황 → 추가·변경·삭제 제안, 초안으로 저장)",
     description="지금 큰 단계·작업과 AI 팀원 기억, (선택) 채팅 대화를 보고 고칠 것을 제안해요. 아무것도 바꾸지 않아요. "
     "화면에서 고친 뒤 POST /plan/revise/apply로 한 번에 반영. 하루 횟수는 계획 받기와 같이 셈.",
-    responses={403: {"description": "PLAN_CONSENT_REQUIRED"}, 404: {"description": "MESSAGE_NOT_FOUND"},
+    responses={403: {"description": "PLAN_CONSENT_REQUIRED · PLAN_DRAFT_OWNED (남이 받은 수정안이 열려 있음)"},
+               404: {"description": "MESSAGE_NOT_FOUND"},
+               409: {"description": "PLAN_DRAFT_IN_USE (다른 팀원이 3분 안에 고침 → 확인 후 force=true)"},
                429: {"description": "PLAN_DAILY_LIMIT"}, 502: {"description": "PLAN_AI_FAILED"},
                503: {"description": "PLAN_AI_OFF"}},
 )
 def revise(project_id: int, body: RevisionRequest, ctx: Project, user: CurrentUser, db: DbSession) -> RevisionDraftOut:
-    return RevisionDraftOut(**plan_revise.propose(db, ctx, user, request=body.request, message_id=body.message_id))
+    return RevisionDraftOut(**plan_revise.propose(db, ctx, user, request=body.request, message_id=body.message_id,
+                                                    force=body.force))
 
 
 @router.post(

@@ -48,6 +48,7 @@ STYLE_TEXT = {
 
 # 시스템 프롬프트를 고치면 올리기: AI 호출 기록(ai_calls)에서 버전끼리 속도·실패·비용을 비교함
 PROMPT_VERSION = "v2"  # v2: 단계 설명(description)
+SPLIT_PROMPT_VERSION = "v1"  # 작업 쪼개기 (ai_calls feature=SPLIT, 11/20 동민: 첫 계획과 따로 보기)
 
 SYSTEM_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 팀이 적은 소개·결과물·최종 마감을 보고 첫 계획 초안을 만든다.
 초안은 팀원이 보고 고친 뒤 작업으로 넣는다. 담당자는 사람이 정하므로 정하지 않는다.
@@ -297,7 +298,9 @@ def _used_today(db: Session, ctx: ProjectContext, user_id: int) -> int:
 
 def draft(db: Session, ctx: ProjectContext, user: User, *, final_due: date, style: str = "daily",
           outputs: list[str] | None = None, team_size: int | None = None, goal: str | None = None,
-          way: str | None = None, note: str | None = None) -> dict:
+          way: str | None = None, note: str | None = None, force: bool = False) -> dict:
+    from app.services import plan_drafts
+
     outputs = outputs or []
     client = ai_log.logged(get_client(), feature="PLAN", prompt_version=PROMPT_VERSION, team_id=ctx.team.id,
                            user_id=user.id)
@@ -315,6 +318,7 @@ def draft(db: Session, ctx: ProjectContext, user: User, *, final_due: date, styl
     limit = get_settings().CRITERIA_DAILY_LIMIT
     if _used_today(db, ctx, user.id) >= limit:
         raise AppError(429, "PLAN_DAILY_LIMIT", "오늘 AI 팀원에게 받을 수 있는 횟수를 다 썼어요. 내일 다시 받아 주세요.")
+    plan_drafts.guard_replace(db, ctx, "INITIAL", force=force)  # 남이 고치던 초안이면 AI 부르기 전에 멈춤
 
     names = _names(db, ctx.team.id)
     prompt = build_prompt(db, ctx, final_due=final_due, style=style, outputs=outputs, team_size=team_size,
@@ -342,9 +346,7 @@ def draft(db: Session, ctx: ProjectContext, user: User, *, final_due: date, styl
     result["final_due"] = final_due
     result["style"] = style
     # 초안을 서버에 저장 (새로고침해도 이어서 고치기). 앞에 열려 있던 첫 계획 초안은 버림
-    from app.services import plan_drafts
-
-    saved = plan_drafts.replace_open(db, ctx, kind="INITIAL",
+    saved = plan_drafts.replace_open(db, ctx, kind="INITIAL", force=force,
                                      data={**_iso(result), "final_due": final_due.isoformat(), "style": style})
     result["draft_id"], result["draft_version"] = saved.id, saved.version
     result["remaining_today"] = max(0, limit - _used_today(db, ctx, user.id))
@@ -451,7 +453,7 @@ def split_phase(db: Session, ctx: ProjectContext, user: User, *, phase_id: int |
     from app.services import phases as phase_service
     from app.services.memory import memory_for_prompt
 
-    client = ai_log.logged(get_client(), feature="PLAN", prompt_version=PROMPT_VERSION, team_id=ctx.team.id,
+    client = ai_log.logged(get_client(), feature="SPLIT", prompt_version=SPLIT_PROMPT_VERSION, team_id=ctx.team.id,
                            user_id=user.id)
     if client is None:
         raise AppError(503, "PLAN_AI_OFF", "지금은 AI 팀원에게 작업 쪼개기를 받을 수 없어요. 직접 작업을 추가해 주세요.")

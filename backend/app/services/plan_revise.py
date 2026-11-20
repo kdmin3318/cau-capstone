@@ -181,10 +181,11 @@ def _restore_changes(changes: list[dict], names) -> list[dict]:
     return changes
 
 
-def propose(db: Session, ctx: ProjectContext, user: User, *, request: str, message_id: int | None = None) -> dict:
+def propose(db: Session, ctx: ProjectContext, user: User, *, request: str, message_id: int | None = None,
+            force: bool = False) -> dict:
     from app.services.memory import memory_for_prompt
 
-    client = ai_log.logged(get_client(), feature="PLAN", prompt_version=f"rev-{PROMPT_VERSION}", team_id=ctx.team.id,
+    client = ai_log.logged(get_client(), feature="REVISE", prompt_version=PROMPT_VERSION, team_id=ctx.team.id,
                            user_id=user.id)
     if client is None:
         raise AppError(503, "PLAN_AI_OFF", "지금은 AI 팀원에게 계획 수정을 받을 수 없어요.")
@@ -193,6 +194,7 @@ def propose(db: Session, ctx: ProjectContext, user: User, *, request: str, messa
     limit = get_settings().CRITERIA_DAILY_LIMIT
     if _used_today(db, ctx, user.id) >= limit:
         raise AppError(429, "PLAN_DAILY_LIMIT", "오늘 AI 팀원에게 받을 수 있는 횟수를 다 썼어요. 내일 다시 받아 주세요.")
+    plan_drafts.guard_replace(db, ctx, "REVISION", force=force)  # 남이 검토하던 수정안이면 AI 부르기 전에 멈춤
     chat = None
     if message_id is not None:
         chat = db.scalar(select(AssistantMessage).where(AssistantMessage.id == message_id,
@@ -241,7 +243,7 @@ def propose(db: Session, ctx: ProjectContext, user: User, *, request: str, messa
     db.commit()
     if log.status == "FAILED":
         raise AppError(502, "PLAN_AI_FAILED", "AI 팀원이 지금 답하지 못했어요. 잠시 후 다시 받아 주세요.")
-    draft = plan_drafts.replace_open(db, ctx, kind="REVISION",
+    draft = plan_drafts.replace_open(db, ctx, kind="REVISION", force=force,
                                      data={"request": request, "message_id": message_id, "changes": changes, "note": note})
     return {"draft_id": draft.id, "draft_version": draft.version, "changes": changes, "note": note,
             "remaining_today": max(0, limit - _used_today(db, ctx, user.id))}

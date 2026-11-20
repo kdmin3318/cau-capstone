@@ -27,6 +27,7 @@ class PlanDraftRequest(RequestModel):
     goal: str | None = Field(default=None, max_length=1000, description="만들 것·목표. 비우면 프로젝트 소개를 씀")
     way_of_working: str | None = Field(default=None, max_length=300, description="일하는 방식 더 적기 (예: '주 1회 회의')")
     note: str | None = Field(default=None, max_length=1000, description="이미 정한 것·교수님 요구 등")
+    force: bool = Field(default=False, description="열린 초안을 다른 팀원이 방금 고쳤어도 새로 받기 (409 PLAN_DRAFT_IN_USE 뒤 확인했을 때만)")
 
     @field_validator("outputs")
     @classmethod
@@ -142,6 +143,7 @@ class PlanDraftSave(RequestModel):
 class PlanDraftCreate(RequestModel):
     kind: Literal["INITIAL", "REVISION"] = "INITIAL"
     data: dict
+    force: bool = Field(default=False, description="열린 초안을 다른 팀원이 방금 고쳤어도 새로 받기 (409 PLAN_DRAFT_IN_USE 뒤 확인했을 때만)")
 
 
 class PlanDraftStored(BaseModel):
@@ -150,9 +152,12 @@ class PlanDraftStored(BaseModel):
     status: str = Field(description="OPEN · APPLIED · DISCARDED")
     data: dict = Field(description="처음 AI 초안이면 PlanDraftOut 모양(+final_due·style), 화면이 고친 뒤엔 화면이 보낸 모양")
     version: int
+    created_by: PersonBrief | None = Field(default=None, description="이 초안을 받은 사람")
     updated_by: PersonBrief | None
     updated_at: datetime
     applied_at: datetime | None
+    can_replace: bool = Field(default=True, description="내가 [다시 만들기]·버리기를 할 수 있나 (만든 사람·조장). "
+                              "false면 버튼을 숨기고 보기·고치기만")
 
 
 # ---------- 큰 단계 (11/17) ----------
@@ -218,6 +223,7 @@ class SplitOut(BaseModel):
 class RevisionRequest(RequestModel):
     request: str = Field(min_length=1, max_length=500, description="바뀐 상황 (예: '중간 발표가 12/4로 당겨졌어')")
     message_id: int | None = Field(default=None, description="이 채팅 대화를 같이 보고 고치기 (내 대화만)")
+    force: bool = Field(default=False, description="열린 수정안을 다른 팀원이 방금 고쳤어도 새로 받기 (409 PLAN_DRAFT_IN_USE 뒤 확인했을 때만)")
 
 
 class RevisionChange(BaseModel):
