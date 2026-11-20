@@ -164,7 +164,7 @@ def _chat(db, project, who, question, answer="알겠어요.", memory_update=None
     return m.id
 
 
-def test_revise_reads_new_chats_into_memory_first(client, project, people, ai, db, monkeypatch):  # noqa: F811
+def test_revise_reads_new_chats_into_memory_first(client, project, people, ai, db, monkeypatch):
     from app.services import memory
     from tests.test_memory import Recorder as MemRecorder
 
@@ -197,7 +197,7 @@ def test_revise_reads_new_chats_into_memory_first(client, project, people, ai, d
     assert len(mem.prompts) == 1
 
 
-def test_revise_goes_on_when_memory_fails(client, project, people, ai, db, monkeypatch):  # noqa: F811
+def test_revise_goes_on_when_memory_fails(client, project, people, ai, db, monkeypatch):
     from app.services import memory
     from tests.test_memory import Recorder as MemRecorder
 

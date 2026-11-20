@@ -25,7 +25,14 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.core.time import KST, now_utc
 from app.db.session import SessionLocal
-from app.models import AssistantMessage, MemoryRevision, TeamMember, TeamMemory, TeamRecord, User
+from app.models import (
+    AssistantMessage,
+    MemoryRevision,
+    TeamMember,
+    TeamMemory,
+    TeamRecord,
+    User,
+)
 from app.services import ai_check, ai_log
 from app.services.llm_client import LlmError, get_client
 from app.services.projects import ProjectContext

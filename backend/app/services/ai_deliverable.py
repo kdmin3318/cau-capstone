@@ -21,11 +21,15 @@
 import io
 import logging
 import re
+from dataclasses import dataclass, field
+from datetime import timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, field_error
+from app.core.time import now_utc
+from app.db.session import SessionLocal
 from app.models import AiDeliverable, Attachment, Task, TaskAssignee, TaskPage, User
 from app.models.codes import COMPLETED, DONE_STATUSES
 from app.services import ai_budget, ai_log, task_state
@@ -248,15 +252,35 @@ def _shape(fmt: str, data: dict, allowed: set[str], names) -> dict:
     return {"title": r(data.get("title"))[:120] or "발표", "slides": slides}
 
 
-def generate(db: Session, ctx: ProjectContext, user: User, task_id: int, formats: list[str] | None) -> list[AiDeliverable]:
-    """고른 형식(없으면 맡길 때 고른 형식 전부)을 만듦. 형식마다 AI 한 번."""
-    task = _get_ai_task(db, ctx, task_id)
+RUNNING_STALE = timedelta(minutes=4)  # 형식 2개 × (40초 + 시간 초과 재시도 40초)보다 넉넉히. 넘으면 서버가 멈춘 것으로 봄
+DEFAULT_SECONDS = 25
+
+
+@dataclass
+class Job:
+    """뒤에서 만들 일. 요청 때 자료를 모아 글을 만들어 두고, 응답을 돌려준 뒤 AI를 부름."""
+    team_id: int
+    task_id: int
+    user_id: int
+    row_ids: list[int]
+    user_prompt: str
+    allowed: set[str]
+    names: dict
+    client: object = field(repr=False)
+
+
+def start(db: Session, ctx: ProjectContext, user: User, task_id: int, formats: list[str] | None) -> Job:
+    """고른 형식(없으면 맡길 때 고른 형식 전부)을 '만드는 중'으로 저장하고, 뒤에서 할 일을 돌려줌 (11/20 동민 #46).
+    확인(동의·자료·한도·이미 만드는 중)은 여기서 바로 → 틀리면 기다리지 않고 바로 오류."""
+    task = _get_ai_task(db, ctx, task_id, lock=True)  # 두 사람이 동시에 눌러도 하나만
     if user.llm_consent_at is None:
         raise AppError(403, "AI_CONSENT_REQUIRED", "AI 팀원에게 맡기려면 외부 AI 전송에 동의해 주세요.")
     client = ai_log.logged(get_client(), feature="OUTPUT", prompt_version=PROMPT_VERSION, team_id=ctx.team.id,
                            user_id=user.id)
     if client is None:
         raise AppError(503, "AI_OFF", "지금은 AI 팀원이 결과물을 만들 수 없어요.")
+    if _running(db, task.id):
+        raise AppError(409, "AI_OUTPUT_RUNNING", "AI 팀원이 이 결과물을 만들고 있어요. 끝나면 다시 눌러 주세요.")
     wanted = [FORMAT_CODE[f] for f in (formats or task.ai_assignment.get("formats", [])) if f in FORMAT_CODE]
     if not wanted:
         raise field_error("formats", "만들 결과물을 골라 주세요.")
@@ -264,37 +288,93 @@ def generate(db: Session, ctx: ProjectContext, user: User, task_id: int, formats
     picked, skipped = _collect(db, task, names)
     if not picked:
         raise AppError(400, "AI_NO_SOURCES", "AI에게 보낼 수 있는 자료가 없어요. 담당자 동의나 자료를 확인해 주세요.")
-    allowed = {k for k, _, _ in picked}
     src_text = "\n\n".join(f"[{k}] {t}" for k, _, t in picked)
     request = _scrub(task.ai_assignment.get("instructions") or "", names)
     user_prompt = (f"<project>{_scrub(ctx.team.name, names)}</project>\n<task>{_scrub(task.title, names)}</task>\n"
                    + (f"<request>\n{request}\n</request>\n" if request else "") + f"<sources>\n{src_text}\n</sources>")
     ai_budget.check(db, ctx.team.id, code="AI_OUTPUT_DAILY_LIMIT",
                     need_chars=(len(user_prompt) + len(SYSTEM_PROMPT) + len(PPT_RULES)) * len(wanted))
-    made = []
+    rows = []
     for fmt in wanted:
-        system = SYSTEM_PROMPT.format(kind="보고서 취합본" if fmt == "REPORT" else "발표 초안",
-                                      format_rules=REPORT_RULES if fmt == "REPORT" else PPT_RULES)
         version = (db.scalar(select(func.max(AiDeliverable.version)).where(
             AiDeliverable.task_id == task.id, AiDeliverable.format == fmt)) or 0) + 1
-        row = AiDeliverable(task_id=task.id, format=fmt, version=version, status="DONE", created_by=user.id,
+        row = AiDeliverable(task_id=task.id, format=fmt, version=version, status="RUNNING", created_by=user.id,
                             source_keys=[{"key": k, "kind": s["kind"], "id": s["id"], "title": s["title"]} for k, s, _ in picked],
                             skipped=skipped)
-        try:
-            reply = client.chat_json(system, user_prompt, schema=REPORT_SCHEMA if fmt == "REPORT" else PPT_SCHEMA)
-            row.content = _shape(fmt, reply.data if isinstance(reply.data, dict) else {}, allowed, names)
-            row.model = reply.model
-        except LlmError as e:
-            row.status, row.error = "FAILED", str(e)[:200]
-            logger.warning("AI 결과물 실패 task=%s %s: %s", task.id, fmt, e)
         db.add(row)
-        made.append(row)
-    if any(r.status == "DONE" for r in made) and task.status == "NOT_STARTED":
-        task_state.set_status(db, task, "DRAFTING", "DRAFT_SAVED", changed_by=user.id)
+        rows.append(row)
     db.commit()
-    if all(r.status == "FAILED" for r in made):
-        raise AppError(502, "AI_FAILED", "AI 팀원이 지금 결과물을 만들지 못했어요. 잠시 후 다시 눌러 주세요.")
-    return made
+    return Job(team_id=ctx.team.id, task_id=task.id, user_id=user.id, row_ids=[r.id for r in rows],
+               user_prompt=user_prompt, allowed={k for k, _, _ in picked}, names=names, client=client)
+
+
+def run(job: Job, session_factory=SessionLocal) -> None:
+    """뒤에서: 형식마다 AI를 부르고 하나 끝날 때마다 저장 (보고서가 먼저 끝나면 화면에 먼저 보임)."""
+    with session_factory() as db:
+        for rid in job.row_ids:
+            row = db.get(AiDeliverable, rid)
+            if row is None or row.status != "RUNNING":
+                continue
+            fmt = row.format
+            system = SYSTEM_PROMPT.format(kind="보고서 취합본" if fmt == "REPORT" else "발표 초안",
+                                          format_rules=REPORT_RULES if fmt == "REPORT" else PPT_RULES)
+            try:
+                reply = job.client.chat_json(system, job.user_prompt,
+                                             schema=REPORT_SCHEMA if fmt == "REPORT" else PPT_SCHEMA)
+                row.content = _shape(fmt, reply.data if isinstance(reply.data, dict) else {}, job.allowed, job.names)
+                row.model, row.status = reply.model, "DONE"
+            except LlmError as e:
+                row.status, row.error = "FAILED", str(e)[:200]
+                logger.warning("AI 결과물 실패 task=%s %s: %s", job.task_id, fmt, e)
+            except Exception as e:  # 뒤에서 도는 일이라 여기서 막지 않으면 '만드는 중'으로 남음
+                row.status, row.error = "FAILED", f"서버 오류: {type(e).__name__}"[:200]
+                logger.exception("AI 결과물 서버 오류 task=%s %s", job.task_id, fmt)
+            row.finished_at = now_utc()
+            if row.status == "DONE":
+                task = db.get(Task, job.task_id)
+                if task is not None and task.status == "NOT_STARTED":
+                    task_state.set_status(db, task, "DRAFTING", "DRAFT_SAVED", changed_by=job.user_id)
+            db.commit()
+
+
+def generate(db: Session, ctx: ProjectContext, user: User, task_id: int, formats: list[str] | None) -> list[AiDeliverable]:
+    """한 번에 끝까지 (스크립트·테스트용). 화면은 start → 뒤에서 run."""
+    job = start(db, ctx, user, task_id, formats)
+    run(job)
+    db.expire_all()
+    return [db.get(AiDeliverable, i) for i in job.row_ids]
+
+
+def _running(db: Session, task_id: int) -> list[AiDeliverable]:
+    """지금 만드는 중인 것 (너무 오래된 건 멈춘 것으로 보고 뺌)."""
+    rows = db.scalars(select(AiDeliverable).where(AiDeliverable.task_id == task_id, AiDeliverable.status == "RUNNING"))
+    return [r for r in rows if now_utc() - r.created_at < RUNNING_STALE]
+
+
+def progress(db: Session, task_id: int) -> dict:
+    """화면: '보고서 만드는 중 · 약 25초' / 마지막 시도가 실패했으면 알림. 화면은 running이 빌 때까지 몇 초마다 GET."""
+    from app.models.ai_call import AiCall
+
+    recent = select(AiCall.duration_ms).where(AiCall.feature == "OUTPUT", AiCall.status == "OK") \
+        .order_by(AiCall.id.desc()).limit(20).subquery()
+    avg = db.scalar(select(func.avg(recent.c.duration_ms)))
+    per = round(float(avg) / 1000) if avg else DEFAULT_SECONDS
+    running = sorted(_running(db, task_id), key=lambda r: r.id)
+    failed = []
+    for fmt in ("REPORT", "PPT"):
+        last = db.scalar(select(AiDeliverable).where(AiDeliverable.task_id == task_id, AiDeliverable.format == fmt)
+                         .order_by(AiDeliverable.version.desc()).limit(1))
+        if last is None:
+            continue
+        stale = last.status == "RUNNING" and now_utc() - last.created_at >= RUNNING_STALE
+        if last.status == "FAILED" or stale:
+            failed.append({"format": FORMAT_NAME[fmt], "version": last.version,
+                           "message": "AI 팀원이 이번에는 만들지 못했어요. 다시 눌러 주세요."})
+    return {
+        "running": [{"format": FORMAT_NAME[r.format], "version": r.version, "started_at": r.created_at,
+                     "expected_seconds": per * (i + 1)} for i, r in enumerate(running)],
+        "failed": failed,
+    }
 
 
 def latest(db: Session, ctx: ProjectContext, task_id: int) -> tuple[Task, dict[str, AiDeliverable], int]:

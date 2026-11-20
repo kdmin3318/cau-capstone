@@ -70,7 +70,8 @@ def chat(db: Session, since) -> dict:
 
 
 def deliverables(db: Session, since) -> dict:
-    rows = list(db.scalars(select(AiDeliverable).where(AiDeliverable.created_at >= since)))
+    rows = list(db.scalars(select(AiDeliverable).where(AiDeliverable.created_at >= since,
+                                                       AiDeliverable.status != "RUNNING")))  # 만드는 중은 빼고
     ok = [r for r in rows if r.status == "DONE"]
     parts = cited = used = picked = 0
     for r in ok:

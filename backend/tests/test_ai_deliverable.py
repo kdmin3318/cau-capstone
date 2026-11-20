@@ -46,6 +46,14 @@ def work(client, project, people):
     return a, b
 
 
+def _make(client, project, task_id, who, body=None):
+    """[만들기] 누르고 (응답은 바로, 11/20부터 뒤에서 만듦) 끝난 뒤 상태 보기. TestClient는 응답 뒤 할 일을 마치고 돌아옴."""
+    url = f"{_base(project)}/{task_id}/ai-deliverable"
+    res = client.post(url, json=body or {}, headers=who.headers)
+    assert res.status_code == 200, res.text
+    return client.get(url, headers=who.headers).json()
+
+
 def _ai_task(client, project, who, sources, formats=("보고서", "PPT")):
     return client.post(_base(project), json={
         "title": "중간 발표 자료", "due_date": _d(5), "assignee_ids": [],
@@ -92,7 +100,7 @@ def test_generate_both_formats_and_download(client, project, people, work, ai, _
     t = _ai_task(client, project, lead, [{"kind": "TASK", "id": a["id"]}, {"kind": "TASK", "id": b["id"]},
                                          {"kind": "FILE", "id": f["id"]}]).json()
     fake = ai(Rec())
-    out = client.post(f"{_base(project)}/{t['id']}/ai-deliverable", json={}, headers=s.headers).json()
+    out = _make(client, project, t["id"], s)
     _system, prompt = fake.prompts[0]
     assert "[S1] 작업: 경쟁 서비스 조사" in prompt and "[S3] 파일: 인터뷰.pdf" in prompt
     assert "설문 결과 정리" not in prompt and "서연" not in prompt and "010-1234-5678" not in prompt  # 동의·이름·전화 가림
@@ -112,7 +120,7 @@ def test_generate_both_formats_and_download(client, project, people, work, ai, _
     assert len(prs.slides) == 1 + 2 and "출처: 경쟁 서비스 조사" in prs.slides[1].notes_slide.notes_text_frame.text
 
     # 다시 만들면 v2, PPT만
-    again = client.post(f"{_base(project)}/{t['id']}/ai-deliverable", json={"formats": ["PPT"]}, headers=s.headers).json()
+    again = _make(client, project, t["id"], s, {"formats": ["PPT"]})
     assert {d["format"]: d["version"] for d in again["latest"]} == {"보고서": 1, "PPT": 2} and again["attempts"] == 3
 
     # 완료: 조장·맡긴 사람만
@@ -160,8 +168,10 @@ def test_errors(client, project, people, work, ai):
     _consent(client, people["hyunwoo"])
     ai(Bad())
     res = client.post(url, json={}, headers=s.headers)
-    assert res.status_code == 502 and res.json()["code"] == "AI_FAILED"
-    assert client.get(url, headers=s.headers).json()["attempts"] == 2 and client.get(url, headers=s.headers).json()["latest"] == []
+    assert res.status_code == 200 and [r["format"] for r in res.json()["running"]] == ["보고서", "PPT"]  # 바로 응답
+    st = client.get(url, headers=s.headers).json()  # 뒤에서 실패
+    assert st["attempts"] == 2 and st["latest"] == [] and st["running"] == []
+    assert [f["format"] for f in st["failed"]] == ["보고서", "PPT"]
 
 
 def test_ai_metrics_from_real_records(client, project, people, work, ai, db):
@@ -203,7 +213,7 @@ def test_long_source_not_cut_at_4000(client, project, people, work, ai):
     client.put(f"{_base(project)}/{a['id']}/page", json={"content": long_body}, headers=s.headers)
     t = _ai_task(client, project, lead, [{"kind": "TASK", "id": a["id"]}], formats=["보고서"]).json()
     fake = ai(Rec())
-    out = client.post(f"{_base(project)}/{t['id']}/ai-deliverable", json={}, headers=s.headers).json()
+    out = _make(client, project, t["id"], s)
     sent = fake.prompts[0][1]
     assert "앞부분 결론" in sent and "1199 조사 줄" in sent  # 예전엔 4,000자에서 끊겼음
     assert out["latest"][0]["skipped"] == [] and out["usage"]["limit_tokens"] > 0
@@ -218,7 +228,7 @@ def test_too_long_sources_are_trimmed_and_told(client, project, people, work, ai
                headers=s.headers)
     t = _ai_task(client, project, lead, [{"kind": "TASK", "id": a["id"]}], formats=["PPT"]).json()
     fake = ai(Rec())
-    out = client.post(f"{_base(project)}/{t['id']}/ai-deliverable", json={}, headers=s.headers).json()
+    out = _make(client, project, t["id"], s)
     [sk] = out["latest"][0]["skipped"]
     assert sk["reason"] == "TRIMMED" and sk["sent_chars"] <= 1000 < sk["total_chars"]
     assert "자료가 길어서 앞" in fake.prompts[0][1]
@@ -243,3 +253,50 @@ def test_daily_token_limit_stops_before_calling_ai(client, project, people, work
     assert res.status_code == 429 and res.json()["code"] == "AI_OUTPUT_DAILY_LIMIT" and fake.prompts == []
     monkeypatch.setattr(settings, "AI_TEAM_DAILY_TOKENS", 200_000)  # 한도를 올리면 다시 됨
     assert client.post(url, json={}, headers=s.headers).status_code == 200
+
+
+
+# ---------- 11/20 동민 #46: 뒤에서 만들기 ----------
+
+def test_make_returns_at_once_and_blocks_double_click(client, project, people, work, ai, db, monkeypatch):
+    lead, s = people["minjun"], people["seoyeon"]
+    a, _ = work
+    _consent(client, lead, s)
+    t = _ai_task(client, project, lead, [{"kind": "TASK", "id": a["id"]}]).json()
+    url = f"{_base(project)}/{t['id']}/ai-deliverable"
+    jobs = []
+    monkeypatch.setattr(ai_deliverable, "run", lambda job, **_: jobs.append(job))  # 뒤에서 할 일을 잠시 멈춤
+    fake = ai(Rec())
+    res = client.post(url, json={}, headers=s.headers).json()
+    assert [r["format"] for r in res["running"]] == ["보고서", "PPT"] and res["running"][0]["expected_seconds"] > 0
+    assert fake.prompts == [] and res["latest"] == []  # 아직 AI 안 부름
+    again = client.post(url, json={}, headers=lead.headers)
+    assert again.status_code == 409 and again.json()["code"] == "AI_OUTPUT_RUNNING"
+    # 뒤에서 하나씩 끝남
+    monkeypatch.undo()
+    ai(fake)
+    ai_deliverable.run(jobs[0])
+    st = client.get(url, headers=s.headers).json()
+    assert st["running"] == [] and [d["format"] for d in st["latest"]] == ["보고서", "PPT"] and st["status"] == "DRAFTING"
+
+
+def test_stuck_running_counts_as_failed(client, project, people, work, ai, db, monkeypatch):
+    from datetime import timedelta
+
+    from app.core.time import now_utc
+    from app.models import AiDeliverable
+
+    lead, s = people["minjun"], people["seoyeon"]
+    a, _ = work
+    _consent(client, lead, s)
+    t = _ai_task(client, project, lead, [{"kind": "TASK", "id": a["id"]}], formats=["PPT"]).json()
+    monkeypatch.setattr(ai_deliverable, "run", lambda job, **_: None)  # 서버가 멈춘 셈
+    ai(Rec())
+    client.post(f"{_base(project)}/{t['id']}/ai-deliverable", json={}, headers=s.headers)
+    db.expire_all()
+    for r in db.query(AiDeliverable).all():
+        r.created_at = now_utc() - timedelta(minutes=10)
+    db.commit()
+    st = client.get(f"{_base(project)}/{t['id']}/ai-deliverable", headers=s.headers).json()
+    assert st["running"] == [] and st["failed"][0]["format"] == "PPT"
+    assert client.post(f"{_base(project)}/{t['id']}/ai-deliverable", json={}, headers=s.headers).status_code == 200
