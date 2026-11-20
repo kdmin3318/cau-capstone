@@ -2,7 +2,7 @@
 
 서비스와 똑같은 프롬프트·스키마·적용 함수(memory.apply_edits)를 그대로 써서, 정답(cases.json)과 비교해요.
 - records: 새 기록을 읽고 기억 고치기 ('지금 반영')
-- chat: 채팅 중 기억에 적을지 판단 (assistant 프롬프트의 memory 칸)
+- chat: 채팅 중 기억에 적을지 판단 (assistant 프롬프트의 memory 칸). previous로 앞 대화를 줄 수 있음 ('ㅇㅋ 반영하자')
 
     python -m evals.memory.run_memory              # .env의 AI (gemini)로
     python -m evals.memory.run_memory --fake       # 가짜 AI로 채점기만 확인
@@ -99,7 +99,9 @@ def run_chat(case: dict, client, today: str, members: list[str]) -> tuple[str, d
     d = date.fromisoformat(today)
     team = "\n".join([f"오늘: {today} ({'월화수목금토일'[d.weekday()]})", "팀원: " + ", ".join(members),
                       f"[M] 팀 메모\n{case['memory']}"])
-    prompt = f"<team>\n{team}\n</team>\n\n<question>{case['question']}</question>"
+    past = assistant.format_previous([(t["q"], {"answer": t["a"], "memory_update": {"lines": t.get("wrote", [])}})
+                                      for t in case.get("previous", [])])
+    prompt = assistant.compose_user_prompt(team, past, case["question"])
     reply = client.chat_json(assistant.SYSTEM_PROMPT, prompt, schema=assistant.RESPONSE_SCHEMA)
     data = reply.data if isinstance(reply.data, dict) else {}
     edits = [e for e in (data.get("memory") or []) if isinstance(e, dict) and e.get("op") in ("add", "replace")]

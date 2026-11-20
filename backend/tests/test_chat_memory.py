@@ -123,3 +123,28 @@ def test_more_history_and_clean_quote(client, project, people, ai, db):  # noqa:
 def test_write_from_chat_ignores_empty(db, project):
     assert memory.write_from_chat(db, project["id"], 1, [], by=1) is None
     assert memory.write_from_chat(db, project["id"], 1, [{"op": "remove", "old": "x"}], by=1) is None
+
+
+def test_previous_shows_what_was_written(client, project, people, ai):  # noqa: F811
+    """11/20 동민 #44: 'ㅇㅋ 그렇게 반영하자'가 앞 대화를 보고 적을 수 있게, 앞에서 기억에 적은 줄도 같이 보냄."""
+    s = people["seoyeon"]
+    _consent(client, s)
+    fake = ai(Recorder(reply={"answer": "12/4로 당기면 조사 기간이 줄어요.", "memory": []}))
+    _ask(client, project, s, "중간 점검 12/4로 당기는 거 어때?")
+    fake.reply = {"answer": "12/4로 기억해 둘게요.",
+                  "memory": [{"op": "add", "section": "일정", "text": "12/4 중간 점검", "old": ""}]}
+    _ask(client, project, s, "ㅇㅋ 그렇게 반영하자")
+    _ask(client, project, s, "고마워")
+    prompt = fake.prompts[-1]
+    prev = prompt.split("<previous>")[1].split("</previous>")[0]
+    assert "질문: 중간 점검 12/4로 당기는 거 어때?" in prev and "질문: ㅇㅋ 그렇게 반영하자" in prev
+    assert prev.count("기억에 적음: 12/4 중간 점검") == 1
+    assert prev.index("당기는 거") < prev.index("ㅇㅋ")  # 오래된 것부터
+
+
+def test_format_previous_skips_undone():
+    turns = [("q1", {"answer": "a1", "memory_update": {"lines": ["x"], "undone": True}}),
+             ("q2", {"answer": "a2", "memory_update": {"lines": [], "replaced": [{"text": "y", "old": "z"}]}})]
+    out = assistant.format_previous(turns)
+    assert "기억에 적음: x" not in out and "기억에 적음: y" in out
+    assert "ㅇㅋ" in assistant.SYSTEM_PROMPT and assistant.PROMPT_VERSION == "v3"
