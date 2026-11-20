@@ -40,8 +40,8 @@ CHECK_MARK = "(확인 필요) "
 MAX_EDITS = 10
 MAX_REMOVES = 3
 LINE_MAX = 200
-RECORD_EXCERPT = 3_000
-RECORDS_BUDGET = 16_000
+RECORDS_BUDGET = 16_000  # 한 번 보내는 기록 글자 수. 이보다 짧은 기록은 통째로 (11/20 동민 #41: 예전 3,000자 자르기 없앰)
+CHUNK_OVERLAP = 200  # 긴 기록을 나눌 때 앞 조각 끝을 조금 겹쳐서 문장이 끊겨도 이어지게
 KIND_KO = {"FEEDBACK": "피드백", "MEETING": "회의록", "CHAT": "카톡 대화", "DECISION": "결정", "MATERIAL": "자료"}
 
 
@@ -354,11 +354,15 @@ def requeue_after_consent(db: Session, user_id: int) -> None:
             m.records_changed_at = now_utc()
 
 
-def _build_prompt(db: Session, m: TeamMemory) -> tuple[str | None, list[int], dict[str, str], datetime | None]:
-    """(보낼 글, 읽은 기록 id, 팀원N → 실제 이름, 남은 기록이 있으면 이번에 본 마지막 기록 시각).
+def _build_prompt(db: Session, m: TeamMemory) -> tuple[str | None, list[int], dict[str, str], datetime | None, dict | None]:
+    """(보낼 글, 읽은 기록 id, 팀원N → 실제 이름, 남은 기록이 있으면 이번에 본 마지막 기록 시각, 다음 읽을 위치).
 
     안 읽은 기록을 **오래된 것부터** 나눠 읽음 (한 번에 20개·16,000자까지). 다 못 읽었으면 마지막 시각을 돌려줘서
-    거기까지만 반영 완료로 두고, 남은 기록은 이어서 읽음 (인준 #32 리뷰). 보낼 기록이 없으면 글은 None."""
+    거기까지만 반영 완료로 두고, 남은 기록은 이어서 읽음 (인준 #32 리뷰). 보낼 기록이 없으면 글은 None.
+
+    기록 하나는 자르지 않고 통째로 보냄. 16,000자보다 긴 기록(카톡 가져오기는 20,000자까지)만 앞에서부터 나눠서,
+    이번엔 앞 조각을 보내고 다음 위치(cursor)를 돌려줌 → 다음 묶음이 거기서 이어 읽음 (11/20 동민 #41).
+    cursor는 AI가 성공한 뒤에만 저장 (실패하면 같은 조각을 다시 읽게)."""
     members = _members(db, m.team_id)
     alias = {u.id: f"팀원{i}" for i, u in enumerate(members, 1)}
     consented = {u.id for u in members if u.llm_consent_at is not None}
@@ -372,15 +376,38 @@ def _build_prompt(db: Session, m: TeamMemory) -> tuple[str | None, list[int], di
 
     rows = list(db.scalars(_unread_stmt(m).order_by(TeamRecord.updated_at, TeamRecord.id).limit(BATCH + 1)))
     skipped = set(m.ai_skipped or [])
+    cursor = m.ai_cursor or None
     parts: list[str] = []
     used: list[int] = []
     budget = RECORDS_BUDGET
     last_seen: datetime | None = None
+    next_cursor: dict | None = None
+    stopped_at: datetime | None = None  # 다 못 읽고 멈춘 기록의 시각 (처음 반영인데 첫 기록에서 멈춘 경우용)
     more = len(rows) > BATCH
     for r in rows[:BATCH]:  # 오래된 것부터 (나중 기록이 앞 기록을 고칠 수 있게)
         if r.created_by in consented and r.last_edited_by in consented:
-            part = record_part(r.id, r.kind, r.occurred_on, r.source, r.title, r.body, scrub)
+            text = scrub(r.body.strip())
+            offset = 0
+            if cursor and cursor.get("id") == r.id and cursor.get("updated_at") == r.updated_at.isoformat():
+                offset = min(int(cursor.get("offset") or 0), len(text))  # 고쳐진 기록이면 처음부터
+            part = record_part(r.id, r.kind, r.occurred_on, r.source, r.title, text[offset:], lambda x: x,
+                               scrub_meta=scrub, start=offset, total=len(text))
             if len(part) > budget:
+                stopped_at = r.updated_at
+                if parts:  # 다음 묶음에서 맨 앞으로 통째로 (또는 나눠서)
+                    more = True
+                    break
+                # 이번 묶음을 혼자 써도 넘침 → 앞 조각만 보내고 이어 읽을 위치를 남김
+                head = record_part(r.id, r.kind, r.occurred_on, r.source, r.title, "", lambda x: x,
+                                   scrub_meta=scrub, start=offset, total=len(text), partial=True)
+                room = budget - len(head)
+                cut = text.rfind("\n", offset + room // 2, offset + room)
+                end = cut if cut > offset else offset + room
+                parts.append(head + text[offset:end])
+                used.append(r.id)
+                skipped.discard(r.id)
+                next_cursor = {"id": r.id, "offset": max(offset + 1, end - CHUNK_OVERLAP),
+                               "updated_at": r.updated_at.isoformat()}
                 more = True
                 break
             budget -= len(part)
@@ -393,20 +420,26 @@ def _build_prompt(db: Session, m: TeamMemory) -> tuple[str | None, list[int], di
             last_seen = r.updated_at  # 다시 읽는 옛 기록 때문에 '어디까지 읽었나'가 뒤로 가지 않게
     if sorted(skipped) != sorted(m.ai_skipped or []):
         m.ai_skipped = sorted(skipped)
-    upto = (last_seen or m.ai_synced_at) if more else None
+    upto = (last_seen or m.ai_synced_at or (stopped_at - timedelta(microseconds=1) if stopped_at else None)) if more else None
     if not parts:
-        return None, [], {}, upto
+        return None, [], {}, upto, None
     prompt = compose_prompt([alias[u.id] for u in members], scrub(m.body), parts)
-    return prompt, used, {a: n for n, a in names}, upto
+    return prompt, used, {a: n for n, a in names}, upto, next_cursor
 
 
-def record_part(rid: int, kind: str, occurred_on, source: str | None, title: str, body: str, scrub) -> str:
-    """기록 한 건을 AI에 보낼 글로. 평가(evals/memory)도 이 함수를 그대로 씀."""
-    text = scrub(body.strip())
-    if len(text) > RECORD_EXCERPT:
-        text = text[-RECORD_EXCERPT:]  # 긴 대화는 최근 쪽
-    who = f" · {scrub(source)}" if source else ""
-    return f"[기록 R{rid}] {KIND_KO.get(kind, kind)} · {occurred_on.month}/{occurred_on.day}{who} · '{scrub(title)}'\n{text}"
+def record_part(rid: int, kind: str, occurred_on, source: str | None, title: str, body: str, scrub, *,
+                scrub_meta=None, start: int = 0, total: int | None = None, partial: bool = False) -> str:
+    """기록 한 건(또는 긴 기록의 한 조각)을 AI에 보낼 글로. 평가(evals/memory)도 이 함수를 그대로 씀.
+    자르지 않음: 길이 조절은 _build_prompt가 묶음 단위로 (11/20 동민 #41)."""
+    meta = scrub_meta or scrub
+    text = scrub(body.strip()) if body else ""
+    who = f" · {meta(source)}" if source else ""
+    where = ""
+    if partial or start:
+        total = total or len(text)
+        where = (f" · 긴 기록({total:,}자) {start + 1:,}자째부터 일부, 뒤는 다음에 이어서 읽어요" if partial
+                 else f" · 긴 기록({total:,}자) {start + 1:,}자째부터 끝까지 (앞부분은 앞에서 읽었어요)")
+    return f"[기록 R{rid}] {KIND_KO.get(kind, kind)} · {occurred_on.month}/{occurred_on.day}{who} · '{meta(title)}'{where}\n{text}"
 
 
 def compose_prompt(aliases: list[str], memo_body: str, parts: list[str]) -> str:
@@ -428,7 +461,7 @@ def sync_team(team_id: int, now: datetime, session_factory=SessionLocal, *, user
     with session_factory() as db:
         m = get_or_create(db, team_id)
         seen = m.records_changed_at
-        prompt, used, back, upto = _build_prompt(db, m)
+        prompt, used, back, upto, next_cursor = _build_prompt(db, m)
         if prompt is None:  # 보낼 수 있는 기록이 없음 (동의 안 한 사람 기록만)
             m.ai_synced_at = upto or seen
             db.commit()
@@ -447,6 +480,7 @@ def sync_team(team_id: int, now: datetime, session_factory=SessionLocal, *, user
             summary = _restore(str(data.get("summary") or "").strip(), back)[:200] or _diff_summary(m.body, new_body)
             _bump(db, m, new_body, source="AI", by=None, summary=summary, record_ids=used, ai_lines=ai_lines)
         m.ai_synced_at = upto or seen  # 남은 기록이 있으면 거기까지만 → ai_pending 유지
+        m.ai_cursor = next_cursor  # 긴 기록을 나눠 읽는 중이면 다음 위치, 다 읽었으면 비움 (AI 성공 뒤에만)
         db.commit()
         return changed
 
