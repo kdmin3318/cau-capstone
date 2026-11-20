@@ -569,7 +569,7 @@ AI 팀원 기억(4-5)를 근거로 답하면 `sources`에 `{type: "MEMORY", labe
 → `{undone_lines, memory_version}`. 더한 줄은 빼고, 바꾼 줄은 원래 글로 (출처도 원래대로). **그사이 팀원이 고친 줄은 그대로** 둬요 (사람이 고친 게 이김). 버전 기록에 `REVERT`. 팀원 누구나.
 404 `MEMORY_UPDATE_NOT_FOUND` (그 대화에서 적은 게 없음) · 409 `MEMORY_UNDO_NOTHING` (이미 되돌렸거나 사람이 다 고침)
 
-에러: 403 `ASSISTANT_CONSENT_REQUIRED`, 429 `ASSISTANT_DAILY_LIMIT`(한 사람·한 프로젝트 하루 30번, `ASSISTANT_DAILY_LIMIT`), 502 `ASSISTANT_FAILED`(AI 호출 실패, 횟수 안 깎임), 503 `ASSISTANT_AI_OFF`, 422(빈 질문)
+에러: 403 `ASSISTANT_CONSENT_REQUIRED`, 429 `ASSISTANT_DAILY_LIMIT`(팀 하루 AI 사용량을 다 씀, 4-10), 502 `ASSISTANT_FAILED`(AI 호출 실패, 횟수 안 깎임), 503 `ASSISTANT_AI_OFF`, 422(빈 질문)
 
 ### GET `/api/projects/{id}/assistant/messages?limit=20` — 내 대화 기록
 오래된 것부터 (창을 다시 열 때 그대로 그리기). 내 질문만 보여요.
@@ -623,7 +623,7 @@ AI 팀원 기억(4-5)를 근거로 답하면 `sources`에 `{type: "MEMORY", labe
 | 오류 | 언제 |
 |---|---|
 | 403 `CRITERIA_CONSENT_REQUIRED` | 외부 AI 전송 동의 전 (`PUT /api/users/me/llm-consent`) |
-| 429 `CRITERIA_DAILY_LIMIT` | 하루 50번 (사람·프로젝트마다, `CRITERIA_DAILY_LIMIT`). **질문 횟수(30번)와 따로** 셈 |
+| 429 `CRITERIA_DAILY_LIMIT` | 팀 하루 AI 사용량을 다 씀 (4-10, 11/20부터 횟수 대신) |
 | 502 `CRITERIA_AI_FAILED` | AI가 답하지 못함. 횟수 안 깎임 |
 | 503 `CRITERIA_AI_OFF` | 서버에 AI 설정이 없음 |
 
@@ -768,7 +768,7 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
 - `tasks`가 빈 단계 = 큰 단계 (구체적인 작업은 나중에). 담당자는 비어 있음 → 화면에서 사람이 고름
 - 서버가 직접 맞추는 것: 날짜를 오늘~`final_due` 안으로, 단계 이름이 안 맞는 작업은 시작일로 단계를 찾음, AI가 단계를 안 주면 "첫 작업" 단계 하나, daily면 시작이 2주 뒤인 작업 빼기, 이미 있는 작업과 같은 제목·중복 빼기, 개수 넘으면 빼기 (모두 `dropped`로 셈), 조건은 작업당 5개·200자
 - AI에 보내는 것: 오늘·최종 마감·남은 날, 프로젝트 이름·소개, 결과물, 팀원 수, 방식, 입력 칸, 이미 있는 작업 제목·마감 (30개). 이름은 팀원N, 이메일·전화·학번 가림
-- 하루 횟수는 'AI 팀원에게 받기'(4-3)와 **같이** 셈 (`CRITERIA_DAILY_LIMIT`, 기본 50)
+- 하루 사용량은 팀 공용 (4-10). 다 쓰면 429 `PLAN_DAILY_LIMIT`
 
 | 오류 | |
 |---|---|
@@ -882,7 +882,8 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
 - 화면: `before` → `after`로 '전 → 후' (바뀌는 칸만 `after`에). 단계(`target: "phase"`)는 `due_date`가 끝나는 날
 - 서버가 맞추는 것: 없는 작업·단계 번호, 끝난 작업(완료·제출됨) 바꾸기, 바뀌는 게 없는 변경은 버림. 날짜는 오늘 뒤로. 12개까지
 - 초안은 `kind: "REVISION"`으로 저장 (`GET /plan/drafts/current?kind=REVISION`, `PUT /plan/drafts/{id}`로 고친 것 저장)
-- AI에 보내는 것: 단계·작업(이름·담당·상태·기간·단계·조건, 60개), AI 팀원 기억, 고른 대화, 요청 (이름은 팀원N). 하루 횟수는 계획 받기와 같이 셈
+- AI에 보내는 것: 단계·작업(이름·담당·상태·기간·단계·조건, 60개), AI 팀원 기억, 고른 대화, 요청 (이름은 팀원N). 하루 사용량은 팀 공용 (4-10)
+- **먼저 기억 정리 (11/20 동민 #45)**: 수정안을 만들기 전에 안 읽은 기록과 **기억에 안 들어간 채팅**(대화 중 이미 적은 건 빼고, 최근 14일·30개)을 AI 팀원 기억에 먼저 반영하고, 그 기억으로 계획을 고쳐요. 채팅에서는 '정했다'고 말한 것만 넣어요 (질문·제안만 있는 대화는 안 넣음). 응답 `memory_refresh: {records, chats, changed, failed}` → `changed`면 'AI 팀원 기억을 먼저 정리했어요' 안내. 실패해도 지금 기억으로 이어서 만들어요 (`failed: true`). [AI로 작업 쪼개기]도 같음
 
 ### 반영 `POST /projects/{id}/plan/revise/apply` · 한 번에
 ```json
@@ -920,12 +921,18 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
   - 11/20: 자료 하나를 4,000자에서 자르던 것을 없앴어요. **전체 60,000자 안이면 다 통째로**, 넘으면 짧은 자료는 통째로 두고 긴 자료끼리 남은 양을 똑같이 나눠요 (앞부분부터, 줄바꿈에서 끊음)
 - **담당자 모두가 동의한 작업, 동의한 사람이 올린 파일만** 보내요. 나머지는 `skipped`에 `reason: NO_CONSENT · DELETED`
   - 길어서 앞부분만 보낸 자료도 `skipped`에 `{reason: "TRIMMED", sent_chars, total_chars}` → 화면 '자료가 길어서 앞 n자만 읽었어요'
-- **하루 한도 (11/20)**: 팀마다 하루(한국 시간) AI에 보내는 입력 토큰 `AI_OUTPUT_DAILY_TOKENS`(기본 40만, 꽉 찬 결과물 약 10번). 넘을 것 같으면 AI를 부르기 전에 429 `AI_OUTPUT_DAILY_LIMIT`
-- 오류: 403 `AI_CONSENT_REQUIRED`(누른 사람 미동의) · 400 `NOT_AI_TASK` · `AI_NO_SOURCES`(보낼 수 있는 자료가 없음) · 429 `AI_OUTPUT_DAILY_LIMIT` · 502 `AI_FAILED` · 503 `AI_OFF`
+- **하루 사용량**: 팀 공용 AI 사용량(4-10)을 씀. 보낼 글 길이로 어림해서 넘을 것 같으면 AI를 부르기 전에 429 `AI_OUTPUT_DAILY_LIMIT`
+- **뒤에서 만들기 (11/20 동민)**: 확인(동의·자료·사용량)만 하고 **바로 응답**해요. 응답의 `running`에 만드는 중인 형식이 있고, AI는 뒤에서 형식마다 하나씩 불러서 끝날 때마다 저장해요 (보고서가 먼저 끝나면 먼저 보임)
+  - 화면: `running`이 빌 때까지 2~3초마다 GET. 그동안 다른 화면을 써도 돼요. `expected_seconds`(최근 평균)로 진행 막대
+  - 만드는 중에 또 누르면 409 `AI_OUTPUT_RUNNING`. 4분 넘게 안 끝나면 멈춘 것으로 보고 `failed`에 넣고 다시 만들 수 있어요
+  - AI가 실패해도 POST는 200이에요 (이미 응답함). 실패는 GET의 `failed: [{format, version, message}]`로
+- 오류: 403 `AI_CONSENT_REQUIRED`(누른 사람 미동의) · 400 `NOT_AI_TASK` · `AI_NO_SOURCES`(보낼 수 있는 자료가 없음) · 409 `AI_OUTPUT_RUNNING` · 429 `AI_OUTPUT_DAILY_LIMIT` · 503 `AI_OFF`
 
 ### 보기 `GET /projects/{id}/tasks/{task_id}/ai-deliverable`
 ```json
-{"task_id": 31, "status": "DRAFTING", "attempts": 3, "usage": {"used_tokens": 82000, "limit_tokens": 400000, "remaining_runs": 7},
+{"task_id": 31, "status": "DRAFTING", "attempts": 3,
+ "usage": {"used_tokens": 82000, "limit_tokens": 1000000, "percent": 8, "by_feature": {"ASK": 12000, "OUTPUT": 70000}},
+ "running": [{"format": "PPT", "version": 3, "started_at": "…", "expected_seconds": 25}], "failed": [],
  "assignment": {"formats": ["보고서", "PPT"], "sources": [{"kind": "TASK", "id": 12, "title": "경쟁 서비스 조사", "confirmed": true, "owner": "서연"}]},
  "latest": [
    {"id": 5, "format": "보고서", "version": 1,
@@ -943,6 +950,19 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
 
 ### 완료 `POST .../ai-deliverable/accept`
 팀원이 확인하고 다듬은 뒤. **조장이나 맡긴 사람만** (403). 결과물이 없으면 400 `AI_NOT_MADE`. 작업이 `COMPLETED` → 진행률에 들어감
+
+## 4-10. 팀 하루 AI 사용량 (11/20 동민)
+기능마다 횟수(채팅 30번·조건 추천 50번)를 세던 것을 없애고, **모든 AI 기능을 통틀어 팀 하루(한국 시간) 토큰 하나**로 바꿨어요. 채팅처럼 토큰을 조금 쓰는 기능은 그만큼 많이 쓸 수 있어요.
+
+`GET /projects/{id}/ai-usage` · 팀원 누구나
+```json
+{"used_tokens": 350000, "limit_tokens": 1000000, "percent": 35, "by_feature": {"ASK": 40000, "PLAN": 10000, "OUTPUT": 300000}}
+```
+- 세는 것: 채팅(ASK)·첫 계획(PLAN)·작업 쪼개기(SPLIT)·계획 수정(REVISE)·조건 추천(CRITERIA)·기억 반영(MEMORY)·결과물(OUTPUT)의 입력+출력 토큰 (`ai_calls`)
+- **마감 판정·미리 확인은 안 세고 안 막아요** (서비스 핵심. 작업마다 하루 10번은 그대로)
+- 한도 `AI_TEAM_DAILY_TOKENS`(기본 100만). 다 쓰면 각 기능이 원래 코드로 429 (`ASSISTANT_DAILY_LIMIT` · `CRITERIA_DAILY_LIMIT` · `PLAN_DAILY_LIMIT` · `AI_OUTPUT_DAILY_LIMIT`), 메시지는 "오늘 팀이 쓸 수 있는 AI 사용량을 다 썼어요."
+- 화면: 횟수 대신 **사용량 막대**("오늘 팀 AI 사용량 35%"). 채팅·조건 추천·계획 응답에도 `ai_usage`가 같은 모양으로 와요
+- 예전 `remaining_today`(남은 횟수)는 화면을 바꿀 때까지 남겨 둠: 남은 토큰 ÷ 그 기능 최근 평균으로 어림한 값
 
 ## 5. 아직 정하지 않은 것 (기본값으로 구현해 둠)
 
