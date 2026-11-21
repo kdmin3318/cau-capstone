@@ -60,9 +60,14 @@ def _lines(body: str) -> list[tuple[str, str]]:
     return out
 
 
+def _has(text: str, word: str) -> bool:
+    """'차별|차이'처럼 |로 비슷한 말을 같이 적으면 하나만 있어도 맞음 (11/22: '차이점'을 틀렸다고 본 M02)."""
+    return any(w in text for w in word.split("|"))
+
+
 def _find(lines, words, section=None):
     for sec, text in lines:
-        if all(w in text for w in words) and (not section or sec == section):
+        if all(_has(text, w) for w in words) and (not section or sec == section):
             return text
     return None
 
@@ -79,7 +84,7 @@ def score_case(case: dict, before: str, after: str, ai_lines: dict) -> dict:
             if m.get("from"):
                 src_total += 1
                 src_ok += set(m["from"]) <= set(ai_lines.get(text, []))
-    bad = [t for _, t in new if any(all(w in t for w in ws) for ws in case.get("must_not", []))]
+    bad = [t for _, t in new if any(all(_has(t, w) for w in ws) for ws in case.get("must_not", []))]
     for words, limit in case.get("max_count", []):
         if sum(words in t for _, t in lines) > limit:
             bad.append(f"'{words}' {limit}줄 넘음")
