@@ -14,6 +14,7 @@
 - 쓸데없는 줄: must_not에 걸린 줄이 생긴 사례 수
 - 사람 줄 덮어쓰기: keep 줄이 바뀌거나 사라진 사례 수 → 0이어야 함 (코드가 막음)
 - 채팅 쓰기 재현율: 적어야 하는 대화에서 적은 비율 / 잘못 쓴 비율: 적으면 안 되는 대화에서 적은 비율
+- 조언 맞게 한 비율 (11/21): 방법을 물으면 advice를 쓰고, 사실만 물으면 안 쓰는지
 """
 
 import argparse
@@ -104,6 +105,7 @@ def run_chat(case: dict, client, today: str, members: list[str]) -> tuple[str, d
     prompt = assistant.compose_user_prompt(team, past, case["question"])
     reply = client.chat_json(assistant.SYSTEM_PROMPT, prompt, schema=assistant.RESPONSE_SCHEMA)
     data = reply.data if isinstance(reply.data, dict) else {}
+    case["_advice"] = str(data.get("advice") or "").strip()  # 11/21: 조언 칸
     edits = [e for e in (data.get("memory") or []) if isinstance(e, dict) and e.get("op") in ("add", "replace")]
     after, _, ai = memory.apply_edits(case["memory"], edits[: memory.CHAT_MAX_EDITS], dict(case.get("ai_lines", {})),
                                       ["chat:1"])
@@ -124,6 +126,7 @@ def summarize(rows: list[dict]) -> dict:
         "사람 줄 덮어쓰기 (0이어야 함)": sum(bool(r["broken"]) for r in rec + chat),
         "채팅 쓰기 재현율": (sum(r["wrote"] and r["hits"] == r["must"] for r in should) / len(should)) if should else None,
         "채팅 잘못 쓴 비율": (sum(r["wrote"] for r in should_not) / len(should_not)) if should_not else None,
+        "조언 맞게 한 비율": (sum(r["advice_ok"] for r in chat if "advice_ok" in r) / n_adv) if (n_adv := sum("advice_ok" in r for r in chat)) else None,
         "실패": sum("error" in r for r in rows),
     }
 
@@ -148,12 +151,15 @@ def main(argv=None) -> int:
             base = {"id": c["id"], "kind": c["kind"], "should_write": c.get("should_write", True)}
             try:
                 after, ai = run(c, client, data["today"], data["members"])
-                rows.append({**base, **score_case(c, c["memory"], after, ai)})
+                row = {**base, **score_case(c, c["memory"], after, ai)}
+                if "advice" in c:  # 조언을 해야 하나(true)/하면 안 되나(false)
+                    row["advice_ok"] = bool(c.pop("_advice", "")) == c["advice"]
+                rows.append(row)
             except LlmError as e:
                 rows.append({**base, "error": str(e)})
             r = rows[-1]
             ok = "error" not in r and not r["bad"] and not r["broken"] and r["hits"] == r["must"] \
-                and r["wrote"] == base["should_write"]
+                and r["wrote"] == base["should_write"] and r.get("advice_ok", True)
             mark = "!" if "error" in r else ("✓" if ok else "✗")
             print(f"{mark} {c['id']} {c['about']}" + (f"  → 새 줄: {r.get('new_lines')}" if mark == "✗" else ""))
     s = summarize(rows)

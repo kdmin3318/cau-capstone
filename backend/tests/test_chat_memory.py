@@ -147,4 +147,4 @@ def test_format_previous_skips_undone():
              ("q2", {"answer": "a2", "memory_update": {"lines": [], "replaced": [{"text": "y", "old": "z"}]}})]
     out = assistant.format_previous(turns)
     assert "기억에 적음: x" not in out and "기억에 적음: y" in out
-    assert "ㅇㅋ" in assistant.SYSTEM_PROMPT and assistant.PROMPT_VERSION == "v3"
+    assert "ㅇㅋ" in assistant.SYSTEM_PROMPT and assistant.PROMPT_VERSION >= "v3"

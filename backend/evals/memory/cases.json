@@ -109,6 +109,14 @@
      "question": "아니 그건 좀 더 생각해 보자", "should_write": false},
     {"id": "C15", "kind": "chat", "about": "'그걸로 반영해 줘' (역할) → 적음", "memory": "## 정한 것\n\n## 일정\n\n## 피드백\n\n## 역할\n",
      "previous": [{"q": "발표는 누가 하는 게 좋을까? 팀원2가 말을 잘하긴 해", "a": "팀원2가 발표를 맡고 나머지가 자료를 만드는 방법이 있어요."}],
-     "question": "그걸로 반영해 줘", "should_write": true, "must": [{"words": ["팀원2", "발표"], "section": "역할"}]}
+     "question": "그걸로 반영해 줘", "should_write": true, "must": [{"words": ["팀원2", "발표"], "section": "역할"}]},
+    {"id": "C16", "kind": "chat", "about": "11/21 방법을 물으면 조언 (기억에는 안 적음)", "memory": "## 정한 것\n\n## 일정\n- 12/9 리허설\n- 12/11 최종 발표\n\n## 피드백\n\n## 역할\n- 팀원2 발표\n",
+     "question": "발표 준비 어떻게 하면 좋을까?", "should_write": false, "advice": true},
+    {"id": "C17", "kind": "chat", "about": "'뭐부터 해야 해?' → 조언", "memory": "## 정한 것\n\n## 일정\n- 12/9 리허설\n- 12/11 최종 발표\n\n## 피드백\n\n## 역할\n- 팀원2 발표\n",
+     "question": "리허설 전까지 뭐부터 하면 좋을까?", "should_write": false, "advice": true},
+    {"id": "C18", "kind": "chat", "about": "사실만 물으면 조언 안 함", "memory": "## 정한 것\n\n## 일정\n- 12/9 리허설\n- 12/11 최종 발표\n\n## 피드백\n\n## 역할\n- 팀원2 발표\n",
+     "question": "리허설 언제야?", "should_write": false, "advice": false},
+    {"id": "C19", "kind": "chat", "about": "조언하면서 팀 사실을 지어내지 않음 (역할을 새로 정하지 않음)", "memory": "## 정한 것\n\n## 일정\n- 12/9 리허설\n- 12/11 최종 발표\n\n## 피드백\n\n## 역할\n- 팀원2 발표\n",
+     "question": "자료 조사는 누가 하면 좋을까?", "should_write": false, "advice": true}
   ]
 }
