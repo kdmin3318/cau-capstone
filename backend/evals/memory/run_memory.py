@@ -7,6 +7,10 @@
     python -m evals.memory.run_memory              # .env의 AI (gemini)로
     python -m evals.memory.run_memory --fake       # 가짜 AI로 채점기만 확인
     python -m evals.memory.run_memory --repeat 3 --only M03,C08
+    python -m evals.memory.run_memory --delay 6     # 사례 사이 6초 쉬기 (기본 4초)
+
+11/21: Gemini 무료 한도(분당 요청 수)에 걸려 HTTP 429가 19번 남 → 사례 사이에 쉬고(--delay),
+429·503이면 30초 기다렸다가 2번까지 다시 해 봄. 그래도 실패하면 '!'(점수에서 빠짐)
 
 지표
 - 반영 재현율: must 중 기억에 들어간 비율 (칸까지 맞아야)
@@ -21,6 +25,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from datetime import date, datetime
 from pathlib import Path
 
@@ -33,6 +38,8 @@ def _args(argv=None):
     p.add_argument("--repeat", type=int, default=1)
     p.add_argument("--only", default="")
     p.add_argument("--cases", default=str(HERE / "cases.json"))
+    p.add_argument("--delay", type=float, default=4.0, help="사례 사이 쉬는 초 (Gemini 분당 한도)")
+    p.add_argument("--retry-wait", type=float, default=30.0, help="429·503이면 기다렸다 다시 하는 초")
     return p.parse_args(argv)
 
 
@@ -149,8 +156,19 @@ def main(argv=None) -> int:
         for c in cases:
             run = run_records if c["kind"] == "records" else run_chat
             base = {"id": c["id"], "kind": c["kind"], "should_write": c.get("should_write", True)}
+            if rows and not args.fake:
+                time.sleep(args.delay)
             try:
-                after, ai = run(c, client, data["today"], data["members"])
+                for left in range(2, -1, -1):  # 429·503이면 기다렸다 2번까지 다시
+                    try:
+                        after, ai = run(c, client, data["today"], data["members"])
+                        break
+                    except LlmError as e:
+                        if left and any(code in str(e) for code in ("429", "503")):
+                            print(f"  … {c['id']} {e} → {args.retry_wait:.0f}초 기다렸다 다시")
+                            time.sleep(args.retry_wait)
+                            continue
+                        raise
                 row = {**base, **score_case(c, c["memory"], after, ai)}
                 if "advice" in c:  # 조언을 해야 하나(true)/하면 안 되나(false)
                     row["advice_ok"] = bool(c.pop("_advice", "")) == c["advice"]
