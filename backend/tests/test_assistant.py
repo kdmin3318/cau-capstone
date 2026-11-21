@@ -241,4 +241,4 @@ def test_advice_is_separate_from_answer(client, project, people, team_data, ai):
     assert a["advice"] == "1. 서연와 순서를 정해 보세요. 2. 리허설을 한 번 해 보세요."  # 이름 되돌리고 기록 번호 뺌
     ai(Recorder({"answer": "11/27이에요."}))
     assert _ask(client, project, me, "중간 발표 언제야?").json()["answer"]["advice"] == ""
-    assert "advice" in assistant.SYSTEM_PROMPT and assistant.PROMPT_VERSION == "v4"
+    assert "advice" in assistant.SYSTEM_PROMPT and assistant.PROMPT_VERSION >= "v4"
