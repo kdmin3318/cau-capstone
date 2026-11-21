@@ -163,6 +163,9 @@ def create_task(db: Session, ctx: ProjectContext, data: TaskCreate, *, commit: b
     for uid in data.assignee_ids:
         db.add(TaskAssignee(task_id=task.id, team_id=ctx.team.id, user_id=uid, assigned_by=me, start_reason="INITIAL"))
     db.add(TaskPage(task_id=task.id, content=""))
+    from app.services.notifications import queue_assignment
+
+    queue_assignment(db, actor_id=me, task=task, added=list(data.assignee_ids), removed=[])  # 11/21: 담당 지정 알림
     if commit:
         db.commit()
         db.refresh(task)
@@ -276,6 +279,9 @@ def _replace_assignees(
     for uid in added:
         db.add(TaskAssignee(task_id=task.id, team_id=ctx.team.id, user_id=uid, assigned_by=by, start_reason="ADDED"))
     _log_edit(db, task, "ASSIGNEES", sorted(old), sorted(new), by=by)
+    from app.services.notifications import queue_assignment
+
+    queue_assignment(db, actor_id=by, task=task, added=added, removed=removed)  # 11/21: 담당 지정 알림
 
 
 # ---------- 삭제 ----------

@@ -246,7 +246,7 @@ def test_prepare_skips_when_budget_used(client, project, people, ai, db, setting
 
 # ---------- 11/21 동민: 버튼만 눌러도 (요청 글 없이) ----------
 
-def test_revise_without_request_uses_memory_and_recent_chats(client, project, people, ai, db):  # noqa: F811
+def test_revise_without_request_uses_memory_and_recent_chats(client, project, people, ai, db):
     lead = people["minjun"]
     _consent(client, lead)
     _chat(db, project, lead, "리허설은 12/9로 하기로 했어")
@@ -268,7 +268,7 @@ def test_revise_without_request_uses_memory_and_recent_chats(client, project, pe
     assert body["up_to_date"] is False and body["changes"][0]["evidence"]
 
 
-def test_revise_nothing_to_change_makes_no_draft(client, project, people, ai, db):  # noqa: F811
+def test_revise_nothing_to_change_makes_no_draft(client, project, people, ai, db):
     lead, s = people["minjun"], people["seoyeon"]
     _consent(client, lead, s)
     from tests.test_plan_ai import Recorder

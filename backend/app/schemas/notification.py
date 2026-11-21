@@ -17,13 +17,17 @@ class NotificationOut(BaseModel):
     type: str = Field(
         description="CHECKIN(중간 점검) · MISSED(미제출) · LEADER_ALERT(24시간 응답 없음, 조장에게) · "
         "HELP_REQUESTED · EXTENSION_REQUESTED(조장에게) · REASSIGNED(새로 맡음) · REASSIGNED_AWAY(담당 바뀜) · "
-        "UNASSIGNED(팀원이 나가거나 탈퇴해서 담당자 없음, 조장에게)"
+        "UNASSIGNED(팀원이 나가거나 탈퇴해서 담당자 없음, 조장에게) · ASSIGNED(남이 나를 담당으로 정함, 여러 작업은 하나로) · "
+        "ASSIGNEE_REMOVED(담당에서 빠짐) · EXTENSION_APPROVED(조장이 연장 요청 승인)"
     )
     message: str
     project: ProjectBrief
     task: TaskBrief | None
     actor: PersonBrief | None = Field(description="알림을 일으킨 사람. 시스템(마감 판정 등)이면 null")
     can_respond: bool = Field(description="true면 진행 중·도움 요청·연장 요청 버튼 보여 주기")
+    options: list[str] = Field(default_factory=list, description="보여 줄 버튼 (11/21). 팀원: IN_PROGRESS·HELP·EXTEND. "
+                               "조장이 담당이면 IN_PROGRESS·EXTEND만, 이때 EXTEND는 '마감 바꾸기'(요청 없이 바로 바뀜)")
+    task_ids: list[int] = Field(default_factory=list, description="ASSIGNED·ASSIGNEE_REMOVED에서 묶인 작업들 (task는 첫 작업)")
     response: str | None = Field(description="IN_PROGRESS · HELP · EXTEND (답했으면)")
     requested_due_date: date | None
     responded_at: datetime | None

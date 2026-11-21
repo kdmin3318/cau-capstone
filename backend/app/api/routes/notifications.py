@@ -48,6 +48,8 @@ def _out(db, rows) -> list[NotificationOut]:
                 task=TaskBrief(id=task.id, title=task.title, deleted=task.deleted_at is not None) if task else None,
                 actor=PersonBrief.of(actor) if actor else None,
                 can_respond=svc.can_respond(db, n, task),
+                options=svc.response_options(db, n, task),
+                task_ids=list((n.data or {}).get("task_ids") or []),
                 response=n.response,
                 requested_due_date=n.requested_due_date,
                 responded_at=n.responded_at,
@@ -92,7 +94,7 @@ def read_all(user: CurrentUser, db: DbSession) -> UnreadCount:
     description="HELP면 조장에게 알림 + 작업에 도움 요청 표시, EXTEND면 원하는 마감일(`requested_due_date`)을 조장에게 알림. "
     "답하면 '응답 없음' 표시가 꺼져요.",
     responses={
-        400: {"description": "NOT_RESPONDABLE / DUE_DATE_REQUIRED / DUE_DATE_NOT_LATER / DUE_DATE_PAST"},
+        400: {"description": "NOT_RESPONDABLE / DUE_DATE_REQUIRED / DUE_DATE_NOT_LATER / DUE_DATE_PAST / LEADER_SELF_HELP (조장이 담당이면 도움 요청 없음, EXTEND는 바로 바뀜)"},
         404: {"description": "NOTIFICATION_NOT_FOUND"},
         409: {"description": "ALREADY_RESPONDED / NO_LONGER_NEEDED (이미 끝났거나 담당이 바뀜)"},
     },
@@ -159,6 +161,18 @@ def attention(project_id: int, ctx: Project, db: DbSession) -> list[AttentionOut
 )
 def dismiss_key(project_id: int, body: DismissRequest, ctx: Project, db: DbSession) -> None:
     svc.dismiss_key(db, ctx, body.key)
+
+
+@router.post(
+    "/projects/{project_id}/attention/extension/approve",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="연장 요청 [승인] (조장): 요청한 날짜로 마감을 바로 바꾸고 요청한 사람에게 알림 (11/21 동민)",
+    description="body.key는 띠 항목의 key (EXT:45). 다른 날짜로 하고 싶으면 지금처럼 작업 수정에서 직접 바꾸기. 승인하면 띠에서 내려가요.",
+    responses={403: {"description": "LEADER_ONLY"}, 404: {"description": "ATTENTION_NOT_FOUND"},
+               409: {"description": "EXTENSION_NOT_NEEDED (이미 그 뒤로 바뀜·끝남) · EXTENSION_DATE_PAST"}},
+)
+def approve_extension(project_id: int, body: DismissRequest, ctx: Project, user: CurrentUser, db: DbSession) -> None:
+    svc.approve_extension(db, ctx, user, body.key)
 
 
 @router.post(
