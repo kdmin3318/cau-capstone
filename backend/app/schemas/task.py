@@ -162,6 +162,8 @@ class TaskSummary(BaseModel):
     due_date: date = Field(description="마감 날짜 (한국 시간)")
     due_at: datetime = Field(description="실제 마감 시각 (그날 23:59:59 한국 시간)")
     assignees: list[PersonRef]
+    unassigned: bool = Field(False, description="담당 미정 (사람 담당자도 AI 팀원도 없음, 11/21) → 카드에 '담당 미정' 표시를 눈에 띄게. "
+                             "마감 판정·알림에서 빠지고 조장 띠에 '담당자 없음'으로 떠요")
     created_by: PersonRef
     deliverable_type: str
     last_submitted_at: datetime | None

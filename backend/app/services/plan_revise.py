@@ -350,7 +350,7 @@ def apply(db: Session, ctx: ProjectContext, changes: list, *, draft_id: int | No
                         title=c.title or "", description=c.description, assignee_ids=c.owner_ids or [me],
                         start_date=min(c.start_date or today_kst(), c.due_date) if c.due_date else c.start_date,
                         due_date=c.due_date, completion_criteria=c.criteria or [], phase_id=phase_id,
-                    ), commit=False)
+                    ), commit=False, assignee_ids=c.owner_ids or [])  # 비우면 담당 미정 (11/21 회의)
                     result["created_task_ids"].append(t.id)
                 elif c.op == "update":
                     fields = {k: v for k, v in (("title", c.title), ("description", c.description),

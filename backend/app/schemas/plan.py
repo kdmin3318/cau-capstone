@@ -77,7 +77,7 @@ class PlanApplyTask(RequestModel):
     title: str = Field(min_length=1, max_length=100)
     due: date = Field(description="마감 날짜")
     start: date | None = Field(default=None, description="시작일. 비우면 오늘 (마감보다 늦으면 마감 날)")
-    owner: int | str | None = Field(default=None, description="담당 user_id. ''·null이면 미정 → 넣는 사람이 담당")
+    owner: int | str | None = Field(default=None, description="담당 user_id. ''·null이면 담당 미정 (11/21 회의: 넣는 사람에게 자동 배정 안 함)")
     owners: list[int] | None = Field(default=None, description="여러 명이면 이걸로 (owner보다 먼저)")
     conditions: list[str] | str = Field(default_factory=list, description="완료 조건. 목록 또는 줄바꿈으로 나눈 글")
     description: str | None = Field(default=None, max_length=2000)
@@ -267,7 +267,7 @@ class RevisionApplyChange(RequestModel):
     criteria: list[str] | None = None
     phase_id: int | None = Field(default=None, description="작업: 넣을 단계")
     phase_title: str | None = Field(default=None, max_length=80, description="작업: 같이 새로 만드는 단계 이름으로 넣기")
-    owner_ids: list[int] | None = Field(default=None, description="작업 담당. 새 작업에서 비우면 반영하는 사람")
+    owner_ids: list[int] | None = Field(default=None, description="작업 담당. 새 작업에서 비우면 담당 미정 (11/21: 반영하는 사람에게 자동 배정 안 함)")
 
 
 class RevisionApplyRequest(RequestModel):

@@ -79,6 +79,7 @@ def summaries(db: Session, tasks: list[Task]) -> list[TaskSummary]:
             due_date=kst_date(t.due_at),
             due_at=t.due_at,
             assignees=assignees.get(t.id, []),
+            unassigned=not assignees.get(t.id) and t.ai_assignment is None,
             created_by=creators[t.created_by],
             deliverable_type=t.deliverable_type,
             last_submitted_at=t.last_submitted_at,

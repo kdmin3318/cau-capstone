@@ -511,6 +511,12 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 - 원래 담당자의 `NO_RESPONSE`·`HELP_REQUESTED`는 꺼짐. 미제출 작업도 새 담당자가 바로 (늦게) 제출 가능
 - 에러: 403 `LEADER_ONLY`, 400 `SAME_PERSON` · `NOT_ASSIGNEE` · `ALREADY_ASSIGNEE`, 404 `MEMBER_NOT_FOUND`, 409 `ALREADY_SUBMITTED`
 
+### 담당 미정 작업 (11/21 회의)
+- 계획 넣기·계획 수정에서 담당을 비우면 **넣은 사람에게 자동 배정하지 않고 미정 그대로** 만들어요 (일이 조장에게 몰리지 않게)
+- 작업 목록·상세에 `unassigned: true` → 카드에 **'담당 미정'을 눈에 띄게** (색 띠·배지). AI 팀원 작업은 false
+- 미정인 동안: 마감 판정·중간 점검·미제출 알림에서 빠지고, 조장 띠에 `NO_ASSIGNEE`(담당자 없음)로 떠요. 담당을 정하면 사라지고 그 사람에게 `ASSIGNED`
+- 화면에서 직접 만드는 작업은 지금처럼 담당 1명 이상
+
 ### GET `/api/projects/{id}/attention` — 조장이 볼 것 (조장 화면의 띠)
 조장이 아니면 `[]`
 ```json
@@ -805,7 +811,7 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
 |---|---|
 | `title` · `due` | 필수 |
 | `start` | 선택. 비우면 오늘 → **초안의 `start_date`를 그대로 보내 주세요** (안 보내면 모든 작업이 오늘 시작) |
-| `owner` | user_id (글자도 됨). `""`·`null` = 미정 → **넣는 사람이 담당** (작업은 담당 1명 이상이 규칙). 여러 명은 `owners: [id, ...]` |
+| `owner` | user_id (글자도 됨). `""`·`null` = 미정 → **담당 미정 그대로 (11/21 회의)** (작업은 담당 1명 이상이 규칙). 여러 명은 `owners: [id, ...]` |
 | `conditions` | 목록 또는 줄바꿈으로 나눈 글 |
 | `description` | 선택 |
 
@@ -913,7 +919,7 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
   {"op": "add", "target": "task", "title": "리허설", "due_date": "2026-12-03", "phase_title": "리허설 주간", "owner_ids": [2], "criteria": ["녹음 링크"]},
   {"op": "delete", "target": "task", "id": 15}]}
 ```
-- 칸: `title`, `description`, `start_date`, `due_date`(작업 마감·단계 끝), `criteria`, `phase_id`, `phase_title`(같이 새로 만드는 단계 이름), `owner_ids`(새 작업에서 비우면 반영하는 사람). update는 보낸 칸만 바꿈
+- 칸: `title`, `description`, `start_date`, `due_date`(작업 마감·단계 끝), `criteria`, `phase_id`, `phase_title`(같이 새로 만드는 단계 이름), `owner_ids`(새 작업에서 비우면 담당 미정 (11/21 회의)). update는 보낸 칸만 바꿈
 - 순서: 단계 추가 → 단계 바꾸기·지우기 → 작업. **하나라도 틀리면 아무것도 안 바뀜** (422 `errors[].field`에 `changes[i]`)
 - 권한은 평소와 같음: 마감은 조장만(403), 작업 삭제는 조장·만든 사람
 - 응답 `{created_task_ids, updated_task_ids, deleted_task_ids, created_phase_ids, updated_phase_ids, deleted_phase_ids}`

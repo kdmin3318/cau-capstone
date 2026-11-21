@@ -350,7 +350,7 @@ def draft(db: Session, ctx: ProjectContext, user: User, *, final_due: date, styl
 def apply(db: Session, ctx: ProjectContext, phases: list, *, draft_id: int | None = None,
           draft_version: int | None = None) -> tuple[list[Task], list]:
     """고친 초안의 단계와 작업을 한 번에 만듦. 하나라도 틀리면 아무것도 안 만듦.
-    담당 '미정'은 넣는 사람으로 (작업은 담당 1명 이상이 규칙).
+    담당 '미정'은 미정 그대로 (11/21 회의: 넣은 사람에게 몰리지 않게) → 조장 띠 '담당자 없음', 작업에 unassigned=true.
     큰 단계는 이름이 있으면 작업이 없어도 저장 (11/17). draft_id를 주면 그 초안을 '반영됨'으로 → 두 번 못 넣음."""
     from app.services import phases as phase_service
     from app.services import plan_drafts
@@ -382,10 +382,10 @@ def apply(db: Session, ctx: ProjectContext, phases: list, *, draft_id: int | Non
         for where, i, t in items:
             try:
                 made.append(create_task(db, ctx, TaskCreate(
-                    title=t.title, description=t.description, assignee_ids=t.owner_ids or [me],
+                    title=t.title, description=t.description, assignee_ids=t.owner_ids or [me],  # 검사용 (아래 실제 담당)
                     start_date=min(t.start or today_kst(), t.due), due_date=t.due, completion_criteria=t.conditions,
                     phase_id=phase_ids.get(i),
-                ), commit=False))
+                ), commit=False, assignee_ids=t.owner_ids or []))
             except AppError as e:  # 몇 번째 작업이 틀렸는지 화면이 알 수 있게
                 for err in e.errors or []:
                     err["field"] = f"{where}.{err['field']}"

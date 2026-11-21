@@ -128,13 +128,17 @@ def _log_edit(db: Session, task: Task, field: str, old, new, *, by: int) -> None
 
 # ---------- 추가 ----------
 
-def create_task(db: Session, ctx: ProjectContext, data: TaskCreate, *, commit: bool = True) -> Task:
-    """commit=False: 여러 개를 한 번에 넣을 때 (계획 넣기). 부른 쪽이 commit."""
+def create_task(db: Session, ctx: ProjectContext, data: TaskCreate, *, commit: bool = True,
+                assignee_ids: list[int] | None = None) -> Task:
+    """commit=False: 여러 개를 한 번에 넣을 때 (계획 넣기). 부른 쪽이 commit.
+    assignee_ids: 계획 넣기·계획 수정에서만. []이면 담당 '미정'으로 만듦 (11/21 회의: 넣은 사람에게 자동 배정하지 않음).
+    화면에서 직접 만드는 작업은 지금처럼 1명 이상 (TaskCreate 검사)."""
     now = now_utc()
+    owners = list(data.assignee_ids) if assignee_ids is None else list(dict.fromkeys(assignee_ids))
     start = data.start_date or today_kst(now)
     _check_dates(start, data.due_date)
     _check_due_not_past(data.due_date, now)
-    _check_assignees_are_members(db, ctx.team.id, data.assignee_ids)
+    _check_assignees_are_members(db, ctx.team.id, owners)
     _check_phase(db, ctx.team.id, data.phase_id)
     ai_assignment = None
     if data.ai_assignment is not None:  # AI 팀원에게 맡기기 (11/17): 자료가 이 프로젝트 것인지 보고 제목을 붙여 저장
@@ -160,12 +164,12 @@ def create_task(db: Session, ctx: ProjectContext, data: TaskCreate, *, commit: b
     db.flush()
     # 처음 상태도 기록으로 남김 (from_status 없음)
     db.add(TaskStatusLog(task_id=task.id, from_status=None, to_status=NOT_STARTED, reason="CREATED", changed_by=me))
-    for uid in data.assignee_ids:
+    for uid in owners:
         db.add(TaskAssignee(task_id=task.id, team_id=ctx.team.id, user_id=uid, assigned_by=me, start_reason="INITIAL"))
     db.add(TaskPage(task_id=task.id, content=""))
     from app.services.notifications import queue_assignment
 
-    queue_assignment(db, actor_id=me, task=task, added=list(data.assignee_ids), removed=[])  # 11/21: 담당 지정 알림
+    queue_assignment(db, actor_id=me, task=task, added=owners, removed=[])  # 11/21: 담당 지정 알림
     if commit:
         db.commit()
         db.refresh(task)
