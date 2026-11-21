@@ -36,7 +36,9 @@ class CriterionReview(BaseModel):
 class CriteriaAssistOut(BaseModel):
     mode: str = Field(description="suggest(비어 있어서 추천) · review(한 줄씩 점검)")
     suggestions: list[str] = Field(description="추천 조건 (suggest일 때 3~5개)")
-    reviews: list[CriterionReview] = Field(description="review일 때 조건마다 하나")
+    reviews: list[CriterionReview] = Field(description="review일 때 고칠 조건만 (11/21: 확인할 수 있는 조건은 빼서 '그대로 두기'를 안 띄움). "
+                                           "AI가 점검을 못 한 줄도 checked=false로 들어감")
+    ok_count: int = Field(default=0, description="review일 때 문제없는 조건 수. reviews가 비어 있으면 '조건 n개 모두 확인할 수 있어요'")
     note: str = Field(description="숫자 근거 등 한 줄. 예: '응답 30명은 비슷한 수업 설문 기준이에요. 숫자는 고칠 수 있어요.'")
     remaining_today: int
     ai_usage: dict | None = Field(default=None, description="팀 오늘 AI 사용량 {used_tokens, limit_tokens, percent, by_feature} (11/20: 횟수 대신 이걸 보여 주기)")

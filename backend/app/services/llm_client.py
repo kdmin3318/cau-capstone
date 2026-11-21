@@ -428,10 +428,10 @@ def _fake_revise(user: str) -> dict:
         due = date.fromisoformat(m.group(3)) + timedelta(days=2)
         changes.append({"op": "update", "target": "task", "id": int(m.group(1)), "title": "", "description": "",
                         "start_date": "", "due_date": due.isoformat(), "criteria": [], "phase": "",
-                        "reason": "가짜 AI 예시예요. 마감을 이틀 미뤄요."})
+                        "reason": "가짜 AI 예시예요. 마감을 이틀 미뤄요.", "evidence": "요청"})
     changes.append({"op": "add", "target": "task", "id": 0, "title": "바뀐 일정 함께 점검하기", "description": "가짜 AI 예시예요.",
                     "start_date": base.isoformat(), "due_date": (base + timedelta(days=2)).isoformat(),
-                    "criteria": ["점검 회의록"], "phase": "", "reason": "가짜 AI 예시예요."})
+                    "criteria": ["점검 회의록"], "phase": "", "reason": "가짜 AI 예시예요.", "evidence": "기억"})
     return {"changes": changes, "note": "가짜 AI 예시예요."}
 
 

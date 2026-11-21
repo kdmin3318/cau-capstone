@@ -242,3 +242,41 @@ def test_prepare_skips_when_budget_used(client, project, people, ai, db, setting
     spend(db, project["id"], 1_000, "ASK")
     out = client.post(_p(project, "/plan/prepare"), headers=lead.headers).json()
     assert out["skipped"] is True and mem.prompts == []
+
+
+# ---------- 11/21 동민: 버튼만 눌러도 (요청 글 없이) ----------
+
+def test_revise_without_request_uses_memory_and_recent_chats(client, project, people, ai, db):  # noqa: F811
+    lead = people["minjun"]
+    _consent(client, lead)
+    _chat(db, project, lead, "리허설은 12/9로 하기로 했어")
+
+    class Rec(FakeClient):
+        def __init__(self):
+            self.prompts: list[str] = []
+
+        def chat_json(self, system, user, *, schema):
+            self.prompts.append(user)
+            return super().chat_json(system, user, schema=schema)
+
+    rec = ai(Rec())
+    out = client.post(_p(project, "/plan/revise"), json={}, headers=lead.headers)
+    assert out.status_code == 200, out.text
+    sent = rec.prompts[0]
+    assert "<request>" not in sent and "<chats>" in sent and "리허설은 12/9" in sent and "민준" not in sent
+    body = out.json()
+    assert body["up_to_date"] is False and body["changes"][0]["evidence"]
+
+
+def test_revise_nothing_to_change_makes_no_draft(client, project, people, ai, db):  # noqa: F811
+    lead, s = people["minjun"], people["seoyeon"]
+    _consent(client, lead, s)
+    from tests.test_plan_ai import Recorder
+
+    ai(FakeClient())
+    mine = client.post(_p(project, "/plan/revise"), json={"request": "x"}, headers=s.headers).json()
+    ai(Recorder({"changes": [], "note": ""}))
+    out = client.post(_p(project, "/plan/revise"), json={}, headers=s.headers).json()
+    assert out["up_to_date"] is True and out["draft_id"] is None and "기억과 맞아요" in out["note"]
+    cur = client.get(_p(project, "/plan/drafts/current?kind=REVISION"), headers=s.headers).json()
+    assert cur["id"] == mine["draft_id"] and cur["status"] == "OPEN"  # 보던 수정안은 그대로
