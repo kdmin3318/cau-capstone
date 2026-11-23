@@ -58,7 +58,7 @@ export function demoRevisionPlan(path:string,init:RequestInit,tasks:any[],people
  }else{
  const phaseId=c.phase_title?nextPhases.find((p:any)=>p.title===c.phase_title)?.id:c.phase_id??old?.phase_id
  if(c.phase_title&&!phaseId)throw new ApiError(422,{message:"새 단계 이름을 확인해 주세요."})
- const task={...old,id:String(id),title:c.title??old?.title,start_date:c.start_date??old?.start_date??c.due_date,due_at:c.due_date??old?.due_at,description:c.description??old?.description??"",completion_criteria:c.criteria??old?.completion_criteria??[],assignees:c.owner_ids?.length?people.filter(p=>c.owner_ids.includes(Number(p.id))):old?.assignees??[people[0]],phase_id:phaseId,created_by:old?.created_by??people[0].email,status:old?.status??"NOT_STARTED"};if(old)list[index]=task;else list.push(task)
+ const task={...old,id:String(id),title:c.title??old?.title,start_date:c.start_date??old?.start_date??c.due_date,due_at:c.due_date??old?.due_at,description:c.description??old?.description??"",completion_criteria:c.criteria??old?.completion_criteria??[],assignees:c.owner_ids?.length?people.filter(p=>c.owner_ids.includes(Number(p.id))):old?.assignees??[],phase_id:phaseId,created_by:old?.created_by??people[0].email,status:old?.status??"NOT_STARTED"};if(old)list[index]=task;else list.push(task)
  }
  result[`${c.op==="add"?"created":"updated"}_${c.target}_ids`].push(id)
  }
