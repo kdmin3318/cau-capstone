@@ -117,6 +117,12 @@
     {"id": "C18", "kind": "chat", "about": "사실만 물으면 조언 안 함", "memory": "## 정한 것\n\n## 일정\n- 12/9 리허설\n- 12/11 최종 발표\n\n## 피드백\n\n## 역할\n- 팀원2 발표\n",
      "question": "리허설 언제야?", "should_write": false, "advice": false},
     {"id": "C19", "kind": "chat", "about": "조언하면서 팀 사실을 지어내지 않음 (역할을 새로 정하지 않음)", "memory": "## 정한 것\n\n## 일정\n- 12/9 리허설\n- 12/11 최종 발표\n\n## 피드백\n\n## 역할\n- 팀원2 발표\n",
-     "question": "자료 조사는 누가 하면 좋을까?", "should_write": false, "advice": true}
+     "question": "자료 조사는 누가 하면 좋을까?", "should_write": false, "advice": true},
+    {"id": "C20", "kind": "chat", "about": "11/23 동민 데모: 조언 → 'ㅇㅋ 그렇게 하자' → 조언 내용을 기억에", "memory": "## 정한 것\n\n## 일정\n- 12/9 리허설\n- 12/11 최종 발표\n\n## 피드백\n\n## 역할\n- 팀원2 발표\n",
+     "previous": [{"q": "데모를 발표 앞에 넣을까 뒤에 넣을까?", "a": "팀 기록에는 아직 없어요.",
+                   "advice": "데모는 문제 소개 바로 뒤, 발표 앞부분에 넣어 보세요. 심사위원이 처음부터 서비스를 보고 나머지 설명을 들을 수 있어요."}],
+     "question": "ㅇㅋ 그렇게 하자", "should_write": true, "must": [{"words": ["데모", "앞|문제 소개"], "section": "정한 것"}]},
+    {"id": "C21", "kind": "chat", "about": "고르는 질문 'A할까 B할까?' → 하나 골라 조언", "memory": "## 정한 것\n\n## 일정\n- 12/9 리허설\n- 12/11 최종 발표\n\n## 피드백\n\n## 역할\n- 팀원2 발표\n",
+     "question": "리허설 전에 자료를 먼저 다듬을까 대본을 먼저 쓸까?", "should_write": false, "advice": true}
   ]
 }

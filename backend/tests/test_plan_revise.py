@@ -280,3 +280,35 @@ def test_revise_nothing_to_change_makes_no_draft(client, project, people, ai, db
     assert out["up_to_date"] is True and out["draft_id"] is None and "기억과 맞아요" in out["note"]
     cur = client.get(_p(project, "/plan/drafts/current?kind=REVISION"), headers=s.headers).json()
     assert cur["id"] == mine["draft_id"] and cur["status"] == "OPEN"  # 보던 수정안은 그대로
+
+
+def test_recent_chats_include_advice(client, project, people, db):
+    from app.services import plan_revise
+
+    lead = people["minjun"]
+    from app.models import AssistantMessage
+
+    db.add(AssistantMessage(team_id=project["id"], user_id=lead.id, kind="ASK", question="데모 앞? 뒤?", status="DONE",
+                            answer={"answer": "기록에 없어요.", "advice": "앞에 넣어 보세요."}))
+    db.commit()
+    [line] = plan_revise._recent_chats(db, project["id"])
+    assert "조언: 앞에 넣어 보세요." in line
+    assert "그렇게 하자\"고 해야 근거" in plan_revise.SYSTEM_PROMPT and "행사 전에 끝나게" in plan_revise.SYSTEM_PROMPT
+
+
+def test_memory_sweep_sees_advice(client, project, people, db, monkeypatch):
+    """조언 → 'ㅇㅋ 그렇게 하자'만 있는 대화도 계획 전 기억 정리에서 무엇을 정했는지 알 수 있게."""
+    from app.models import AssistantMessage
+    from app.services import memory
+    from tests.test_memory import Recorder as MemRecorder
+
+    lead = people["minjun"]
+    _consent(client, lead)
+    db.add(AssistantMessage(team_id=project["id"], user_id=lead.id, kind="ASK", question="데모 앞에 넣을까 뒤에 넣을까?",
+                            status="DONE", answer={"answer": "기록에 없어요.", "advice": "발표 앞부분에 넣어 보세요."}))
+    db.commit()
+    _chat(db, project, lead, "ㅇㅋ 그렇게 하자")
+    mem = MemRecorder()
+    monkeypatch.setattr(memory, "get_client", lambda: mem)
+    client.post(_p(project, "/plan/prepare"), headers=lead.headers)
+    assert "AI 팀원 조언: 발표 앞부분에 넣어 보세요." in mem.prompts[0]

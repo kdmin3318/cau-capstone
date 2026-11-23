@@ -621,7 +621,10 @@ def _sweep_chats(team_id: int, session_factory=SessionLocal, *, user_id: int | N
         parts = []
         for r in todo:
             d = r.created_at.astimezone(KST)
-            text = f"{alias.get(r.user_id, '팀원')}: {r.question}\nAI 팀원: {(r.answer or {}).get('answer', '')}"
+            a = r.answer or {}
+            text = f"{alias.get(r.user_id, '팀원')}: {r.question}\nAI 팀원: {a.get('answer', '')}"
+            if a.get("advice"):  # 11/23 동민: 조언 → "ㅇㅋ 그렇게 하자"면 조언 내용이 정한 것
+                text += f"\nAI 팀원 조언: {a['advice']}"
             parts.append(f"[대화 C{r.id}] 채팅 · {d.month}/{d.day}\n{scrub(text)[:CHAT_PART_MAX]}")
         prompt = compose_prompt([alias[u.id] for u in members], scrub(m.body), parts)
         back = {a: n for n, a in names}

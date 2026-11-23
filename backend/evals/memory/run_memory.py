@@ -112,7 +112,8 @@ def run_chat(case: dict, client, today: str, members: list[str]) -> tuple[str, d
     d = date.fromisoformat(today)
     team = "\n".join([f"오늘: {today} ({'월화수목금토일'[d.weekday()]})", "팀원: " + ", ".join(members),
                       f"[M] 팀 메모\n{case['memory']}"])
-    past = assistant.format_previous([(t["q"], {"answer": t["a"], "memory_update": {"lines": t.get("wrote", [])}})
+    past = assistant.format_previous([(t["q"], {"answer": t["a"], "advice": t.get("advice", ""),
+                                                "memory_update": {"lines": t.get("wrote", [])}})
                                       for t in case.get("previous", [])])
     prompt = assistant.compose_user_prompt(team, past, case["question"])
     reply = client.chat_json(assistant.SYSTEM_PROMPT, prompt, schema=assistant.RESPONSE_SCHEMA)
