@@ -15,6 +15,7 @@ from app.models import (
     Task,
     TaskComment,
     TaskEditLog,
+    TaskPageRevision,
     TaskStatusLog,
     TeamMember,
     User,
@@ -52,9 +53,31 @@ class Activity:
 
 
 ACTIVITY_TYPES = (
-    "TASK_CREATED", "STATUS_CHANGED", "TASK_EDITED", "TASK_DELETED", "COMMENT_ADDED",
-    "FILE_UPLOADED", "LINK_ADDED", "MEMBER_JOINED", "MEMBER_LEFT",
+    "TASK_CREATED", "STATUS_CHANGED", "TASK_EDITED", "TASK_DELETED", "BODY_EDITED",
+    "COMMENT_ADDED", "COMMENT_EDITED", "COMMENT_DELETED",
+    "FILE_UPLOADED", "FILE_DELETED", "LINK_ADDED", "LINK_DELETED", "MEMBER_JOINED", "MEMBER_LEFT",
 )
+
+# 작업 수정 기록의 칸 이름 → 화면용 (11/17 인준: 담당자·시작일·마감일·제목·완료 조건의 전/후)
+EDIT_FIELD_KEYS = {"TITLE": "title", "DESCRIPTION": "description", "ASSIGNEES": "assignees", "START_DATE": "start_date",
+                   "DUE_AT": "due_date", "DELIVERABLE_TYPE": "deliverable_type", "COMPLETION_CRITERIA": "completion_criteria"}
+
+
+def _preview(text: str | None) -> str:
+    t = (text or "").strip().replace("\n", " ")
+    return t[:60] + ("…" if len(t) > 60 else "")
+
+
+def _due_day(value):
+    """마감은 '2026-11-20T14:59:59+00:00'(UTC)로 남아 있음 → 화면은 한국 날짜 '2026-11-20'."""
+    if not isinstance(value, str) or "T" not in value:
+        return value
+    from app.core.time import KST
+
+    try:
+        return datetime.fromisoformat(value).astimezone(KST).date().isoformat()
+    except ValueError:
+        return value
 
 
 def recent_activity(db: Session, ctx: ProjectContext, *, limit: int, before: datetime | None,
@@ -105,33 +128,62 @@ def recent_activity(db: Session, ctx: ProjectContext, *, limit: int, before: dat
         .limit(limit)
     ).all():
         kind = "TASK_DELETED" if log.field == "DELETED" else "TASK_EDITED"
-        detail = {} if kind == "TASK_DELETED" else {"field": log.field}
+        if kind == "TASK_DELETED":
+            detail = {}
+        else:
+            old, new = log.old_value, log.new_value
+            if log.field == "DUE_AT":
+                old, new = _due_day(old), _due_day(new)
+            detail = {"field": log.field, "key": EDIT_FIELD_KEYS.get(log.field, log.field.lower()), "from": old, "to": new}
         out.append(Activity(kind, log.created_at, log.edited_by, task, detail))
 
-    for c, task in [] if not want("COMMENT_ADDED") else db.execute(
-        select(TaskComment, Task)
-        .join(Task, Task.id == TaskComment.task_id)
-        .where(Task.team_id == team_id, TaskComment.deleted_at.is_(None), *since(TaskComment.created_at), *of_task(Task.id))
-        .order_by(TaskComment.created_at.desc(), TaskComment.id.desc())
+    for rev, task in [] if not want("BODY_EDITED") else db.execute(
+        select(TaskPageRevision, Task)
+        .options(defer(TaskPageRevision.content), defer(TaskPageRevision.previous))
+        .join(Task, Task.id == TaskPageRevision.task_id)
+        .where(Task.team_id == team_id, *since(TaskPageRevision.saved_at), *of_task(Task.id))
+        .order_by(TaskPageRevision.saved_at.desc(), TaskPageRevision.id.desc())
         .limit(limit)
     ).all():
-        preview = c.body.strip().replace("\n", " ")
-        out.append(
-            Activity("COMMENT_ADDED", c.created_at, c.author_id, task, {"preview": preview[:60] + ("…" if len(preview) > 60 else "")})
-        )
+        out.append(Activity("BODY_EDITED", rev.saved_at, rev.edited_by, task,
+                            {"revision_id": rev.id, "version": rev.page_version, "summary": rev.summary}))
 
-    for a, task in [] if not want("FILE_UPLOADED", "LINK_ADDED") else db.execute(
-        select(Attachment, Task)
-        .options(defer(Attachment.extracted_text))
-        .join(Task, Task.id == Attachment.task_id)
-        .where(Attachment.task_id.in_(tasks_of_team), *since(Attachment.created_at), *of_task(Task.id))
-        .order_by(Attachment.created_at.desc(), Attachment.id.desc())
-        .limit(limit)
-    ).all():
+    def comments(col, *where):
+        return db.execute(
+            select(TaskComment, Task).join(Task, Task.id == TaskComment.task_id)
+            .where(Task.team_id == team_id, *where, *since(col), *of_task(Task.id))
+            .order_by(col.desc(), TaskComment.id.desc()).limit(limit)
+        ).all()
+
+    for c, task in comments(TaskComment.created_at) if want("COMMENT_ADDED") else []:
+        # 지운 댓글도 '썼다'는 남기되 내용은 안 보여 줌
+        out.append(Activity("COMMENT_ADDED", c.created_at, c.author_id, task,
+                            {"comment_id": c.id, "preview": "" if c.deleted_at else _preview(c.body), "deleted": c.deleted_at is not None}))
+    for c, task in comments(TaskComment.edited_at, TaskComment.edited_at.is_not(None), TaskComment.deleted_at.is_(None)) \
+            if want("COMMENT_EDITED") else []:
+        out.append(Activity("COMMENT_EDITED", c.edited_at, c.author_id, task, {"comment_id": c.id, "preview": _preview(c.body)}))
+    for c, task in comments(TaskComment.deleted_at, TaskComment.deleted_at.is_not(None)) if want("COMMENT_DELETED") else []:
+        out.append(Activity("COMMENT_DELETED", c.deleted_at, c.deleted_by or c.author_id, task, {"comment_id": c.id}))
+
+    def attachments(col, *where):
+        return db.execute(
+            select(Attachment, Task).options(defer(Attachment.extracted_text))
+            .join(Task, Task.id == Attachment.task_id)
+            .where(Attachment.task_id.in_(tasks_of_team), *where, *since(col), *of_task(Task.id))
+            .order_by(col.desc(), Attachment.id.desc()).limit(limit)
+        ).all()
+
+    for a, task in attachments(Attachment.created_at) if want("FILE_UPLOADED", "LINK_ADDED") else []:
         if a.kind == "FILE":
-            out.append(Activity("FILE_UPLOADED", a.created_at, a.uploader_id, task, {"name": a.original_name}))
+            out.append(Activity("FILE_UPLOADED", a.created_at, a.uploader_id, task, {"name": a.original_name, "file_id": a.id}))
         else:
-            out.append(Activity("LINK_ADDED", a.created_at, a.uploader_id, task, {"url": a.url}))
+            out.append(Activity("LINK_ADDED", a.created_at, a.uploader_id, task, {"url": a.url, "title": a.original_name}))
+    for a, task in attachments(Attachment.deleted_at, Attachment.deleted_at.is_not(None)) \
+            if want("FILE_DELETED", "LINK_DELETED") else []:
+        if a.kind == "FILE":
+            out.append(Activity("FILE_DELETED", a.deleted_at, a.deleted_by or a.uploader_id, task, {"name": a.original_name}))
+        else:
+            out.append(Activity("LINK_DELETED", a.deleted_at, a.deleted_by or a.uploader_id, task, {"url": a.url}))
 
     member_feed = task_id is None  # 들어옴·나감은 작업과 상관없음
     for m in [] if not (member_feed and want("MEMBER_JOINED")) else db.scalars(

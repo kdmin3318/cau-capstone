@@ -92,6 +92,11 @@ class Task(Base):
     )
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # 속한 큰 단계 (11/17). 단계를 지우면 작업은 남고 여기만 비움
+    phase_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("project_phases.id", ondelete="SET NULL"))
+    # AI 팀원이 맡은 작업 (11/17): {formats: ["보고서","PPT"], instructions, sources: [{kind, id, title}]}.
+    # 사람 담당자가 없어서 마감 판정·중간 점검·'담당자 없음' 목록에서 빠짐
+    ai_assignment: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))  # 없으면 JSON null이 아니라 진짜 NULL
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="NOT_STARTED")
     last_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # 마감 판정을 끝낸 시각. 비어 있으면 아직 판정 전 (두 번 판정하지 않음)
@@ -168,6 +173,23 @@ class TaskPage(Base):
     )
 
 
+class TaskPageRevision(Base):
+    """본문 버전 (11/17). 같은 사람이 10분 안에 이어서 자동 저장하면 한 줄로 합침 (previous는 합치기 전 처음 글)."""
+
+    __tablename__ = "task_page_revisions"
+    __table_args__ = (Index("ix_task_page_revisions_task_time", "task_id", "saved_at"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    task_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False)
+    page_version: Mapped[int] = mapped_column(Integer, nullable=False)  # 이 버전을 마지막으로 저장했을 때 page.version
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    previous: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    summary: Mapped[str] = mapped_column(String(100), nullable=False, server_default="")
+    edited_by: Mapped[int] = _user_fk()
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    saved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class Attachment(Base):
     __tablename__ = "attachments"
     __table_args__ = (
@@ -202,6 +224,7 @@ class Attachment(Base):
     extract_note: Mapped[str | None] = mapped_column(String(200))
     created_at: Mapped[datetime] = _created_at()
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
 
 
 class Submission(Base):
@@ -316,3 +339,4 @@ class TaskComment(Base):
     created_at: Mapped[datetime] = _created_at()
     edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))

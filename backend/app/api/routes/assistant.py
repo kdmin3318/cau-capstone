@@ -6,7 +6,7 @@ from fastapi import APIRouter, Query
 
 from app.api.deps import CurrentUser, DbSession
 from app.api.routes.projects import Project
-from app.schemas.assistant import AnswerOut, AskRequest, AssistantOverview, MessageOut
+from app.schemas.assistant import AnswerOut, AskRequest, AssistantOverview, MessageOut, UndoMemoryOut
 from app.services import assistant as svc
 
 router = APIRouter(prefix="/projects/{project_id}/assistant", tags=["assistant"])
@@ -14,6 +14,8 @@ router = APIRouter(prefix="/projects/{project_id}/assistant", tags=["assistant"]
 
 def _out(m) -> MessageOut:
     a = {k: v for k, v in (m.answer or {}).items() if k != "context"}
+    if a.get("memory_update"):
+        a["memory_update"] = {k: a["memory_update"][k] for k in ("summary", "lines", "version", "undone")}
     return MessageOut(id=m.id, question=m.question, answer=AnswerOut(**a), created_at=m.created_at)
 
 
@@ -43,3 +45,14 @@ def messages(
     project_id: int, ctx: Project, user: CurrentUser, db: DbSession, limit: Annotated[int, Query(ge=1, le=50)] = 20
 ) -> list[MessageOut]:
     return [_out(m) for m in svc.history(db, ctx, user.id, limit) if m.status == "DONE" and m.answer]
+
+
+@router.post(
+    "/messages/{message_id}/undo-memory",
+    response_model=UndoMemoryOut,
+    summary="[되돌리기] 이 대화에서 AI 팀원이 기억에 적은 줄 되돌리기",
+    description="더한 줄은 빼고, 바꾼 줄은 원래 글로. 그사이 팀원이 고친 줄은 그대로 둬요. 버전 기록에 REVERT로 남아요. 팀원 누구나.",
+    responses={404: {"description": "MEMORY_UPDATE_NOT_FOUND"}, 409: {"description": "MEMORY_UNDO_NOTHING (이미 되돌렸거나 사람이 고침)"}},
+)
+def undo_memory(project_id: int, message_id: int, ctx: Project, user: CurrentUser, db: DbSession) -> UndoMemoryOut:
+    return UndoMemoryOut(**svc.undo_memory(db, ctx, user, message_id))

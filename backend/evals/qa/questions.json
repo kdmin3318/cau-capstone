@@ -1,120 +1,841 @@
 {
-  "about": "AI 팀원 묻기 검색 실험 (11/14). corpus.json(가상 팀 '바꿈') 위의 질문 36개. evidence = 답의 근거가 들어 있는 원문 글자(그룹마다 하나만 있어도 됨, 그룹은 모두 있어야 '근거 찾음'). facts = 답에 꼭 들어가야 하는 말(그룹마다 하나, 띄어쓰기·대소문자 무시). unknown = 자료에 없는 질문이라 '없다/모른다'고 해야 정답.",
-  "categories": {
-    "tail": "답이 긴 문서의 1,500자 뒤에 있음 (지금 방식이 못 보는 곳)",
-    "synonym": "질문과 원문의 낱말이 다름 (동민 #1)",
-    "chatty": "말투가 많은 질문 (동민 #2)",
-    "short": "아주 짧은 질문 (동민 #3)",
-    "list": "작업 목록(담당·마감)으로 답하는 질문",
-    "multi": "두 곳 이상을 합쳐야 하는 질문",
-    "unknown": "자료에 없는 질문 (지어내면 오답)"
+ "about": "AI 팀원 묻기 검색 실험 (11/14). corpus.json(가상 팀 '바꿈') 위의 질문 36개. evidence = 답의 근거가 들어 있는 원문 글자(그룹마다 하나만 있어도 됨, 그룹은 모두 있어야 '근거 찾음'). facts = 답에 꼭 들어가야 하는 말(그룹마다 하나, 띄어쓰기·대소문자 무시). unknown = 자료에 없는 질문이라 '없다/모른다'고 해야 정답.",
+ "categories": {
+  "tail": "답이 긴 문서의 1,500자 뒤에 있음 (지금 방식이 못 보는 곳)",
+  "synonym": "질문과 원문의 낱말이 다름 (동민 #1)",
+  "chatty": "말투가 많은 질문 (동민 #2)",
+  "short": "아주 짧은 질문 (동민 #3)",
+  "list": "작업 목록(담당·마감)으로 답하는 질문",
+  "multi": "두 곳 이상을 합쳐야 하는 질문",
+  "unknown": "자료에 없는 질문 (지어내면 오답)"
+ },
+ "questions": [
+  {
+   "id": "q01",
+   "category": "tail",
+   "question": "경쟁 서비스 조사에서 우리가 다르게 할 점이 뭐였지?",
+   "evidence": [
+    [
+     {
+      "doc": "T1",
+      "text": "학교 이메일 인증으로"
+     }
+    ],
+    [
+     {
+      "doc": "T1",
+      "text": "교내 거점(학생회관 1층"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "학교 이메일",
+     "같은 학교"
+    ],
+    [
+     "교내",
+     "거점",
+     "학생회관"
+    ]
+   ]
   },
-  "questions": [
-    {"id": "q01", "category": "tail", "question": "경쟁 서비스 조사에서 우리가 다르게 할 점이 뭐였지?",
-     "evidence": [[{"doc": "T1", "text": "학교 이메일 인증으로"}], [{"doc": "T1", "text": "교내 거점(학생회관 1층"}]],
-     "facts": [["학교 이메일", "같은 학교"], ["교내", "거점", "학생회관"]]},
-    {"id": "q02", "category": "tail", "question": "인터뷰에서 직거래 장소는 어디를 제일 선호했어?",
-     "evidence": [[{"doc": "T2", "text": "학생회관 1층 로비를 가장 선호"}]],
-     "facts": [["학생회관"]]},
-    {"id": "q03", "category": "tail", "question": "설문에서 희망 기능 1위가 뭐야?",
-     "evidence": [[{"doc": "T3", "text": "시세 알려주기 (31명)"}]],
-     "facts": [["시세"]]},
-    {"id": "q04", "category": "tail", "question": "DB 설계에서 거래 후기 테이블은 어떻게 하기로 했어?",
-     "evidence": [[{"doc": "T5", "text": "2차 범위로 미룸"}]],
-     "facts": [["2차"]]},
-    {"id": "q05", "category": "tail", "question": "중간 보고서에 디자인 일정 위험은 어떻게 대응한다고 적혀 있어?",
-     "evidence": [[{"doc": "T8", "text": "시안 기준으로 먼저 만들고"}]],
-     "facts": [["시안"]]},
-    {"id": "q06", "category": "tail", "question": "경쟁 조사 결론에서 이미 팔린 물건 문의는 어떻게 막기로 했어?",
-     "evidence": [[{"doc": "T1", "text": "거래 완료 표시를 꼭 넣어서"}]],
-     "facts": [["거래 완료"]]},
-    {"id": "q07", "category": "tail", "question": "시세 데이터가 처음에 부족하면 어떻게 한다고 했어?",
-     "evidence": [[{"doc": "T8", "text": "표본 3개 미만이면 시세를 숨김"}, {"doc": "T5", "text": "sample_count가 3 미만이면"}]],
-     "facts": [["3"], ["숨", "보여 주지 않", "안 보여"]]},
-    {"id": "q08", "category": "tail", "question": "인터뷰 종합에서 물건이 몰리는 시기는 언제라고 했어?",
-     "evidence": [[{"doc": "T2", "text": "졸업·이사 시즌(2월, 8월)"}]],
-     "facts": [["2월"], ["8월"]]},
-
-    {"id": "q09", "category": "synonym", "question": "거래 리뷰 기능은 이번에 들어가?",
-     "evidence": [[{"doc": "T5", "text": "trade_reviews(거래 후기)는 2차"}, {"doc": "T6", "text": "거래 후기 API도 2차"}, {"doc": "T8", "text": "거래 후기 (2차)"}]],
-     "facts": [["2차", "안 들어", "빠", "제외", "미뤄", "미룸"]]},
-    {"id": "q10", "category": "synonym", "question": "학생들이 제일 싫어하는 점이 뭐였어?",
-     "evidence": [[{"doc": "T3", "text": "사기 걱정 38%"}, {"doc": "T2", "text": "가장 큰 걱정은 사기"}, {"doc": "T8", "text": "사기 걱정 38%"}]],
-     "facts": [["사기"]]},
-    {"id": "q11", "category": "synonym", "question": "만나서 물건 주고받는 곳은 어디로 하기로 했어?",
-     "evidence": [[{"doc": "T1", "text": "교내 거점(학생회관 1층"}, {"doc": "T5", "text": "학생회관 1층 로비, 중앙도서관 앞"}]],
-     "facts": [["학생회관", "중앙도서관", "교내 거점", "공학관"]]},
-    {"id": "q12", "category": "synonym", "question": "돈 주고받는 기능은 어떻게 돼?",
-     "evidence": [[{"doc": "T6", "text": "계좌이체 안내 문구만"}]],
-     "facts": [["계좌이체"]]},
-    {"id": "q13", "category": "synonym", "question": "보고서 길이 제한 있어?",
-     "evidence": [[{"doc": "C7", "text": "A4 5장 이내"}]],
-     "facts": [["5장"]]},
-    {"id": "q14", "category": "synonym", "question": "발표 몇 분 동안 해야 돼?",
-     "evidence": [[{"doc": "C5", "text": "10분 제한"}]],
-     "facts": [["10분"]]},
-
-    {"id": "q15", "category": "chatty", "question": "아 근데 그거 있잖아 로고 색 뭐로 했었지?",
-     "evidence": [[{"doc": "R3", "text": "로고 색은 초록"}, {"doc": "R5", "text": "로고 초록"}]],
-     "facts": [["초록"]]},
-    {"id": "q16", "category": "chatty", "question": "혹시 우리 채팅 기능 넣기로 했었나 뭐야?",
-     "evidence": [[{"doc": "R4", "text": "1:1 채팅을 빼라"}, {"doc": "T5", "text": "chats(1:1 채팅) 테이블은 멘토 피드백으로 삭제"}, {"doc": "T8", "text": "1:1 채팅 (멘토 피드백"}]],
-     "facts": [["빼", "안 넣", "제외", "삭제", "없"]]},
-    {"id": "q17", "category": "chatty", "question": "음 그럼 설문 실제로 몇 명이 한 거야 진짜로?",
-     "evidence": [[{"doc": "C1", "text": "실제는 44명"}]],
-     "facts": [["44"]]},
-    {"id": "q18", "category": "chatty", "question": "그 리뷰 테이블 이름 결국 뭐로 했어 그거?",
-     "evidence": [[{"doc": "C3", "text": "trade_reviews로 갈게"}]],
-     "facts": [["trade_reviews"]]},
-
-    {"id": "q19", "category": "short", "question": "폰트?",
-     "evidence": [[{"doc": "R5", "text": "Pretendard"}]],
-     "facts": [["pretendard"]]},
-    {"id": "q20", "category": "short", "question": "발표 언제?",
-     "evidence": [[{"doc": "M", "text": "11/27 중간 발표"}, {"doc": "R2", "text": "11/27로"}, {"doc": "T8", "text": "11/27 중간 발표"}]],
-     "facts": [["11/27", "27일"]]},
-    {"id": "q21", "category": "short", "question": "시연 누구?",
-     "evidence": [[{"doc": "R2", "text": "시연은 서연"}]],
-     "facts": [["서연"]]},
-    {"id": "q22", "category": "short", "question": "목록 몇 개씩?",
-     "evidence": [[{"doc": "C8", "text": "20개씩"}]],
-     "facts": [["20"]]},
-    {"id": "q23", "category": "short", "question": "노쇼 제재?",
-     "evidence": [[{"doc": "T5", "text": "노쇼가 2번 쌓이면 7일"}]],
-     "facts": [["2번", "두 번"], ["7일"]]},
-    {"id": "q24", "category": "short", "question": "거점 몇 곳?",
-     "evidence": [[{"doc": "T5", "text": "학생회관 1층 로비, 중앙도서관 앞, 공학관 1층 라운지"}, {"doc": "T8", "text": "교내 거점 세 곳"}, {"doc": "R4", "text": "세 곳 정도로"}]],
-     "facts": [["3", "세 곳", "세곳"]]},
-
-    {"id": "q25", "category": "list", "question": "서연이 맡은 작업 뭐 있어?",
-     "evidence": [[{"doc": "LIST", "text": "경쟁 서비스 조사"}], [{"doc": "LIST", "text": "로그인 화면 구현"}]],
-     "facts": [["경쟁 서비스"], ["로그인"]]},
-    {"id": "q26", "category": "list", "question": "이번 주말(11/15~16)까지 마감인 작업 뭐 있어?",
-     "evidence": [[{"doc": "LIST", "text": "로그인 화면 구현"}], [{"doc": "LIST", "text": "DB 설계"}]],
-     "facts": [["로그인"], ["db"]]},
-    {"id": "q27", "category": "list", "question": "민준이 맡은 거 알려줘",
-     "evidence": [[{"doc": "LIST", "text": "DB 설계"}], [{"doc": "LIST", "text": "API 명세"}]],
-     "facts": [["db"], ["api"]]},
-    {"id": "q28", "category": "list", "question": "중간 보고서 마감 언제야?",
-     "evidence": [[{"doc": "LIST", "text": "중간 보고서"}]],
-     "facts": [["11/25", "25일", "11월 25"]]},
-
-    {"id": "q29", "category": "multi", "question": "교수님이 설문 표본에 대해 뭐라 했고 실제 응답은 몇 명이야?",
-     "evidence": [[{"doc": "R1", "text": "학년 쏠림"}], [{"doc": "C1", "text": "실제는 44명"}, {"doc": "T3", "text": "응답 47명"}]],
-     "facts": [["학년", "1학년"], ["44", "47"]]},
-    {"id": "q30", "category": "multi", "question": "교수님이 차별점 한 장으로 하라 했는데 우리 차별점이 뭐야?",
-     "evidence": [[{"doc": "R1", "text": "차별점을 슬라이드 한 장으로"}, {"doc": "M", "text": "차별점을 한 장으로"}], [{"doc": "T1", "text": "학교 이메일 인증으로"}, {"doc": "T4", "text": "같은 학교 인증, 교내 거점 직거래"}]],
-     "facts": [["학교 이메일", "같은 학교", "학교 인증"], ["교내", "거점", "거래 완료", "수수료"]]},
-    {"id": "q31", "category": "multi", "question": "발표는 누가 하고 몇 분이야?",
-     "evidence": [[{"doc": "R2", "text": "발표는 현우"}, {"doc": "M", "text": "현우: 리서치·발표"}], [{"doc": "C5", "text": "10분 제한"}]],
-     "facts": [["현우"], ["10분"]]},
-    {"id": "q32", "category": "multi", "question": "멘토가 빼라고 한 기능 대신 뭘 쓰고, DB에는 어떻게 반영됐어?",
-     "evidence": [[{"doc": "R4", "text": "물품 댓글로 문의"}], [{"doc": "T5", "text": "item_comments"}]],
-     "facts": [["댓글"], ["item_comments", "chats", "삭제"]]},
-
-    {"id": "q33", "category": "unknown", "question": "예산은 얼마로 정했어?", "evidence": [], "unknown": true},
-    {"id": "q34", "category": "unknown", "question": "앱스토어 출시일은 언제야?", "evidence": [], "unknown": true},
-    {"id": "q35", "category": "unknown", "question": "교수님이 최종 발표 점수 기준 말해준 거 있어?", "evidence": [], "unknown": true},
-    {"id": "q36", "category": "unknown", "question": "지난번 회의에서 서버 호스팅 어디로 하기로 했지?", "evidence": [], "unknown": true}
-  ]
+  {
+   "id": "q02",
+   "category": "tail",
+   "question": "인터뷰에서 직거래 장소는 어디를 제일 선호했어?",
+   "evidence": [
+    [
+     {
+      "doc": "T2",
+      "text": "학생회관 1층 로비를 가장 선호"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "학생회관"
+    ]
+   ]
+  },
+  {
+   "id": "q03",
+   "category": "tail",
+   "question": "설문에서 희망 기능 1위가 뭐야?",
+   "evidence": [
+    [
+     {
+      "doc": "T3",
+      "text": "시세 알려주기 (31명)"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "시세"
+    ]
+   ]
+  },
+  {
+   "id": "q04",
+   "category": "tail",
+   "question": "DB 설계에서 거래 후기 테이블은 어떻게 하기로 했어?",
+   "evidence": [
+    [
+     {
+      "doc": "T5",
+      "text": "2차 범위로 미룸"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "2차"
+    ]
+   ]
+  },
+  {
+   "id": "q05",
+   "category": "tail",
+   "question": "중간 보고서에 디자인 일정 위험은 어떻게 대응한다고 적혀 있어?",
+   "evidence": [
+    [
+     {
+      "doc": "T8",
+      "text": "시안 기준으로 먼저 만들고"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "시안"
+    ]
+   ]
+  },
+  {
+   "id": "q06",
+   "category": "tail",
+   "question": "경쟁 조사 결론에서 이미 팔린 물건 문의는 어떻게 막기로 했어?",
+   "evidence": [
+    [
+     {
+      "doc": "T1",
+      "text": "거래 완료 표시를 꼭 넣어서"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "거래 완료"
+    ]
+   ]
+  },
+  {
+   "id": "q07",
+   "category": "tail",
+   "question": "시세 데이터가 처음에 부족하면 어떻게 한다고 했어?",
+   "evidence": [
+    [
+     {
+      "doc": "T8",
+      "text": "표본 3개 미만이면 시세를 숨김"
+     },
+     {
+      "doc": "T5",
+      "text": "sample_count가 3 미만이면"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "3"
+    ],
+    [
+     "숨",
+     "보여 주지 않",
+     "안 보여"
+    ]
+   ]
+  },
+  {
+   "id": "q08",
+   "category": "tail",
+   "question": "인터뷰 종합에서 물건이 몰리는 시기는 언제라고 했어?",
+   "evidence": [
+    [
+     {
+      "doc": "T2",
+      "text": "졸업·이사 시즌(2월, 8월)"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "2월"
+    ],
+    [
+     "8월"
+    ]
+   ]
+  },
+  {
+   "id": "q09",
+   "category": "synonym",
+   "question": "거래 리뷰 기능은 이번에 들어가?",
+   "evidence": [
+    [
+     {
+      "doc": "T5",
+      "text": "trade_reviews(거래 후기)는 2차"
+     },
+     {
+      "doc": "T6",
+      "text": "거래 후기 API도 2차"
+     },
+     {
+      "doc": "T8",
+      "text": "거래 후기 (2차)"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "2차",
+     "안 들어",
+     "빠",
+     "제외",
+     "미뤄",
+     "미룸"
+    ]
+   ]
+  },
+  {
+   "id": "q10",
+   "category": "synonym",
+   "question": "학생들이 제일 싫어하는 점이 뭐였어?",
+   "evidence": [
+    [
+     {
+      "doc": "T3",
+      "text": "사기 걱정 38%"
+     },
+     {
+      "doc": "T2",
+      "text": "가장 큰 걱정은 사기"
+     },
+     {
+      "doc": "T8",
+      "text": "사기 걱정 38%"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "사기"
+    ]
+   ]
+  },
+  {
+   "id": "q11",
+   "category": "synonym",
+   "question": "만나서 물건 주고받는 곳은 어디로 하기로 했어?",
+   "evidence": [
+    [
+     {
+      "doc": "T1",
+      "text": "교내 거점(학생회관 1층"
+     },
+     {
+      "doc": "T5",
+      "text": "학생회관 1층 로비, 중앙도서관 앞"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "학생회관",
+     "중앙도서관",
+     "교내 거점",
+     "공학관"
+    ]
+   ]
+  },
+  {
+   "id": "q12",
+   "category": "synonym",
+   "question": "돈 주고받는 기능은 어떻게 돼?",
+   "evidence": [
+    [
+     {
+      "doc": "T6",
+      "text": "계좌이체 안내 문구만"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "계좌이체"
+    ]
+   ]
+  },
+  {
+   "id": "q13",
+   "category": "synonym",
+   "question": "보고서 길이 제한 있어?",
+   "evidence": [
+    [
+     {
+      "doc": "C7",
+      "text": "A4 5장 이내"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "5장"
+    ]
+   ]
+  },
+  {
+   "id": "q14",
+   "category": "synonym",
+   "question": "발표 몇 분 동안 해야 돼?",
+   "evidence": [
+    [
+     {
+      "doc": "C5",
+      "text": "10분 제한"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "10분"
+    ]
+   ]
+  },
+  {
+   "id": "q15",
+   "category": "chatty",
+   "question": "아 근데 그거 있잖아 로고 색 뭐로 했었지?",
+   "evidence": [
+    [
+     {
+      "doc": "R3",
+      "text": "로고 색은 초록"
+     },
+     {
+      "doc": "R5",
+      "text": "로고 초록"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "초록"
+    ]
+   ]
+  },
+  {
+   "id": "q16",
+   "category": "chatty",
+   "question": "혹시 우리 채팅 기능 넣기로 했었나 뭐야?",
+   "evidence": [
+    [
+     {
+      "doc": "R4",
+      "text": "1:1 채팅을 빼라"
+     },
+     {
+      "doc": "T5",
+      "text": "chats(1:1 채팅) 테이블은 멘토 피드백으로 삭제"
+     },
+     {
+      "doc": "T8",
+      "text": "1:1 채팅 (멘토 피드백"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "빼",
+     "안 넣",
+     "제외",
+     "삭제",
+     "없"
+    ]
+   ]
+  },
+  {
+   "id": "q17",
+   "category": "chatty",
+   "question": "음 그럼 설문 실제로 몇 명이 한 거야 진짜로?",
+   "evidence": [
+    [
+     {
+      "doc": "C1",
+      "text": "실제는 44명"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "44"
+    ]
+   ]
+  },
+  {
+   "id": "q18",
+   "category": "chatty",
+   "question": "그 리뷰 테이블 이름 결국 뭐로 했어 그거?",
+   "evidence": [
+    [
+     {
+      "doc": "C3",
+      "text": "trade_reviews로 갈게"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "trade_reviews"
+    ]
+   ]
+  },
+  {
+   "id": "q19",
+   "category": "short",
+   "question": "폰트?",
+   "evidence": [
+    [
+     {
+      "doc": "R5",
+      "text": "Pretendard"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "pretendard"
+    ]
+   ]
+  },
+  {
+   "id": "q20",
+   "category": "short",
+   "question": "발표 언제?",
+   "evidence": [
+    [
+     {
+      "doc": "M",
+      "text": "11/27 중간 발표"
+     },
+     {
+      "doc": "R2",
+      "text": "11/27로"
+     },
+     {
+      "doc": "T8",
+      "text": "11/27 중간 발표"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "11/27",
+     "27일"
+    ]
+   ]
+  },
+  {
+   "id": "q21",
+   "category": "short",
+   "question": "시연 누구?",
+   "evidence": [
+    [
+     {
+      "doc": "R2",
+      "text": "시연은 서연"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "서연"
+    ]
+   ]
+  },
+  {
+   "id": "q22",
+   "category": "short",
+   "question": "목록 몇 개씩?",
+   "evidence": [
+    [
+     {
+      "doc": "C8",
+      "text": "20개씩"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "20"
+    ]
+   ]
+  },
+  {
+   "id": "q23",
+   "category": "short",
+   "question": "노쇼 제재?",
+   "evidence": [
+    [
+     {
+      "doc": "T5",
+      "text": "노쇼가 2번 쌓이면 7일"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "2번",
+     "두 번"
+    ],
+    [
+     "7일"
+    ]
+   ]
+  },
+  {
+   "id": "q24",
+   "category": "short",
+   "question": "거점 몇 곳?",
+   "evidence": [
+    [
+     {
+      "doc": "T5",
+      "text": "학생회관 1층 로비, 중앙도서관 앞, 공학관 1층 라운지"
+     },
+     {
+      "doc": "T8",
+      "text": "교내 거점 세 곳"
+     },
+     {
+      "doc": "R4",
+      "text": "세 곳 정도로"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "3",
+     "세 곳",
+     "세곳"
+    ]
+   ]
+  },
+  {
+   "id": "q25",
+   "category": "list",
+   "question": "서연이 맡은 작업 뭐 있어?",
+   "evidence": [
+    [
+     {
+      "doc": "LIST",
+      "text": "경쟁 서비스 조사"
+     }
+    ],
+    [
+     {
+      "doc": "LIST",
+      "text": "로그인 화면 구현"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "경쟁 서비스"
+    ],
+    [
+     "로그인"
+    ]
+   ]
+  },
+  {
+   "id": "q26",
+   "category": "list",
+   "question": "이번 주말(11/15~16)까지 마감인 작업 뭐 있어?",
+   "evidence": [
+    [
+     {
+      "doc": "LIST",
+      "text": "로그인 화면 구현"
+     }
+    ],
+    [
+     {
+      "doc": "LIST",
+      "text": "DB 설계"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "로그인"
+    ],
+    [
+     "db"
+    ]
+   ]
+  },
+  {
+   "id": "q27",
+   "category": "list",
+   "question": "민준이 맡은 거 알려줘",
+   "evidence": [
+    [
+     {
+      "doc": "LIST",
+      "text": "DB 설계"
+     }
+    ],
+    [
+     {
+      "doc": "LIST",
+      "text": "API 명세"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "db"
+    ],
+    [
+     "api"
+    ]
+   ]
+  },
+  {
+   "id": "q28",
+   "category": "list",
+   "question": "중간 보고서 마감 언제야?",
+   "evidence": [
+    [
+     {
+      "doc": "LIST",
+      "text": "중간 보고서"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "11/25",
+     "25일",
+     "11월 25"
+    ]
+   ]
+  },
+  {
+   "id": "q29",
+   "category": "multi",
+   "question": "교수님이 설문 표본에 대해 뭐라 했고 실제 응답은 몇 명이야?",
+   "evidence": [
+    [
+     {
+      "doc": "R1",
+      "text": "학년 쏠림"
+     }
+    ],
+    [
+     {
+      "doc": "C1",
+      "text": "실제는 44명"
+     },
+     {
+      "doc": "T3",
+      "text": "응답 47명"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "학년",
+     "1학년"
+    ],
+    [
+     "44",
+     "47"
+    ]
+   ]
+  },
+  {
+   "id": "q30",
+   "category": "multi",
+   "question": "교수님이 차별점 한 장으로 하라 했는데 우리 차별점이 뭐야?",
+   "evidence": [
+    [
+     {
+      "doc": "R1",
+      "text": "차별점을 슬라이드 한 장으로"
+     },
+     {
+      "doc": "M",
+      "text": "차별점을 한 장으로"
+     }
+    ],
+    [
+     {
+      "doc": "T1",
+      "text": "학교 이메일 인증으로"
+     },
+     {
+      "doc": "T4",
+      "text": "같은 학교 인증, 교내 거점 직거래"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "학교 이메일",
+     "같은 학교",
+     "학교 인증"
+    ],
+    [
+     "교내",
+     "거점",
+     "거래 완료",
+     "수수료"
+    ]
+   ]
+  },
+  {
+   "id": "q31",
+   "category": "multi",
+   "question": "발표는 누가 하고 몇 분이야?",
+   "evidence": [
+    [
+     {
+      "doc": "R2",
+      "text": "발표는 현우"
+     },
+     {
+      "doc": "M",
+      "text": "현우: 리서치·발표"
+     }
+    ],
+    [
+     {
+      "doc": "C5",
+      "text": "10분 제한"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "현우"
+    ],
+    [
+     "10분"
+    ]
+   ]
+  },
+  {
+   "id": "q32",
+   "category": "multi",
+   "question": "멘토가 빼라고 한 기능 대신 뭘 쓰고, DB에는 어떻게 반영됐어?",
+   "evidence": [
+    [
+     {
+      "doc": "R4",
+      "text": "물품 댓글로 문의"
+     }
+    ],
+    [
+     {
+      "doc": "T5",
+      "text": "item_comments"
+     }
+    ]
+   ],
+   "facts": [
+    [
+     "댓글"
+    ],
+    [
+     "item_comments",
+     "chats",
+     "삭제"
+    ]
+   ]
+  },
+  {
+   "id": "q33",
+   "category": "unknown",
+   "question": "예산은 얼마로 정했어?",
+   "evidence": [],
+   "unknown": true
+  },
+  {
+   "id": "q34",
+   "category": "unknown",
+   "question": "앱스토어 출시일은 언제야?",
+   "evidence": [],
+   "unknown": true
+  },
+  {
+   "id": "q35",
+   "category": "unknown",
+   "question": "교수님이 최종 발표 점수 기준 말해준 거 있어?",
+   "evidence": [],
+   "unknown": true
+  },
+  {
+   "id": "q36",
+   "category": "unknown",
+   "question": "지난번 회의에서 서버 호스팅 어디로 하기로 했지?",
+   "evidence": [],
+   "unknown": true
+  },
+  {
+   "id": "q37",
+   "category": "unknown",
+   "question": "팀 회식 날짜 정했어?",
+   "evidence": [],
+   "unknown": true
+  },
+  {
+   "id": "q38",
+   "category": "unknown",
+   "question": "발표 리허설은 어디서 하기로 했어?",
+   "evidence": [],
+   "unknown": true
+  },
+  {
+   "id": "q39",
+   "category": "unknown",
+   "question": "디자이너한테 외주 맡기기로 했었나?",
+   "evidence": [],
+   "unknown": true
+  },
+  {
+   "id": "q40",
+   "category": "unknown",
+   "question": "AWS 크레딧 신청한 사람 누구야?",
+   "evidence": [],
+   "unknown": true
+  },
+  {
+   "id": "q41",
+   "category": "unknown",
+   "question": "교수님이 출석 점수 몇 점이라고 하셨지?",
+   "evidence": [],
+   "unknown": true
+  },
+  {
+   "id": "q42",
+   "category": "unknown",
+   "question": "우리 앱 다크 모드는 언제 넣기로 했어?",
+   "evidence": [],
+   "unknown": true
+  }
+ ]
 }

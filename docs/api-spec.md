@@ -12,6 +12,7 @@
 | 로그인 | 로그인·가입 응답의 `access_token`을 `Authorization: Bearer <토큰>` 헤더에 넣기. 토큰은 24시간 유효 |
 | 날짜 | 날짜는 `YYYY-MM-DD`(한국 날짜), 시각은 ISO 8601 UTC (예: `2026-10-20T14:59:59Z` = 한국 10/20 23:59:59) |
 | 마감 | 화면에서 고른 마감 날짜 → 서버가 그날 **23:59:59 (한국 시간)** 으로 저장 |
+| 사람 | 사람은 `{ "user_id", "name", "withdrawn" }`. `withdrawn: true`면 탈퇴한 계정 → 이름 옆에 "(탈퇴)" (같은 이메일로 다시 가입하면 새 계정이 생기고, 예전 기록의 작성자는 예전 계정 그대로라 같은 이름이 둘 보일 수 있음. 11/17) |
 
 ### 에러 응답
 
@@ -109,6 +110,7 @@
 
 ### DELETE `/api/users/me` — 회원 탈퇴
 요청 `{ "password" }` → 응답 204. 모든 프로젝트에서 나가고 로그인 불가. 작업·댓글·제출 기록은 팀에 남음. 혼자 쓰던 프로젝트는 같이 삭제.
+같은 이메일로 다시 가입하면 **새 계정**이 생겨요 (10/12 회의). 예전 댓글·기록의 작성자는 예전 계정(`withdrawn: true`)으로 남아요.
 에러: 400 `WRONG_PASSWORD`, 409 `LEADER_MUST_TRANSFER` (다른 팀원이 있는 프로젝트의 조장이면 조장을 먼저 넘기기. 메시지에 프로젝트 이름)
 
 ### PUT `/api/users/me/llm-consent` — 외부 AI 전송 동의 / 철회
@@ -207,13 +209,24 @@
 |---|---|
 | `TASK_CREATED` | - |
 | `STATUS_CHANGED` | `{from, to, reason}` (마감 자동 판정이면 `actor: null`) |
-| `TASK_EDITED` | `{field}` (TITLE, ASSIGNEES, DUE_AT …) |
+| `TASK_EDITED` | `{field, key, from, to}` **바뀌기 전/후** (11/17). `key`: `title` · `description` · `assignees` · `start_date` · `due_date` · `completion_criteria` · `deliverable_type`. `due_date`는 한국 날짜. 담당자면 `from`/`to`는 user_id 목록이고 `from_people`/`to_people`에 이름까지 → "서연 → 현우" |
 | `TASK_DELETED` | - |
-| `COMMENT_ADDED` | `{preview}` (60자) |
-| `FILE_UPLOADED` / `LINK_ADDED` | `{name}` / `{url}` |
+| `BODY_EDITED` | `{revision_id, version, summary}` 본문 수정 요약 ("3줄 추가, 1줄 지움"). 같은 사람이 10분 안에 이어서 자동 저장한 건 한 줄. **버전 보기**: 아래 본문 버전 API |
+| `COMMENT_ADDED` | `{comment_id, preview, deleted}` (60자). 나중에 지운 댓글은 `preview: ""`, `deleted: true` |
+| `COMMENT_EDITED` / `COMMENT_DELETED` | `{comment_id, preview}` (고친 내용) / `{comment_id}` (`actor`는 지운 사람) |
+| `FILE_UPLOADED` / `FILE_DELETED` | `{name, file_id}` / `{name}` (`actor`는 지운 사람) |
+| `LINK_ADDED` / `LINK_DELETED` | `{url, title}` / `{url}` |
 | `MEMBER_JOINED` / `MEMBER_LEFT` | - (`actor`가 그 사람, `task: null`) |
 
 더 보기: 마지막 항목의 `at`을 `before`로 보내기. `limit` 1~100
+
+### 본문 버전 (11/17, 최근 활동 '버전 보기')
+| 요청 | 설명 |
+|---|---|
+| GET `/api/projects/{id}/tasks/{task_id}/page/revisions?limit=30` | 최신부터 `[{id, version, summary, edited_by, started_at, saved_at}]` |
+| GET `/api/projects/{id}/tasks/{task_id}/page/revisions/{revision_id}` | + `content`(그 버전 본문), `previous`(직전 본문, 바뀐 곳 표시용). 없으면 404 `REVISION_NOT_FOUND` |
+
+자동 저장이라 저장마다 남기지 않고, 같은 사람이 10분 안에 이어서 저장하면 한 버전으로 합쳐요. 11/17 전에 쓴 본문은 버전이 없어요.
 
 ---
 
@@ -515,7 +528,7 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 ### GET `/api/projects/{id}/assistant` — 채팅 창 열 때
 ```json
 { "available": true, "unavailable_code": null, "unavailable_message": null,
-  "task_count": 10, "subtitle": "팀 작업 10개와 댓글·일정을 보고 답해요", "remaining_today": 30,
+  "task_count": 10, "subtitle": "팀 작업 10개와 댓글·일정·AI 팀원 기억를 보고 답해요", "remaining_today": 30,
   "suggestions": ["화면 흐름도 어디까지 됐어?", "다음 주 마감인 작업 뭐 있어?", "최근에 팀에서 정한 거 알려줘"],
   "notice": "작업 내용·댓글·일정은 누구 것이든 답해요 · AI 팀원 확인 피드백은 담당자에게만 보여서 답하지 않아요" }
 ```
@@ -534,12 +547,25 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
     "tasks": [] } }
 ```
 "다음 주 마감인 작업 뭐 있어?"처럼 목록으로 답하면 `tasks`에 카드가 와요 (`sources`에는 `{type: "CALENDAR", label: "팀 달력"}`)
-팀 메모(4-5)를 근거로 답하면 `sources`에 `{type: "MEMORY", label: "팀 메모"}` (누르면 메모 탭). AI 팀원은 답할 때 팀 메모를 항상 **통째로**(10,000자까지) 먼저 읽고, 댓글과 다르면 메모를 따라요
+AI 팀원 기억(4-5)를 근거로 답하면 `sources`에 `{type: "MEMORY", label: "AI 팀원 기억"}` (누르면 메모 탭). AI 팀원은 답할 때 AI 팀원 기억를 항상 **통째로**(10,000자까지) 먼저 읽고, 댓글과 다르면 메모를 따라요
 ```json
 "tasks": [ { "id": 3, "title": "경쟁 브랜드 자료조사", "assignees": [{ "user_id": 3, "name": "현우" }, { "user_id": 2, "name": "서연" }],
              "due_at": "...", "due_label": "10/20", "status": "DRAFTING" } ]
 ```
 화면: `answer` 문장 → `quote`가 있으면 인용 상자 → `tasks` 카드 → 맨 아래 `sources[].label`을 "출처 · …"로
+
+**AI 팀원 기억에 적기 (11/17, Claude Code의 메모리처럼)**: 질문한 팀원이 팀이 새로 정한 것(결정·바뀐 일정·역할)을 말하면 AI가 판단해서 **바로** AI 팀원 기억에 적어요 (승인 단계 없음). 그러면 `answer.memory_update`가 와요
+```json
+"memory_update": { "summary": "AI 팀원 기억에 적었어요: 12/4 중간 점검", "lines": ["12/4 중간 점검"], "version": 6, "undone": false }
+```
+- 채팅에 `summary` + **[되돌리기]** (`POST .../assistant/messages/{id}/undo-memory`). `undone: true`면 버튼 숨기기
+- 메모 화면에는 그 줄이 `kind: "CHAT"`, `chat_message_ids: [id]`로, 버전 기록에는 `source: "CHAT"`으로 보여요
+- 메모 규칙 그대로: AI 줄만 바꾸고, **사람 줄과 다르면 덮어쓰지 않고 `(확인 필요)` 줄**을 붙여요. 채팅에서는 지우지 않고, 한 번에 3줄까지
+- 질문만 했으면 `memory_update: null`
+
+### POST `/api/projects/{id}/assistant/messages/{message_id}/undo-memory` — [되돌리기]
+→ `{undone_lines, memory_version}`. 더한 줄은 빼고, 바꾼 줄은 원래 글로 (출처도 원래대로). **그사이 팀원이 고친 줄은 그대로** 둬요 (사람이 고친 게 이김). 버전 기록에 `REVERT`. 팀원 누구나.
+404 `MEMORY_UPDATE_NOT_FOUND` (그 대화에서 적은 게 없음) · 409 `MEMORY_UNDO_NOTHING` (이미 되돌렸거나 사람이 다 고침)
 
 에러: 403 `ASSISTANT_CONSENT_REQUIRED`, 429 `ASSISTANT_DAILY_LIMIT`(한 사람·한 프로젝트 하루 30번, `ASSISTANT_DAILY_LIMIT`), 502 `ASSISTANT_FAILED`(AI 호출 실패, 횟수 안 깎임), 503 `ASSISTANT_AI_OFF`, 422(빈 질문)
 
@@ -552,7 +578,9 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 - 외부 AI 전송에 **동의한 사람의 글만** 보냄: 작업 본문은 담당자 모두 동의, 댓글은 쓴 사람 동의. 나머지는 "(내용 비공개)"로. 작업 이름·담당·일정은 팀 공용 정보라 보냄
 - 팀원 이름은 '팀원1'처럼 바꿔 보내고 답에서 되돌림. 이메일·전화번호·학번은 가림
 - AI 확인 결과(피드백)는 담당자에게만 보이는 정보라 **보내지 않음**
-- 같은 사람의 지난 질문 3개를 함께 보내서 "그럼 출처는?" 같은 이어서 묻기가 됨
+- 같은 사람의 지난 대화를 **최근 10개(3,000자까지)** 함께 보내서 "그럼 출처는?" 같은 이어서 묻기가 됨 (11/17: 3개 → 10개)
+- **빠르게 (11/17)**: 팀 기록이 8,000자를 넘으면 서버가 질문으로 검색해서(BM25, PR #34 실험의 '서버 검색') 관련 작업 본문·댓글만 보내요. 작업 이름·담당·일정 한 줄과 AI 팀원 기억는 항상 보내서 일정 질문은 그대로 돼요
+- 답에 섞여 나오던 `[T3]` 같은 번호·`` ` `` 기호, 인용의 `` ` ``·따옴표는 서버가 빼요. "관련 작업" 대신 작업 이름으로 말하게 함
 - 키 없이 화면 붙일 때: `LLM_PROVIDER=fake` → 질문 낱말이 겹치는 댓글·본문을 인용해서 답함
 
 ---
@@ -615,7 +643,7 @@ AI는 사람이 'AI 팀원에게 받기'를 누를 때만 불러요.
 
 | 요청 | 설명 |
 |---|---|
-| GET `/api/projects/{id}/records?kind=FEEDBACK&task_id=12` | 목록 (언제 기준 최신순). `counts`는 탭 숫자 (필터와 상관없이 전체). `task_id`는 작업 페이지 '관련 기록' |
+| GET `/api/projects/{id}/records?kind=FEEDBACK&task_id=12` | 목록 (언제 기준 최신순). `counts`는 탭 숫자 (필터와 상관없이 전체). `task_id`는 작업 페이지 '관련 기록'. `limit=3`이면 앞 3개만, `total`은 조건에 맞는 전체 수 → "관련 기록 N개 · 전체 보기" (11/17) |
 | POST `/api/projects/{id}/records` | 새 기록 `{kind, title, source?, occurred_on?, body, task_ids[]}`. `occurred_on` 비우면 오늘 |
 | GET `/api/projects/{id}/records/{rid}` | 열기 (`body`, `version`, `can_delete`) |
 | PATCH `/api/projects/{id}/records/{rid}` | **자동 저장**. 보낸 칸만 바꿈. 바뀐 게 있을 때만 `version` +1. `base_version`을 보내면 그사이 다른 사람이 저장했을 때 409 `VERSION_CONFLICT` |
@@ -641,40 +669,70 @@ AI는 사람이 'AI 팀원에게 받기'를 누를 때만 불러요.
 
 ---
 
-## 4-5. 팀 메모 = AI 팀원의 기억 (11/12, 동민 설계 2단계)
+## 4-5. AI 팀원 기억 (11/12, 동민 설계 2단계)
+
+> 11/17 동민: 화면 이름을 **'팀 메모' → 'AI 팀원 기억'**으로 바꿈. API 주소(`/memory`)와 응답 칸 이름(`memory_update` 등)은 그대로예요.
 Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문서 하나**. AI 팀원은 답할 때 항상 이걸 먼저 읽어요.
 - 처음 열면 빈 칸 4개: `## 정한 것` · `## 일정` · `## 피드백` · `## 역할`
 - **팀원 누구나 바로 고침** (확인 단계 없음). 바뀔 때마다 버전이 남고 **되돌리기** 한 번으로 원래대로
 - **'지금 반영'을 누르면 AI가 고침**: 새 기록(4-4)을 읽고 메모를 고쳐요. **자동으로는 안 고쳐요** (11/15 회의: 1분 주기 자동 반영은 배포 때 호출이 많아서 뺌)
   - 문서를 통째로 다시 쓰지 않고 **줄 단위로만** (추가·바꾸기·지우기). 지우기는 한 번에 3줄까지
   - **사람이 고친 게 이겨요** (동민 #32 리뷰): AI는 **자기가 넣고 아직 사람이 손대지 않은 줄만** 바꾸거나 지워요. 사람이 쓴(또는 고친) 줄과 내용이 다르면 그 줄은 두고 바로 아래에 `- (확인 필요) 새 내용` 줄을 붙여요. 사람 줄은 지우지 않아요
-  - **기록을 지우면** 그 기록에서만 나온 AI 줄도 메모에서 빠져요 (버전 기록에 "지운 기록 'x'에서 나온 줄 N개를 뺐어요"). 다른 기록에서도 나온 줄, 사람이 손댄 줄은 남아요
+  - **기록을 지우면** 그 기록에서만 나온 AI 줄도 메모에서 빠져요 (버전 기록에 "지운 기록 'x'에서 나온 줄 N개를 뺐어요"). 다른 기록에서도 나온 줄, 사람이 손댄 줄은 남아요. 한 번에 여러 기록을 읽어도 AI가 줄마다 근거 기록을 적어서, 그 줄의 근거 기록만 출처로 남아요 (11/17)
   - 잡담·감정·정하지 않은 의견은 안 넣음. 일정이 바뀌면 그 줄을 바꿈 (예: 11/20 → 11/27)
   - 보내는 기록: **쓴 사람과 마지막으로 고친 사람이 모두 외부 AI 전송에 동의한 기록만**. 이름은 '팀원N'으로 바꿔 보내고 되돌림, 이메일·전화·학번 가림
+  - 동의가 없어서 건너뛴 기록은 기억해 뒀다가, **그 사람이 나중에 동의하면 다시 읽어요** (`ai_pending: true`가 됨, 11/17)
   - 안 읽은 기록은 **오래된 것부터** 한 번에 20개·16,000자까지 읽고, '지금 반영' 한 번에 3번까지 이어서 읽어요. 그래도 남으면 `ai_pending: true`
 
 | 요청 | 설명 |
 |---|---|
-| GET `/api/projects/{id}/memory` | `{body, version, updated_by, updated_at, ai_pending, ai_available}`. `updated_by: null` = AI 팀원이 고침. `ai_pending: true`면 "새 기록이 있어요 · 지금 반영" 버튼 |
+| GET `/api/projects/{id}/memory` | `{body, version, updated_by, updated_at, ai_pending, ai_available, lines, pending, refresh}`. `updated_by: null` = AI 팀원이 고침. `ai_pending: true`면 "새 기록이 있어요 · 지금 반영" 버튼. 아래 11/17 칸 참고 |
 | PUT `/api/projects/{id}/memory` | 저장 `{body, base_version}` (10,000자까지). 바뀌었을 때만 version +1. 그사이 다른 사람·AI가 고쳤으면 409 `VERSION_CONFLICT` |
 | GET `/api/projects/{id}/memory/revisions?limit=30` | 버전 기록 (최신부터) `{version, source, edited_by, summary, record_ids, created_at}` |
 | GET `/api/projects/{id}/memory/revisions/{version}` | 그 버전 전체 글 (되돌리기 전에 보기) |
 | POST `/api/projects/{id}/memory/revert` | `{version, base_version}` → 그 글로 **새 버전**을 만듦 (기록은 안 지워짐) |
-| POST `/api/projects/{id}/memory/refresh` | **지금 반영**. 안 읽은 기록이 없으면 `changed: false` · 502 `MEMORY_AI_FAILED`(다시 누르면 됨) · 503 `MEMORY_AI_OFF` |
+| POST `/api/projects/{id}/memory/refresh` | **지금 반영**. 메모 전체(GET과 같은 모양) + `changed`를 돌려줘서 **새로고침 없이** 화면을 바꾸면 돼요. 안 읽은 기록이 없으면 `changed: false` · 409 `MEMORY_REFRESHING`(다른 팀원이 누른 반영을 읽는 중) · 502 `MEMORY_AI_FAILED`(다시 누르면 됨) · 503 `MEMORY_AI_OFF` |
 
-버전 기록 한 줄
+### 새 메모 화면용 (11/17 인준)
+
+**줄별 출처 `lines`** — 내용 줄마다 (제목·빈 줄 제외)
+```json
+{ "index": 6, "text": "교수님: 표본 30명 이상", "section": "피드백", "kind": "RECORD",
+  "records": [{ "id": 12, "title": "중간 발표 피드백", "kind": "FEEDBACK", "deleted": false }],
+  "chat_message_ids": [], "author": null, "needs_check": false }
+```
+- `kind`: `RECORD` 기록에서 (`records`를 눌러 `/records/:id`로) · `CHAT` 채팅에서 (`chat_message_ids`) · `HUMAN` 사람이 씀 (`author`, 모르면 null)
+- `index`는 `body`를 줄바꿈으로 나눈 몇 번째 줄인지 (0부터). `needs_check`는 '(확인 필요)' 줄
+- 사람 줄의 작성자는 버전 기록으로 찾아요: 그 줄이 처음 나타나서 지금까지 계속 남아 있는 버전을 쓴 사람. 사람이 AI 줄을 고치면 그때부터 그 사람 줄
+
+**읽을 기록 `pending`** — '지금 반영' 누르기 전·읽는 중 문구
+```json
+{ "count": 2, "records": [{ "id": 12, "title": "1차 회의", "kind": "MEETING", "deleted": false }],
+  "waiting_consent": 1, "estimated_seconds": 18 }
+```
+- "새 기록 {count}개를 읽는 중이에요 ({estimated_seconds}초쯤 걸려요)" + `records`는 펼쳐서 보기 (오래된 것부터 앞 50개)
+- `estimated_seconds`: 최근 메모 반영 AI 호출 평균(`ai_calls`) × 읽을 묶음 수(20개씩, 최대 3번). 기록이 없으면 묶음당 15초
+- `waiting_consent`: 쓴 사람이 동의하지 않아서 못 읽는 기록 수 (동의하면 다시 읽음)
+
+**반영 상태 `refresh`** — `{status, started_at, finished_at}`
+- `RUNNING`: 누군가 누른 '지금 반영'을 AI가 읽는 중 → 메모 흐리게, 몇 초마다 GET. 다른 팀원 화면·새로고침한 화면에도 보여요
+- `DONE` / `FAILED`: 마지막 반영 결과 · `IDLE`: 아직 안 눌렀음
+- 3분 넘게 `RUNNING`이면 서버가 중간에 멈춘 것으로 보고 `FAILED`로 보여 주고, 다시 누를 수 있어요
+
+### 버전 기록 (변경 이력)
 ```json
 { "version": 5, "source": "AI", "edited_by": null, "summary": "중간 발표 날짜를 11/27로 바꿈",
-  "record_ids": [12], "created_at": "…" }
+  "record_ids": [12], "records": [{ "id": 12, "title": "중간 발표 피드백", "kind": "FEEDBACK", "deleted": false }],
+  "chat_message_id": null, "created_at": "…" }
 ```
-- `source`: `INIT` 처음 · `HUMAN` 사람 (`summary`는 "2줄 추가, 1줄 지움") · `AI` AI 팀원 (`record_ids`로 읽은 기록 링크) · `REVERT` 되돌림
+- `source`: `INIT` 처음 · `HUMAN` 사람 (`summary`는 "2줄 추가, 1줄 지움") · `AI` AI 팀원 (`records`로 읽은 기록 링크) · `REVERT` 되돌림 · `CHAT` 채팅 중 AI 팀원이 고침 (`chat_message_id`)
 - 키 없이 화면 붙일 때 `LLM_PROVIDER=fake`: 기록 줄에 날짜+마감·발표면 일정, '하기로·정했'면 정한 것, 피드백 기록이면 피드백에 넣음
 
 ---
 
 ## 4-6. 첫 계획 'AI 팀원에게 첫 계획 받기' (11/15, 화면은 #35 프로젝트 만들기 → 질문 3개 → 팀 홈 초안)
 
-### 초안 받기 `POST /projects/{project_id}/plan/draft` · 팀원 누구나 · **저장 안 함**
+### 초안 받기 `POST /projects/{project_id}/plan/draft` · 팀원 누구나 · 초안으로 저장 (작업은 안 만듦)
 
 ```json
 {"final_due": "2026-12-30", "outputs": ["앱·사이트", "발표 슬라이드"], "team_size": 4, "style": "daily",
@@ -693,14 +751,17 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
 
 ```json
 {"phases": [
-   {"title": "기획 및 조사", "start_date": "2026-11-15", "end_date": "2026-11-29",
+   {"title": "기획 및 조사", "description": "아이디어를 정하고 비슷한 서비스를 봐요.",
+    "start_date": "2026-11-15", "end_date": "2026-11-29",
     "tasks": [{"title": "경쟁 서비스 3곳 조사", "description": "기존 서비스를 조사해요.",
                "start_date": "2026-11-18", "due_date": "2026-11-22", "criteria": ["서비스 3곳", "출처 링크"]}]},
    {"title": "구현", "start_date": "2026-11-30", "end_date": "2026-12-16", "tasks": []}],
  "note": "남은 45일 중 기획에 2주를 잡았어요.", "dropped": 0, "final_due": "2026-12-30", "style": "daily",
- "remaining_today": 49}
+ "remaining_today": 49, "draft_id": 7, "draft_version": 1}
 ```
 
+- **초안은 서버에 저장돼요** (11/17, `draft_id`). 새로고침하면 `GET /plan/drafts/current`로 이어서 고치기. 아래 '초안 저장' 참고
+- 단계마다 `description` (이 단계에서 하는 일 한 문장, 11/17)
 - `tasks`가 빈 단계 = 큰 단계 (구체적인 작업은 나중에). 담당자는 비어 있음 → 화면에서 사람이 고름
 - 서버가 직접 맞추는 것: 날짜를 오늘~`final_due` 안으로, 단계 이름이 안 맞는 작업은 시작일로 단계를 찾음, AI가 단계를 안 주면 "첫 작업" 단계 하나, daily면 시작이 2주 뒤인 작업 빼기, 이미 있는 작업과 같은 제목·중복 빼기, 개수 넘으면 빼기 (모두 `dropped`로 셈), 조건은 작업당 5개·200자
 - AI에 보내는 것: 오늘·최종 마감·남은 날, 프로젝트 이름·소개, 결과물, 팀원 수, 방식, 입력 칸, 이미 있는 작업 제목·마감 (30개). 이름은 팀원N, 이메일·전화·학번 가림
@@ -733,11 +794,142 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
 | `conditions` | 목록 또는 줄바꿈으로 나눈 글 |
 | `description` | 선택 |
 
-응답 `{"created": 2, "task_ids": [10, 11]}`
+단계에 더 보낼 수 있는 것 (11/17): `description`, `start_date`, `end_date` (비우면 그 단계 작업들의 가장 이른 시작~가장 늦은 마감).
+저장된 초안에서 넣으면 `draft_id`, `draft_version`도 같이.
+
+응답 `{"created": 2, "task_ids": [10, 11], "phase_ids": [3, 4]}`
 
 - **한 번에**: 하나라도 틀리면 아무것도 안 만듦. 422 `errors[].field`에 위치 (예: `phases[0].tasks[1].assignee_ids`), `message`에 작업 제목
-- 단계 이름은 아직 저장 안 함 (달력 띠는 다음 단계). 작업은 한 번에 40개까지
-- 400 `PLAN_EMPTY` (작업 0개) · `PLAN_TOO_MANY`
+- **큰 단계도 저장** (11/17): 이름이 있는 단계는 작업이 없어도 저장 (daily의 나중 단계). 작업은 `phase_id`로 그 단계에 들어감. 이름이 빈 단계의 작업은 단계 없이
+- **두 번 못 넣음**: `draft_id`를 주면 그 초안은 '반영됨'. 같은 초안을 또 넣으면 409 `PLAN_ALREADY_APPLIED` (두 사람이 동시에 눌러도 한 번만). 그사이 초안이 바뀌었으면 409 `VERSION_CONFLICT`
+- 작업은 한 번에 40개까지. 400 `PLAN_EMPTY` (단계도 작업도 없음) · `PLAN_TOO_MANY`
+
+### 초안 저장 (11/17, '새로고침하면 초안이 사라져요')
+팀마다 종류(`INITIAL` 첫 계획 · `REVISION` 대화 후 계획 수정)별로 **열린 초안은 하나**. 실제 작업 반영(계획 넣기)과 따로예요.
+
+| 요청 | 설명 |
+|---|---|
+| GET `/projects/{id}/plan/drafts/current?kind=INITIAL` | 열린 초안 `{id, kind, status, data, version, updated_by, updated_at, applied_at}`. 없으면 404 `PLAN_DRAFT_NOT_FOUND` |
+| POST `/projects/{id}/plan/drafts` | AI 없이 초안 만들기 `{kind, data}` → 201. 같은 종류의 열린 초안은 버려짐 |
+| PUT `/projects/{id}/plan/drafts/{draft_id}` | 자동 저장 `{data, base_version}`. 그사이 바뀌었으면 409 `VERSION_CONFLICT`, 넣었거나 버린 초안이면 409 `PLAN_ALREADY_APPLIED` · `PLAN_DRAFT_CLOSED` |
+| DELETE `/projects/{id}/plan/drafts/{draft_id}` | 버리기 204 |
+
+- `data`는 **화면이 보낸 모양 그대로** 저장해요 (계획 넣기 때 검사). AI가 막 만든 초안은 위 '초안 받기' 응답 모양(+`final_due`, `style`)
+- AI에게 다시 받으면 새 초안이 열리고 앞 초안은 버려져요
+
+## 4-7. 큰 단계 (11/17)
+이름·설명·시작일·종료일·순서. **작업이 없는 단계도 저장** (daily는 가까운 작업만 만들고 나중은 큰 단계로). 팀원 누구나.
+
+| 요청 | 설명 |
+|---|---|
+| GET `/projects/{id}/phases` | 순서대로 `[{id, title, description, start_date, end_date, position, task_count, done_count, current}]`. 팀 홈 **단계 흐름**: `current`는 오늘이 그 기간 안, `done_count`는 완료·제출된 작업 |
+| POST `/projects/{id}/phases` | `{title, description?, start_date, end_date, position?}` → 201. 끝나는 날 < 시작일이면 422. 팀마다 30개까지 |
+| PATCH `/projects/{id}/phases/{phase_id}` | 바꿀 칸만 |
+| PUT `/projects/{id}/phases/order` | `{ids: [...]}` 단계 전부를 원하는 순서대로 → 204 |
+| DELETE `/projects/{id}/phases/{phase_id}` | 204. **작업은 남고** 단계에서만 빠짐 (`phase_id: null`) |
+
+- 작업: `POST`·`PATCH tasks`에 `phase_id` (PATCH에서 `null`이면 단계에서 빼기). 목록·상세 응답에 `phase_id`. 다른 프로젝트 단계면 422
+
+### [AI로 작업 쪼개기] `POST /projects/{id}/phases/split` · 저장 안 함
+큰 단계 하나를 **서로 기다리지 않는 독립 작업** 2~6개로 (작업 안 체크리스트와는 별개).
+```json
+{"phase_id": 3, "hint": "설문은 빼 줘"}
+```
+아직 초안인 단계면 `phase_id` 대신 `{"title", "description", "start_date", "end_date"}`.
+
+응답
+```json
+{"phase": {"id": 3, "title": "자료 조사", "start_date": "2026-11-17", "end_date": "2026-11-26"},
+ "tasks": [{"title": "경쟁 서비스 3곳 조사", "description": "…", "start_date": "2026-11-17", "due_date": "2026-11-20",
+            "criteria": ["서비스 3곳", "출처 링크"]}],
+ "note": "조사와 정리를 나눠서 동시에 할 수 있게 했어요.", "dropped": 0, "remaining_today": 48}
+```
+- 날짜는 단계 기간 안(오늘보다 앞이면 오늘부터)으로 서버가 맞춤. 그 단계에 이미 있는 작업과 같은 제목은 빼고 `dropped`로 셈
+- 담당은 화면에서 골라 `POST tasks`(`phase_id` 포함)로 넣기. AI에 보내는 것: 단계 이름·설명·기간, 덧붙인 말, 그 단계 작업 제목, 프로젝트 소개, AI 팀원 기억 (이름은 팀원N)
+- 하루 횟수는 계획 받기·조건 추천과 같이 셈. 오류는 계획 받기와 같고, 400 `PHASE_REQUIRED` · `PHASE_DATES`, 404 `PHASE_NOT_FOUND`
+
+## 4-8. 대화 후 계획 수정 초안 (11/17, PDF 'AI 계획 수정 초안')
+바뀐 상황을 말하면 AI가 지금 계획(큰 단계·작업)에서 **추가·변경·삭제**할 것을 제안 → 초안으로 저장 → 화면에서 사람이 고친 뒤 한 번에 반영.
+
+### 초안 받기 `POST /projects/{id}/plan/revise` · 아무것도 안 바꿈
+```json
+{"request": "중간 발표가 12/4로 당겨졌어", "message_id": 31}
+```
+`message_id`(선택): 이 채팅 대화를 같이 보고 고치기 (내 대화만, 아니면 404 `MESSAGE_NOT_FOUND`)
+
+응답
+```json
+{"draft_id": 9, "draft_version": 1, "note": "발표가 당겨져서 슬라이드 마감을 앞당겼어요.", "remaining_today": 47,
+ "changes": [
+   {"key": "c1", "op": "update", "target": "task", "id": 12,
+    "before": {"title": "발표 슬라이드", "due_date": "2026-12-10", "start_date": "…", "description": "", "criteria": [], "phase_id": 3, "status": "DRAFTING"},
+    "after": {"due_date": "2026-12-03"}, "reason": "발표가 당겨져서 마감을 앞당겨요."},
+   {"key": "c2", "op": "add", "target": "task", "id": null, "before": null,
+    "after": {"title": "리허설", "description": "…", "start_date": "2026-12-02", "due_date": "2026-12-03", "criteria": ["녹음 링크"], "phase_id": 3},
+    "reason": "…"},
+   {"key": "c3", "op": "delete", "target": "task", "id": 15, "before": {"title": "설문 돌리기", "…": "…"}, "after": {}, "reason": "…"}]}
+```
+- 화면: `before` → `after`로 '전 → 후' (바뀌는 칸만 `after`에). 단계(`target: "phase"`)는 `due_date`가 끝나는 날
+- 서버가 맞추는 것: 없는 작업·단계 번호, 끝난 작업(완료·제출됨) 바꾸기, 바뀌는 게 없는 변경은 버림. 날짜는 오늘 뒤로. 12개까지
+- 초안은 `kind: "REVISION"`으로 저장 (`GET /plan/drafts/current?kind=REVISION`, `PUT /plan/drafts/{id}`로 고친 것 저장)
+- AI에 보내는 것: 단계·작업(이름·담당·상태·기간·단계·조건, 60개), AI 팀원 기억, 고른 대화, 요청 (이름은 팀원N). 하루 횟수는 계획 받기와 같이 셈
+
+### 반영 `POST /projects/{id}/plan/revise/apply` · 한 번에
+```json
+{"draft_id": 9, "draft_version": 2, "changes": [
+  {"op": "update", "target": "task", "id": 12, "due_date": "2026-12-03"},
+  {"op": "add", "target": "phase", "title": "리허설 주간", "start_date": "2026-12-01", "due_date": "2026-12-03"},
+  {"op": "add", "target": "task", "title": "리허설", "due_date": "2026-12-03", "phase_title": "리허설 주간", "owner_ids": [2], "criteria": ["녹음 링크"]},
+  {"op": "delete", "target": "task", "id": 15}]}
+```
+- 칸: `title`, `description`, `start_date`, `due_date`(작업 마감·단계 끝), `criteria`, `phase_id`, `phase_title`(같이 새로 만드는 단계 이름), `owner_ids`(새 작업에서 비우면 반영하는 사람). update는 보낸 칸만 바꿈
+- 순서: 단계 추가 → 단계 바꾸기·지우기 → 작업. **하나라도 틀리면 아무것도 안 바뀜** (422 `errors[].field`에 `changes[i]`)
+- 권한은 평소와 같음: 마감은 조장만(403), 작업 삭제는 조장·만든 사람
+- 응답 `{created_task_ids, updated_task_ids, deleted_task_ids, created_phase_ids, updated_phase_ids, deleted_phase_ids}`
+- `draft_id`를 주면 그 초안은 '반영됨' → 두 번 반영하면 409 `PLAN_ALREADY_APPLIED`
+
+## 4-9. AI 팀원에게 맡기기: 보고서 취합본·PPT 발표 초안 (11/17 동민)
+작업을 만들 때 담당자로 **AI 팀원**을 고르면, 고른 작업·파일을 모아 AI가 보고서나 발표 초안을 만들어요. AI 팀원은 혼자 맡아요 (사람과 같이 못 고름).
+
+### 맡기기 = 작업 만들기 `POST /projects/{id}/tasks`
+```json
+{"title": "중간 발표 자료", "due_date": "2026-12-03", "assignee_ids": [],
+ "ai_assignment": {"formats": ["보고서", "PPT"], "instructions": "발표 10분 분량",
+                   "sources": [{"kind": "TASK", "id": 12}, {"kind": "FILE", "id": 7}]}}
+```
+- `formats`: `보고서`(보고서 취합본) · `PPT`(발표 초안) 하나 또는 둘. `sources`: 이 프로젝트의 사람이 맡은 작업(`TASK`)과 첨부 파일(`FILE`, 30개까지). 다른 프로젝트·지운 자료·AI 작업은 422
+- `ai_assignment`가 있으면 `assignee_ids`는 빈 배열이어야 함 (사람 작업은 그대로 1명 이상)
+- 작업 응답(목록·상세)의 `ai_assignment`: `{formats, instructions, sources: [{kind, id, title, confirmed, owner, deleted}]}`. `confirmed`는 그 작업이 끝났는지 (파일은 항상 true) → 화면 'n / m 확인됨'
+- 고치기: `PATCH tasks/{id}`에 `ai_assignment` (AI 팀원 작업만). AI 작업에 사람 담당자를 넣거나 사람 작업을 AI에게 넘기면 422
+- 사람 담당자가 없어서 **마감 판정·중간 점검·'담당자 없음' 목록에서 빠져요**
+
+### 만들기 `POST /projects/{id}/tasks/{task_id}/ai-deliverable`
+`{"formats": ["PPT"]}` (비우면 맡길 때 고른 형식 전부) → 결과물 상태 (아래 GET과 같은 모양). 팀원 누구나, 형식마다 AI 한 번 (10~30초).
+- 다시 누르면 새 버전 (`version` 2, 3 …). 처음 만들면 작업이 `DRAFTING`(작성 중)
+- AI에 보내는 것: 고른 작업의 제목·담당·완료 조건·본문, 파일에서 꺼낸 글 (자료 하나 4,000자, 전체 24,000자까지). 이름은 팀원N, 연락처·학번 가림
+- **담당자 모두가 동의한 작업, 동의한 사람이 올린 파일만** 보내요. 나머지는 `skipped`에 `reason: NO_CONSENT · DELETED · TOO_LONG`
+- 오류: 403 `AI_CONSENT_REQUIRED`(누른 사람 미동의) · 400 `NOT_AI_TASK` · `AI_NO_SOURCES`(보낼 수 있는 자료가 없음) · 502 `AI_FAILED` · 503 `AI_OFF`
+
+### 보기 `GET /projects/{id}/tasks/{task_id}/ai-deliverable`
+```json
+{"task_id": 31, "status": "DRAFTING", "attempts": 3,
+ "assignment": {"formats": ["보고서", "PPT"], "sources": [{"kind": "TASK", "id": 12, "title": "경쟁 서비스 조사", "confirmed": true, "owner": "서연"}]},
+ "latest": [
+   {"id": 5, "format": "보고서", "version": 1,
+    "content": {"title": "…", "summary": "…", "sections": [{"heading": "…", "body": "문단\n\n문단", "sources": ["S1"]}]},
+    "sources": [{"key": "S1", "kind": "TASK", "id": 12, "title": "경쟁 서비스 조사"}], "skipped": [],
+    "download_path": "/projects/3/tasks/31/ai-deliverable/5/download", "created_by": {"user_id": 2, "name": "서연", "withdrawn": false}, "created_at": "…"},
+   {"id": 6, "format": "PPT", "version": 2,
+    "content": {"title": "…", "slides": [{"title": "…", "bullets": ["…"], "note": "발표 대본", "sources": ["S1", "S2"]}]}, "…": "…"}]}
+```
+- 내용의 `sources`(S1 …)를 `sources[].key`로 찾아 '출처 · 작업 보기' 링크 (`kind: TASK`면 그 작업 페이지)
+- `latest`는 형식마다 최신 하나 (보고서 → PPT 순). 실패한 시도는 `attempts`에만 셈
+
+### 내려받기 `GET .../ai-deliverable/{deliverable_id}/download`
+`.docx`(보고서: 제목·요약·절·절마다 출처) · `.pptx`(표지 + 슬라이드마다 요점, **발표 노트에 대본과 출처**). 로그인 토큰 필요 (fetch → blob)
+
+### 완료 `POST .../ai-deliverable/accept`
+팀원이 확인하고 다듬은 뒤. **조장이나 맡긴 사람만** (403). 결과물이 없으면 400 `AI_NOT_MADE`. 작업이 `COMPLETED` → 진행률에 들어감
 
 ## 5. 아직 정하지 않은 것 (기본값으로 구현해 둠)
 

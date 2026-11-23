@@ -33,7 +33,7 @@ from app.core.time import KST, now_utc, today_kst
 from app.db.session import SessionLocal
 from app.models import Attachment, LlmEvaluation, LlmEvaluationItem, Submission, Task, TaskAssignee, TaskPage, TeamMember, User
 from app.models.codes import COMPLETED, NEEDS_REVISION, SUBMITTED, SUBMITTED_PARTIAL
-from app.services import task_state
+from app.services import ai_log, task_state
 from app.services.llm_client import LlmClient, LlmError, get_client
 
 logger = logging.getLogger("app.ai_check")
@@ -350,6 +350,8 @@ def run_evaluation(db: Session, ev: LlmEvaluation, client: LlmClient, now: datet
     content, _ = redact(_content_of(db, ev), team_member_names(db, task.team_id))
     ev.attempt_count += 1
     db.flush()  # 실패해도 호출 횟수는 셈
+    client = ai_log.logged(client, feature=ev.purpose, prompt_version=PROMPT_VERSION, team_id=task.team_id,
+                           user_id=ev.requested_by)
     try:
         reply = client.complete_json(
             SYSTEM_PROMPT, build_user_prompt(criteria, content), criteria=criteria, content=content

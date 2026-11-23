@@ -150,7 +150,7 @@ def test_ai_updates_memory_on_refresh(client, project, people, ai, db):
     m = _refresh(client, project, lead).json()
     prompt = fake.prompts[0]
     assert "팀원2" in prompt and "서연" not in prompt and "seo@example.com" not in prompt  # 이름·이메일 가림
-    assert "[기록] 피드백 · " in prompt and "교수님" in prompt and "<memory>" in prompt
+    assert "[기록 R" in prompt and "] 피드백 · " in prompt and "교수님" in prompt and "<memory>" in prompt
     assert m["changed"] is True and m["ai_pending"] is False and m["version"] == 2 and m["updated_by"] is None
     assert "## 피드백\n- 교수님: 설문 표본 30명 이상 (서연 담당)\n" in m["body"]  # 이름 되돌림
     rev = client.get(_url(project, "/revisions"), headers=lead.headers).json()[0]
@@ -227,10 +227,10 @@ def test_budget_split_also_keeps_pending(client, project, people, ai, monkeypatc
         _new(client, project, s, title=f"긴 회의 {i}", body="가" * 250)
     fake = ai(Recorder())
     memory.sync_team(project["id"], now_utc())
-    assert fake.prompts[0].count("[기록]") == 2
+    assert fake.prompts[0].count("[기록 R") == 2
     assert client.get(_url(project), headers=s.headers).json()["ai_pending"] is True
     memory.sync_team(project["id"], now_utc())
-    assert fake.prompts[1].count("[기록]") == 1 and "'긴 회의 2'" in fake.prompts[1]
+    assert fake.prompts[1].count("[기록 R") == 1 and "'긴 회의 2'" in fake.prompts[1]
 
 
 def test_human_edit_makes_ai_line_human(client, project, people, ai, db):
@@ -337,7 +337,7 @@ def test_assistant_reads_memory(client, project, people, db):
     p = ctx_prompt()
     assert "[M] 팀 메모\n## 정한 것\n- 팀원2이 정리: 가격은 공식 홈페이지 기준" in p
     c = assistant.build_context(db, _ctx(db, project, s))
-    assert assistant._source_out(c, "M") == {"type": "MEMORY", "label": "팀 메모"}
+    assert assistant._source_out(c, "M") == {"type": "MEMORY", "label": "AI 팀원 기억"}
 
 
 def _ctx(db, project, who):
@@ -347,3 +347,26 @@ def _ctx(db, project, who):
     team = db.get(Team, project["id"])
     member = db.scalar(select(TeamMember).where(TeamMember.team_id == team.id, TeamMember.user_id == who.id))
     return ProjectContext(team=team, member=member)
+
+
+def test_lines_remember_only_their_own_record_when_read_together(client, project, people, ai, db):
+    """11/16 회의 '기록 삭제 때 메모 줄이 덜 지워져요': 한 번에 여러 기록을 읽으면 줄마다 그 묶음 전체가 출처로 남아서
+    기록 하나를 지워도 줄이 안 빠지던 것 → AI가 수정마다 근거 기록(from)을 적고, 그 기록만 출처로 남김."""
+    s = people["seoyeon"]
+    _consent(client, s)
+    r1 = _new(client, project, s, title="잘못 올린 회의록", body="11/20 발표").json()
+    r2 = _new(client, project, s, title="디자인 회의", body="로고 초록").json()
+    fake = ai(Recorder({"edits": [
+        {"op": "add", "section": "일정", "text": "11/20 중간 발표", "old": "", "from": [f"R{r1['id']}"]},
+        {"op": "add", "section": "정한 것", "text": "로고는 초록", "old": "", "from": [f"R{r2['id']}", "R999"]},
+        {"op": "add", "section": "역할", "text": "서연: 프론트", "old": "", "from": []},  # 안 적으면 묶음 전체
+    ], "summary": "a"}))
+    _refresh(client, project, s)
+    assert f"[기록 R{r1['id']}]" in fake.prompts[0] and f"[기록 R{r2['id']}]" in fake.prompts[0]
+    ai_lines = db.scalar(select(TeamMemory.ai_lines).where(TeamMemory.team_id == project["id"]))
+    assert ai_lines == {"11/20 중간 발표": [r1["id"]], "로고는 초록": [r2["id"]],  # 없는 기록 번호(R999)는 버림
+                        "서연: 프론트": sorted([r1["id"], r2["id"]])}
+
+    client.delete(f"/api/projects/{project['id']}/records/{r1['id']}", headers=s.headers)
+    body = client.get(_url(project), headers=s.headers).json()["body"]
+    assert "11/20 중간 발표" not in body and "- 로고는 초록" in body and "- 서연: 프론트" in body

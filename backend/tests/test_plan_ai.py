@@ -225,7 +225,9 @@ def test_apply_is_all_or_nothing(client, project, people):
 
     assert _apply(client, project, me, [{"name": "단계", "tasks": [
         {"title": "지난 마감", "due": _d(-1), "owner": ""}]}]).status_code == 422
-    assert _apply(client, project, me, [{"name": "빈 단계", "tasks": []}]).json()["code"] == "PLAN_EMPTY"
+    assert _apply(client, project, me, [{"name": "", "tasks": []}]).json()["code"] == "PLAN_EMPTY"
+    # 11/17: 이름 있는 단계는 작업이 없어도 저장 (daily의 나중 단계)
+    assert _apply(client, project, me, [{"name": "빈 단계", "tasks": []}]).json()["phase_ids"]
     assert _apply(client, project, people["outsider"], [{"name": "단계", "tasks": [
         {"title": "x", "due": _d(3)}]}]).status_code in (403, 404)
 

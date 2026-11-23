@@ -46,3 +46,4 @@ backend/evals/results/
 frontend/package-lock.json
 backend/evals/qa/results/
 backend/evals/qa/.cache/
+backend/evals/memory/results/

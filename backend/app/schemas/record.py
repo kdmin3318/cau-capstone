@@ -109,6 +109,7 @@ class RecordOut(RecordSummary):
 
 class RecordList(BaseModel):
     counts: dict[str, int] = Field(description="ALL · FEEDBACK · MEETING · CHAT · DECISION · MATERIAL (탭 숫자, 필터와 상관없이 전체)")
+    total: int = Field(0, description="kind·task_id 조건에 맞는 기록 수 (limit 전). 작업 페이지 '관련 기록 N개 · 전체 보기'")
     items: list[RecordSummary]
 
 

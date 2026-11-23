@@ -12,6 +12,15 @@
   동의 안 한 사람의 글은 "(내용 비공개: 외부 AI 전송 미동의)"로만 들어감. 작업 이름·담당·일정은 팀 공용 정보라 보냄
 - 팀원 이름은 '팀원1', '팀원2'로 바꿔 보내고 답을 받은 뒤 되돌림. 이메일·전화번호·학번은 가림
 - AI 확인 결과(피드백)는 담당자에게만 보이는 정보라 아예 보내지 않음
+
+빠르게 (11/16 회의 '작업을 통째로 보내서 느려요')
+- 팀 기록이 FOCUS_OVER자를 넘으면 서버가 질문으로 검색(BM25, PR #34 실험)해서 관련 작업 본문·댓글만 보냄.
+  작업 이름·담당·일정 한 줄과 팀 메모는 항상 보냄 (일정 질문·달력 답은 그대로 되게)
+
+팀 메모에 쓰기 (11/16 회의: Claude Code의 메모리처럼)
+- 대화 중 팀이 새로 정한 것(결정·바뀐 일정·역할)이 나오면 AI가 판단해서 바로 메모에 씀 (승인 단계 없음)
+- 답에 '팀 메모에 적었어요: …'와 [되돌리기]. 메모 화면에는 출처 '채팅에서'와 변경 이력
+- 사람이 쓴 줄은 바꾸지 않고 '(확인 필요)'로 남김 (메모 규칙 그대로)
 """
 
 import logging
@@ -34,7 +43,8 @@ from app.models import (
     User,
 )
 from app.models.codes import DONE_STATUSES
-from app.services import ai_check
+from app.services import ai_check, ai_log, retrieval
+from app.services import memory as memory_service
 from app.services.llm_client import LlmError, get_client
 from app.services.memory import memory_for_prompt
 from app.services.projects import ProjectContext
@@ -44,7 +54,10 @@ logger = logging.getLogger("app.assistant")
 MAX_CONTEXT_CHARS = 24_000
 PAGE_EXCERPT = 1_500  # 작업 본문은 앞부분만 (작업이 많아도 고르게 들어가게)
 COMMENTS_PER_TASK = 15
-HISTORY_TURNS = 3  # 이어서 묻기용으로 함께 보내는 내 지난 질문·답
+HISTORY_TURNS = 10  # 이어서 묻기용으로 함께 보내는 내 지난 질문·답 (11/16 회의: 3개만 기억하던 것)
+HISTORY_CHARS = 3_000  # 지난 대화가 길면 최근 것부터 이만큼만
+FOCUS_OVER = 8_000  # 팀 기록이 이보다 길면 질문으로 검색해서 관련 본문·댓글만 보냄
+FOCUS_CHUNKS = 10
 QUESTION_MAX = 300
 PRIVATE = "(내용 비공개: 외부 AI 전송 미동의)"
 
@@ -52,6 +65,9 @@ STATUS_KO = {
     "NOT_STARTED": "시작 전", "DRAFTING": "작성 중", "NEEDS_REVISION": "보완 필요", "COMPLETED": "완료",
     "SUBMITTED": "제출됨", "SUBMITTED_PARTIAL": "제출됨(일부 미충족)", "MISSED": "미제출",
 }
+
+# 시스템 프롬프트를 고치면 올리기: AI 호출 기록(ai_calls)에서 버전끼리 속도·실패·비용을 비교함
+PROMPT_VERSION = "v2"  # v2: 메모 쓰기(memory), '관련 작업' 대신 작업 이름
 
 SYSTEM_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 팀원이 프로젝트에 대해 물으면 <team> 안의 기록만 보고 짧게 답한다.
 
@@ -66,7 +82,13 @@ SYSTEM_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 팀�
 5. 여러 작업을 나열하는 답(예: 다음 주 마감)은 해당 작업 번호(숫자만)를 task_ids에 순서대로 넣고,
    answer에는 한 문장 요약만 쓴다 (예: "10/19 ~ 10/25에 마감인 작업은 4개예요."). 목록을 answer에 다시 쓰지 않는다.
 6. 사람은 기록에 쓰인 이름(팀원1 등) 그대로 부른다. 말투는 "~예요/~어요"로 친절하게, 2~3문장 이내.
-7. 출력은 JSON 하나만: {"answer": "...", "quote": "", "quote_source": "", "sources": [], "task_ids": []}"""
+   작업을 말할 때는 "관련 작업", "해당 작업" 대신 작업 이름을 쓴다. 기록 번호([T3] 등)는 answer에 쓰지 않는다.
+7. 질문한 팀원이 팀이 새로 정한 것(결정, 바뀐 일정, 역할 분담)을 알려 주면, 팀이 앞으로도 알아야 할 것만 memory에 적는다.
+   - 줄마다 op(add 또는 replace), section(정한 것·일정·피드백·역할 중 하나), text(80자 이내 한 줄), old.
+   - [M] 팀 메모에 같은 뜻의 줄이 있으면 넣지 않는다. 내용이 바뀐 줄은 replace로 하고 old에 그 줄을 글자 그대로 복사한다.
+   - 질문만 했거나, 아직 정하지 않은 의견·추측·잡담이면 memory는 빈 배열. 한 번에 3줄까지.
+   - 메모에 적었으면 answer 끝에 "기억해 둘게요."처럼 한마디 덧붙인다.
+8. 출력은 JSON 하나만: {"answer": "...", "quote": "", "quote_source": "", "sources": [], "task_ids": [], "memory": []}"""
 
 RESPONSE_SCHEMA = {
     "type": "OBJECT",
@@ -76,9 +98,22 @@ RESPONSE_SCHEMA = {
         "quote_source": {"type": "STRING"},
         "sources": {"type": "ARRAY", "items": {"type": "STRING"}},
         "task_ids": {"type": "ARRAY", "items": {"type": "INTEGER"}},
+        "memory": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "op": {"type": "STRING", "enum": ["add", "replace"]},
+                    "section": {"type": "STRING"},
+                    "text": {"type": "STRING"},
+                    "old": {"type": "STRING"},
+                },
+                "required": ["op", "section", "text", "old"],
+            },
+        },
     },
-    "required": ["answer", "quote", "quote_source", "sources", "task_ids"],
-    "propertyOrdering": ["answer", "quote", "quote_source", "sources", "task_ids"],
+    "required": ["answer", "quote", "quote_source", "sources", "task_ids", "memory"],
+    "propertyOrdering": ["answer", "quote", "quote_source", "sources", "task_ids", "memory"],
 }
 
 
@@ -157,6 +192,8 @@ def build_context(db: Session, ctx: ProjectContext) -> Context:
         return out
 
     lines: list[str] = [f"오늘: {today_kst():%Y-%m-%d} ({'월화수목금토일'[today_kst().weekday()]})"]
+    by_key: dict[str, str] = {}  # 검색해서 고를 때 쓰는 기록별 글 (작업은 머리 한 줄과 전체를 따로)
+    heads: dict[str, str] = {}
     leaders = set(db.scalars(select(TeamMember.user_id).where(TeamMember.team_id == team_id, TeamMember.role == "LEADER", TeamMember.left_at.is_(None))))
     lines.append("팀원: " + ", ".join(alias[u.id] + (" (조장)" if u.id in leaders else "") for u in members))
     memo = memory_for_prompt(db, team_id)
@@ -192,6 +229,7 @@ def build_context(db: Session, ctx: ProjectContext) -> Context:
         task_text = "\n".join(body_lines)
         sources[f"T{t.id}"] = Source(f"T{t.id}", t, task_text)
         lines.append(task_text)
+        by_key[f"T{t.id}"], heads[f"T{t.id}"] = task_text, head
         for c in reversed(comments[t.id]):  # 오래된 것부터
             key = f"C{c.id}"
             if c.author_id in consented:
@@ -202,15 +240,40 @@ def build_context(db: Session, ctx: ProjectContext) -> Context:
             line = f"[{key}] '{scrub(t.title)}' 댓글 · {who(c.author_id)} · {_fmt_dt(c.created_at)}: {text}"
             sources[key] = Source(key, t, text, author_id=c.author_id, at=c.created_at)
             lines.append(line)
+            by_key[key] = line
             n_comments += 1
 
     prompt = "\n".join(lines)
+    header = lines[: 3 if memo_text else 2]
     if len(prompt) > MAX_CONTEXT_CHARS:
         prompt = prompt[:MAX_CONTEXT_CHARS] + "\n…(기록이 많아서 여기까지만)"
     return Context(
         prompt=prompt, sources=sources, tasks={t.id: t for t in tasks}, assignees=assignees, alias=alias, names=names,
         task_count=len(tasks), comment_count=n_comments, private_count=private, redacted=redacted,
+        extra={"header": header, "by_key": by_key, "heads": heads, "full_chars": len("\n".join(lines))},
     )
+
+
+def focus(c: Context, query: str) -> tuple[str, bool]:
+    """기록이 길면 질문으로 검색해서 관련 작업 본문·댓글만 (작업 머리 한 줄·팀 메모는 모두). (보낼 글, 골랐는지)"""
+    if c.extra.get("full_chars", 0) <= FOCUS_OVER:
+        return c.prompt, False
+    by_key, heads = c.extra["by_key"], c.extra["heads"]
+    docs = [retrieval.Doc(key=k, title=(c.sources[k].task.title if c.sources[k].task else ""), text=v)
+            for k, v in by_key.items()]
+    hits = retrieval.Index(docs).search(query, k=FOCUS_CHUNKS)
+    picked = {ch.doc.key for _, ch in hits}
+    picked |= {f"T{c.sources[k].task.id}" for k in picked if k.startswith("C") and c.sources[k].task}
+    out = list(c.extra["header"])
+    for k, v in by_key.items():
+        if k in picked:
+            out.append(v)
+        elif k in heads:
+            out.append(heads[k])  # 고르지 않은 작업도 이름·담당·일정은 (달력 질문용)
+    text = "\n".join(out)
+    if len(text) > MAX_CONTEXT_CHARS:
+        text = text[:MAX_CONTEXT_CHARS] + "\n…(기록이 많아서 여기까지만)"
+    return text, True
 
 
 # ---------- 제한·기록 ----------
@@ -308,7 +371,7 @@ def _source_out(c: Context, key: str) -> dict | None:
     if key == "CALENDAR":
         return {"type": "CALENDAR", "label": "팀 달력"}
     if key == "M":
-        return {"type": "MEMORY", "label": "팀 메모"} if "M" in c.sources else None
+        return {"type": "MEMORY", "label": "AI 팀원 기억"} if "M" in c.sources else None
     s = c.sources.get(key)
     if s is None:
         return None
@@ -323,8 +386,21 @@ def _source_out(c: Context, key: str) -> dict | None:
     return {"type": "TASK", "task_id": s.task.id, "task_title": s.task.title, "label": s.task.title}
 
 
+def _clean_quote(q: str) -> str:
+    """인용에 같이 들어오던 ` 기호·따옴표 빼기 (11/16 회의)."""
+    return q.replace("`", "").strip().strip("\"'“”‘’").strip()
+
+
+def _clean_answer(text: str) -> str:
+    """답에 섞여 나오는 기록 번호([T3])·` 기호 빼기."""
+    import re
+
+    text = re.sub(r"\s*\[(?:T|C)\d+\]|\s*\[M\]", "", text)
+    return text.replace("`", "").strip()
+
+
 def _interpret(data: dict, c: Context) -> dict:
-    answer = _restore(str(data.get("answer") or "").strip(), c) or "답을 만들지 못했어요. 다른 말로 물어봐 주세요."
+    answer = _restore(_clean_answer(str(data.get("answer") or "")), c) or "답을 만들지 못했어요. 다른 말로 물어봐 주세요."
     keys = [str(k).strip().strip("[]") for k in (data.get("sources") or []) if str(k).strip()]
     sources, seen = [], set()
     for k in keys:
@@ -333,10 +409,10 @@ def _interpret(data: dict, c: Context) -> dict:
             sources.append(out)
             seen.add(k)
     quote = None
-    q, qs = str(data.get("quote") or "").strip(), str(data.get("quote_source") or "").strip().strip("[]")
+    q, qs = _clean_quote(str(data.get("quote") or "")), str(data.get("quote_source") or "").strip().strip("[]")
     src = c.sources.get(qs)
     if q and src and ai_check.quote_in_text(q, src.text):
-        quote = {"text": _restore(q.strip("\"'“”"), c), "source": _source_out(c, qs)}
+        quote = {"text": _restore(_clean_quote(q), c), "source": _source_out(c, qs)}
         if qs not in seen:
             sources.insert(0, _source_out(c, qs))
     tasks = []
@@ -357,10 +433,17 @@ def ask(db: Session, ctx: ProjectContext, user: User, question: str) -> Assistan
     if reason:
         status, message = UNAVAILABLE[reason]
         raise AppError(status, f"ASSISTANT_{reason}", message)
-    client = get_client()
+    client = ai_log.logged(get_client(), feature="ASK", prompt_version=PROMPT_VERSION, team_id=ctx.team.id,
+                           user_id=user.id)
     c = build_context(db, ctx)
     turns = [m for m in history(db, ctx, user.id, HISTORY_TURNS) if m.status == "DONE" and m.answer]
-    past = "\n".join(f"- 질문: {m.question}\n  답: {m.answer.get('answer', '')}" for m in turns)
+    kept: list[str] = []
+    for m in reversed(turns):  # 최근 것부터 HISTORY_CHARS까지
+        item = f"- 질문: {m.question}\n  답: {m.answer.get('answer', '')}"
+        if sum(len(x) for x in kept) + len(item) > HISTORY_CHARS:
+            break
+        kept.insert(0, item)
+    past = "\n".join(kept)
     # 지난 질문·답도 지금 질문과 똑같이 가림 (동민 #23 리뷰: 이메일이 <previous>로 그대로 나가던 것)
     past, _ = ai_check.redact(past, [])
     scrub_q, _ = ai_check.redact(question, [])
@@ -368,24 +451,35 @@ def ask(db: Session, ctx: ProjectContext, user: User, question: str) -> Assistan
         if len(name) >= 2:
             scrub_q = scrub_q.replace(name, c.alias[uid])
             past = past.replace(name, c.alias[uid])
-    user_prompt = f"<team>\n{c.prompt}\n</team>\n\n"
+    team_text, focused = focus(c, f"{scrub_q} {turns[-1].question if turns else ''}")
+    user_prompt = f"<team>\n{team_text}\n</team>\n\n"
     if past:
         user_prompt += f"<previous>\n{past}\n</previous>\n\n"
     user_prompt += f"<question>{scrub_q}</question>"
 
     msg = AssistantMessage(team_id=ctx.team.id, user_id=user.id, question=question, status="DONE")
+    edits: list = []
     try:
         reply = client.chat_json(SYSTEM_PROMPT, user_prompt, schema=RESPONSE_SCHEMA)
-        msg.answer = _interpret(reply.data if isinstance(reply.data, dict) else {}, c)
+        data = reply.data if isinstance(reply.data, dict) else {}
+        msg.answer = _interpret(data, c)
         msg.answer["context"] = {
             "task_count": c.task_count, "comment_count": c.comment_count, "private_count": c.private_count,
+            "focused": focused,
         }
         msg.model = reply.model
+        edits = [{k: _restore(str(v), c) if isinstance(v, str) else v for k, v in e.items()}
+                 for e in (data.get("memory") or []) if isinstance(e, dict)]
     except LlmError as e:
         msg.status = "FAILED"
         msg.error = str(e)[:200]
         logger.warning("AI 팀원 답 실패: team=%s %s", ctx.team.id, e)
     db.add(msg)
+    if edits and msg.status == "DONE":
+        db.flush()  # 메시지 번호가 메모 줄의 출처
+        update = memory_service.write_from_chat(db, ctx.team.id, msg.id, edits, by=user.id)
+        if update:
+            msg.answer = {**msg.answer, "memory_update": update}
     db.commit()
     db.refresh(msg)
     if msg.status == "FAILED":
@@ -403,9 +497,24 @@ def overview(db: Session, ctx: ProjectContext, user: User) -> dict:
         "unavailable_code": reason,
         "unavailable_message": UNAVAILABLE[reason][1] if reason else None,
         "task_count": task_count,
-        "subtitle": f"팀 작업 {task_count}개와 댓글·일정을 보고 답해요",
+        "subtitle": f"팀 작업 {task_count}개와 댓글·일정·AI 팀원 기억을 보고 답해요",
         "remaining_today": max(0, limit - used_today(db, ctx, user.id)),
         "suggestions": suggestions(db, ctx, user.id),
         "notice": "작업 내용·댓글·일정은 누구 것이든 답해요 · AI 팀원 확인 피드백은 담당자에게만 보여서 답하지 않아요",
     }
 
+
+
+def undo_memory(db: Session, ctx: ProjectContext, user: User, message_id: int) -> dict:
+    """[되돌리기]: 그 대화에서 AI가 메모에 적은 줄을 되돌림. 팀원 누구나 (메모는 팀 공용)."""
+    msg = db.scalar(select(AssistantMessage).where(AssistantMessage.id == message_id,
+                                                   AssistantMessage.team_id == ctx.team.id).with_for_update())
+    info = (msg.answer or {}).get("memory_update") if msg else None
+    if info is None:
+        raise AppError(404, "MEMORY_UPDATE_NOT_FOUND", "이 대화에서 메모에 적은 게 없어요.")
+    if info.get("undone"):
+        raise AppError(409, "MEMORY_UNDO_NOTHING", "이미 되돌렸어요.")
+    m, undone = memory_service.undo_chat(db, ctx, msg.id, info)
+    msg.answer = {**msg.answer, "memory_update": {**info, "undone": True}}
+    db.commit()
+    return {"undone_lines": undone, "memory_version": m.version}

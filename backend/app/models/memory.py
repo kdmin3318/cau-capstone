@@ -27,12 +27,15 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
 
-MEMORY_SOURCES = ("INIT", "HUMAN", "AI", "REVERT")
+MEMORY_SOURCES = ("INIT", "HUMAN", "AI", "REVERT", "CHAT")  # CHAT: 채팅 중 AI 팀원이 고침
 
 
 class TeamMemory(Base):
     __tablename__ = "team_memories"
-    __table_args__ = (CheckConstraint("char_length(body) <= 10000", name="ck_team_memories_body_length"),)
+    __table_args__ = (
+        CheckConstraint("char_length(body) <= 10000", name="ck_team_memories_body_length"),
+        CheckConstraint("refresh_status IN ('IDLE', 'RUNNING', 'DONE', 'FAILED')", name="ck_team_memories_refresh_status"),
+    )
 
     team_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("teams.id", ondelete="CASCADE"), primary_key=True)
     body: Mapped[str] = mapped_column(Text, nullable=False)
@@ -45,7 +48,14 @@ class TeamMemory(Base):
     ai_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # AI가 넣고 아직 사람이 손대지 않은 줄 → 어느 기록에서 나왔는지 {줄(비교용): [기록 id]}
     # AI는 이 줄만 바꾸거나 지울 수 있음 (동민 #32 리뷰: 사람이 고친 게 이긴다). 기록을 지우면 그 기록에서만 나온 줄도 뺌
+    # 값의 숫자는 기록 id, "chat:12"는 채팅 메시지 12에서 AI 팀원이 쓴 줄 (11/17)
     ai_lines: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default="{}")
+    # 쓴 사람이 외부 AI 전송에 동의하지 않아서 건너뛴 기록 id. 나중에 동의하면 다시 읽음 (11/16 회의)
+    ai_skipped: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
+    # '지금 반영' 상태 (11/17 인준: 새로고침 없이 화면 갱신, 다른 팀원 화면에도 '읽는 중')
+    refresh_status: Mapped[str] = mapped_column(String(8), nullable=False, server_default="IDLE")
+    refresh_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    refresh_finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class MemoryRevision(Base):
@@ -54,7 +64,7 @@ class MemoryRevision(Base):
     __tablename__ = "memory_revisions"
     __table_args__ = (
         UniqueConstraint("team_id", "version", name="uq_memory_revisions_team_version"),
-        CheckConstraint("source IN ('INIT', 'HUMAN', 'AI', 'REVERT')", name="ck_memory_revisions_source"),
+        CheckConstraint("source IN ('INIT', 'HUMAN', 'AI', 'REVERT', 'CHAT')", name="ck_memory_revisions_source"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)

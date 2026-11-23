@@ -46,7 +46,7 @@ def _out(db, rows) -> list[NotificationOut]:
                 message=n.message,
                 project=ProjectBrief(id=team.id, name=team.name),
                 task=TaskBrief(id=task.id, title=task.title, deleted=task.deleted_at is not None) if task else None,
-                actor=PersonBrief(user_id=actor.id, name=actor.name) if actor else None,
+                actor=PersonBrief.of(actor) if actor else None,
                 can_respond=svc.can_respond(db, n, task),
                 response=n.response,
                 requested_due_date=n.requested_due_date,
@@ -138,7 +138,7 @@ def attention(project_id: int, ctx: Project, db: DbSession) -> list[AttentionOut
         AttentionOut(
             kind=a.kind,
             task=TaskBrief(id=a.task.id, title=a.task.title, deleted=False),
-            user=PersonBrief(user_id=a.user_id, name=users[a.user_id].name if a.user_id in users else "팀원")
+            user=(PersonBrief.of(users[a.user_id]) if a.user_id in users else PersonBrief(user_id=a.user_id, name="팀원"))
             if a.user_id is not None
             else None,
             since=a.since,

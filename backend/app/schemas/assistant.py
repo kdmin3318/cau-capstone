@@ -19,7 +19,7 @@ class AskRequest(RequestModel):
 
 
 class SourceOut(BaseModel):
-    type: str = Field(description="COMMENT(댓글) · TASK(작업) · CALENDAR(팀 달력) · MEMORY(팀 메모)")
+    type: str = Field(description="COMMENT(댓글) · TASK(작업) · CALENDAR(팀 달력) · MEMORY(AI 팀원 기억)")
     label: str = Field(description="화면에 그대로: '경쟁 브랜드 자료조사 · 서연 댓글 10/16', '팀 달력'")
     task_id: int | None = None
     task_title: str | None = None
@@ -41,11 +41,26 @@ class TaskCard(BaseModel):
     status: str
 
 
+class MemoryUpdateOut(BaseModel):
+    """대화 중 AI 팀원이 기억에 적은 것 (11/16 회의). 채팅에 'AI 팀원 기억에 적었어요: …' + [되돌리기]."""
+
+    summary: str = Field(description="'AI 팀원 기억에 적었어요: 중간 점검 12/4'")
+    lines: list[str] = Field(description="새로 적은 줄 (사람 줄과 다르면 '(확인 필요) …' 줄)")
+    version: int = Field(description="적은 뒤의 메모 version")
+    undone: bool = Field(description="이미 되돌렸으면 true → [되돌리기] 숨기기")
+
+
 class AnswerOut(BaseModel):
     answer: str
     quote: QuoteOut | None = None
     sources: list[SourceOut] = []
     tasks: list[TaskCard] = Field(default=[], description="작업 목록으로 답할 때 카드 (DB 값으로 만듦)")
+    memory_update: MemoryUpdateOut | None = Field(None, description="이 대화에서 AI 팀원 기억에 적었으면")
+
+
+class UndoMemoryOut(BaseModel):
+    undone_lines: list[str]
+    memory_version: int
 
 
 class MessageOut(BaseModel):

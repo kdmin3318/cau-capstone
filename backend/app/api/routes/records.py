@@ -30,7 +30,7 @@ _errors = {
 
 def _person(users: dict, uid: int) -> PersonBrief:
     u = users.get(uid)
-    return PersonBrief(user_id=uid, name=u.name if u else "(알 수 없음)")
+    return PersonBrief.of(u) if u else PersonBrief(user_id=uid, name="(알 수 없음)")
 
 
 def _summaries(db: Session, rows: list[TeamRecord]) -> list[RecordSummary]:
@@ -58,9 +58,10 @@ def list_records(
     project_id: int, ctx: Project, db: DbSession,
     kind: Annotated[RecordKind | None, Query(description="종류 탭")] = None,
     task_id: Annotated[int | None, Query(description="이 작업과 연결된 기록만 (작업 페이지 '관련 기록')")] = None,
+    limit: Annotated[int | None, Query(ge=1, le=200, description="앞에서 몇 개만 (작업 페이지는 3 → total로 '전체 보기')")] = None,
 ) -> RecordList:
     counts, rows = svc.list_records(db, ctx, kind=kind, task_id=task_id)
-    return RecordList(counts=counts, items=_summaries(db, rows))
+    return RecordList(counts=counts, total=len(rows), items=_summaries(db, rows[:limit] if limit else rows))
 
 
 @router.post("", response_model=RecordOut, status_code=status.HTTP_201_CREATED, summary="새 기록", responses=_errors)

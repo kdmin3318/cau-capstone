@@ -1,3 +1,4 @@
+import { personName } from "./people"
 import { demoMode, demoRequest, demoBlob } from "./demoApi"
 import { parsePeople } from "./people"
 import type { Project } from "./projectStore"
@@ -186,17 +187,17 @@ export async function listTeamFiles(projectId: string, signal?: AbortSignal): Pr
   if (!Array.isArray(value)) throw new Error("파일 목록 응답 형식이 맞지 않아요.")
   return value.map(raw => {
     const f = raw as Record<string, any>
-    return { id: Number(f.id), name: String(f.name ?? ""), sizeBytes: Number(f.size_bytes ?? 0), mimeType: String(f.mime_type ?? ""), readable: f.readable === true, taskId: Number(f.task?.id), taskTitle: String(f.task?.title ?? ""), uploader: String(f.created_by?.name ?? ""), createdAt: String(f.created_at ?? ""), downloadPath: String(f.download_path ?? "") }
+    return { id: Number(f.id), name: String(f.name ?? ""), sizeBytes: Number(f.size_bytes ?? 0), mimeType: String(f.mime_type ?? ""), readable: f.readable === true, taskId: Number(f.task?.id), taskTitle: String(f.task?.title ?? ""), uploader: personName(f.created_by, ""), createdAt: String(f.created_at ?? ""), downloadPath: String(f.download_path ?? "") }
   })
 }
 export type ActivityItem = { type: string; at: string; actor: string | null; taskId: number | null; taskTitle: string | null; taskDeleted: boolean; detail: Record<string, unknown> }
-export async function listActivity(projectId: string, before?: string, signal?: AbortSignal): Promise<ActivityItem[]> {
-  const query = new URLSearchParams({ limit: "20", ...(before ? { before } : {}) })
+export async function listActivity(projectId: string, before?: string, signal?: AbortSignal, options: {taskId?: string; limit?: number} = {}): Promise<ActivityItem[]> {
+  const query = new URLSearchParams({ limit: String(options.limit ?? 20), ...(options.taskId ? {task_id: options.taskId} : {}), ...(before ? { before } : {}) })
   const value = unwrap(await request(`/projects/${encodeURIComponent(projectId)}/activity?${query}`, { signal }))
   if (!Array.isArray(value)) throw new Error("활동 응답 형식이 맞지 않아요.")
   return value.map(raw => {
     const a = raw as Record<string, any>
-    return { type: String(a.type), at: String(a.at), actor: a.actor?.name ?? null, taskId: a.task ? Number(a.task.id) : null, taskTitle: a.task?.title ?? null, taskDeleted: a.task?.deleted === true, detail: (a.detail ?? {}) as Record<string, unknown> }
+    return { type: String(a.type), at: String(a.at), actor: a.actor ? personName(a.actor) : null, taskId: a.task ? Number(a.task.id) : null, taskTitle: a.task?.title ?? null, taskDeleted: a.task?.deleted === true, detail: (a.detail ?? {}) as Record<string, unknown> }
   })
 }
 // Downloads need the login header, so fetch the file and hand it to the browser as a blob
