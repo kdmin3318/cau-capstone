@@ -154,6 +154,9 @@ def main(argv=None) -> int:
     if client is None:
         print("LLM_PROVIDER가 off예요. .env에 gemini 설정을 넣거나 --fake로 시험해 보세요.")
         return 2
+    from evals.scoreboard import Meter, record
+
+    meters = {"records": Meter(client), "chat": Meter(client)}  # 성적표용: 기억 반영 / 채팅 따로 (11/23)
     data = json.loads(Path(args.cases).read_text(encoding="utf-8"))
     wanted = {x.strip() for x in args.only.split(",") if x.strip()}
     cases = [c for c in data["cases"] if not wanted or c["id"] in wanted]
@@ -167,7 +170,7 @@ def main(argv=None) -> int:
             try:
                 for left in range(2, -1, -1):  # 429·503이면 기다렸다 2번까지 다시
                     try:
-                        after, ai = run(c, client, data["today"], data["members"])
+                        after, ai = run(c, meters[c["kind"]], data["today"], data["members"])
                         break
                     except LlmError as e:
                         if left and any(code in str(e) for code in ("429", "503")):
@@ -195,6 +198,17 @@ def main(argv=None) -> int:
     name = f"{datetime.now().astimezone():%Y%m%d-%H%M%S}_{getattr(client, 'model', 'ai')}.json"
     (out / name).write_text(json.dumps({"summary": s, "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"\n자세한 결과: evals/memory/results/{name}")
+    if not wanted:  # 전부 돌렸을 때만 성적표에
+        from app.services import assistant, memory
+
+        pct = lambda v: "-" if v is None else f"{v:.0%}"
+        rec_cases = sum(c["kind"] == "records" for c in cases)
+        record("MEMORY", headline=f"반영 {pct(s['반영 재현율'])} · 출처 {pct(s['출처 정확도'])} · 덮어쓰기 {s['사람 줄 덮어쓰기 (0이어야 함)']}",
+               metrics=s, cases=rec_cases, model=client.model, prompt_version=memory.PROMPT_VERSION,
+               meter=meters["records"], note=f"{args.repeat}번 반복, 실패 {s['실패']}")
+        record("CHAT_MEMORY", headline=f"쓰기 {pct(s['채팅 쓰기 재현율'])} · 잘못 씀 {pct(s['채팅 잘못 쓴 비율'])} · 조언 {pct(s['조언 맞게 한 비율'])}",
+               metrics=s, cases=len(cases) - rec_cases, model=client.model, prompt_version=assistant.PROMPT_VERSION,
+               meter=meters["chat"], note=f"{args.repeat}번 반복, 실패 {s['실패']}")
     return 0
 
 

@@ -456,6 +456,10 @@ def main(argv=None) -> int:
         return 0
 
     client = FakeQA() if fake else get_client()
+    if client is not None and not fake:
+        from evals.scoreboard import Meter
+
+        client = Meter(client)  # 성적표용 호출 시간·토큰 (11/23)
     if client is None:
         print("LLM_PROVIDER가 off예요. .env에 gemini 설정을 넣거나 --provider fake로 시험해 보세요.")
         return 2
@@ -501,6 +505,15 @@ def main(argv=None) -> int:
     out.write_text(json.dumps({"model": client.model, "embed_model": getattr(embedder, "model", None), "summary": summ,
                                "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"\n자세한 결과: {out}")
+    if not fake and "B" in summ:  # 서비스와 같은 방식(B)만 성적표에
+        from evals.scoreboard import record
+
+        b = summ["B"]
+        record("ASK", headline=f"정답률 {b['accuracy']:.0%} · 지어냄 {b['made_up']:.0%}" if b.get("made_up") is not None
+               else f"정답률 {b['accuracy']:.0%}",
+               metrics={k: b.get(k) for k in ("accuracy", "evidence", "made_up", "errors")},
+               cases=len(questions), model=client.model, prompt_version="qa-B (검색 실험용 프롬프트)",
+               meter=client, note="방식 B: 서버 검색 + 필요할 때 도구")
     if not args.no_log and not fake:
         log = QA_DIR / "experiment-log.md"
         if not log.exists():
