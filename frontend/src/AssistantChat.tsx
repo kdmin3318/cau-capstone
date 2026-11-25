@@ -1,3 +1,4 @@
+import AiTeamUsage from "./AiTeamUsage"
 import PlanRevision from "./PlanRevision"
 import type { Person } from "./people"
 import { personName } from "./people"
@@ -144,8 +145,7 @@ export default function AssistantChat({ projectId, people = [] }: { projectId: s
         old
           ? {
               ...old,
-              remaining_today: Math.max(0, old.remaining_today - 1),
-              available: old.remaining_today > 1,
+              
             }
           : old,
       )
@@ -278,7 +278,7 @@ export default function AssistantChat({ projectId, people = [] }: { projectId: s
             {overview && !overview.available && (
               <p className="text-sm text-muted">
                 {overview.unavailable_message ||
-                  "오늘 질문 횟수를 모두 사용했어요."}{" "}
+                  "오늘 팀 AI 사용량을 모두 사용했어요."}{" "}
                 <button
                   className="text-brand"
                   onClick={() => {
@@ -317,7 +317,7 @@ export default function AssistantChat({ projectId, people = [] }: { projectId: s
                 ↑
               </button>
             </form>
-            <small>오늘 남은 질문 {overview?.remaining_today ?? "—"}회</small>
+            <AiTeamUsage projectId={projectId}/>
           </footer>
         </aside>
       )}

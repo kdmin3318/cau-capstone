@@ -36,6 +36,7 @@ export async function request(path: string, init: RequestInit = {}): Promise<unk
     if (response.status === 401 && path !== "/auth/login" && path !== "/auth/signup") { accessToken = null; window.dispatchEvent(new Event("auth-expired")) }
     throw new ApiError(response.status, typeof body === "object" && body !== null ? body as Record<string, unknown> : {})
   }
+  if (init.method && init.method !== "GET") window.dispatchEvent(new Event("ai-usage-changed"))
   return body
 }
 // emailVerified: false until the 6-digit code from the signup mail is entered (projects answer 403 EMAIL_NOT_VERIFIED until then)

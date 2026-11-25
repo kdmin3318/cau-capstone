@@ -40,6 +40,11 @@ let nextFileId=1
 const uploads=new Map<string,{id:number;name:string;size_bytes:number;task:{id:string;title:string};created_by:{name:string};created_at:string;download_path:string;file:File}>()
 export function demoBlob(path:string){const item=uploads.get(path);if(!item)throw new Error("파일을 찾을 수 없어요.");return item.file}
 export async function demoRequest(path:string, init:RequestInit={}):Promise<unknown>{
+ if(/^\/projects\/[^/]+\/plan\/prepare$/.test(path)&&init.method==="POST"){
+  await new Promise(resolve=>setTimeout(resolve,450))
+  return {records:0,chats:0,changed:false,failed:false,skipped:false}
+ }
+
  if(/^\/projects\/[^/]+\/plan\/revise(?:\/apply)?$/.test(path))return demoRevisionPlan(path,init,tasks[path.split("/")[2]]??[],people)
  if(/^\/projects\/[^/]+\/(plan\/drafts|phases)(?:[/?]|$)/.test(path))return demoPlan(path,init)
  if(init.signal?.aborted)throw new DOMException("Aborted","AbortError")
