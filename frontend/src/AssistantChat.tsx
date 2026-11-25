@@ -28,6 +28,7 @@ export type AssistantMessage = {
   question: string
   answer: {
     answer: string
+    advice?: string
     memory_update?: {summary:string;lines:string[];version:number;undone:boolean} | null
     quote?: {
  text: string
@@ -203,7 +204,7 @@ export default function AssistantChat({ projectId, people = [] }: { projectId: s
               ✕
             </button>
           </header>
-          <div className="assistant-plan-action"><span>대화와 AI 팀원 기억로 계획을 다시 살펴봐요.</span><button disabled={busy} onClick={()=>setRevisionOpen(true)}>이 대화로 AI 계획 수정</button></div>
+          <div className="assistant-plan-action"><span>대화와 AI 팀원 기억으로 계획을 다시 살펴봐요.</span><button disabled={busy} onClick={()=>setRevisionOpen(true)}>이 대화로 AI 계획 수정</button></div>
           <div className="assistant-messages">
             {!overview && !error && <p role="status">불러오는 중…</p>}
             {!messages.length && overview && (
@@ -219,6 +220,7 @@ export default function AssistantChat({ projectId, people = [] }: { projectId: s
                     <p className="whitespace-pre-wrap">
                       {message.answer.answer}
                     </p>
+                    {message.answer.advice?.trim()&&<section className="assistant-advice"><h3>AI 팀원 조언</h3><p className="whitespace-pre-wrap">{message.answer.advice}</p></section>}
                     {message.answer.quote && (
                       <blockquote>{message.answer.quote.text}</blockquote>
                     )}

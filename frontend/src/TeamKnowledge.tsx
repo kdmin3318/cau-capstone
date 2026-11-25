@@ -241,6 +241,7 @@ function RecordEditor({
     task_ids: record?.tasks.map((t) => t.id) ?? [],
   })
 
+  const [importPending,setImportPending]=useState(false)
   const [current, setCurrent] = useState(record)
 
   const [tasks, setTasks] = useState<Task[]>([])
@@ -283,7 +284,7 @@ function RecordEditor({
       onClose()
   }
 
-  async function save() {
+  async function save(exitAfter=false) {
     if (lock.current || conflict) return
     if(draft.body.length>20000){setError("기록은 20,000자까지 저장할 수 있어요.");return}
 
@@ -306,6 +307,8 @@ function RecordEditor({
       saved.current = JSON.stringify(draft)
       setCurrent(data)
       setNotice("저장됨")
+      setImportPending(false)
+      if(exitAfter){onClose();return}
       if(!current)navigate(`/projects/${encodeURIComponent(projectId)}/records/${data.id}`,true)
     } catch (e) {
       setError(message(e))
@@ -317,13 +320,13 @@ function RecordEditor({
   }
 
   useEffect(() => {
-    if (!dirty || busy || error || conflict || !draft.title.trim())
+    if (importPending || !dirty || busy || error || conflict || !draft.title.trim())
       return
 
     const timer = setTimeout(() => void save(), 1500)
 
     return () => clearTimeout(timer)
-  }, [draft, current, dirty, busy, error, conflict, retry])
+  }, [draft, current, dirty, busy, error, conflict, retry, importPending])
 
   async function reload() {
     if (!current || !window.confirm("입력한 내용을 최신 기록으로 바꿀까요?"))
@@ -379,10 +382,12 @@ function RecordEditor({
         title: string
         body: string
         occurred_on: string | null
+        message_count?: number
         omitted_count: number
         message_trimmed?: boolean
       }
 
+      setImportPending(true)
       setDraft((old) => ({
         ...old,
         kind: "CHAT",
@@ -392,9 +397,7 @@ function RecordEditor({
       }))
 
       setNotice(
-        result.omitted_count || result.message_trimmed
-          ? "긴 대화의 앞부분이 생략됐어요. 내용을 확인한 뒤 저장해 주세요."
-          : "가져온 대화를 확인한 뒤 저장해 주세요.",
+        `카톡 대화${result.message_count!==undefined?` ${result.message_count}개`:""}를 가져왔어요. 아직 저장 전이에요.${result.omitted_count ? ` 앞부분의 대화 ${result.omitted_count}개가 생략됐어요.` : ""}${result.message_trimmed ? " 긴 메시지의 앞부분이 잘렸어요." : ""} 팀과 상관없는 대화나 개인정보는 지우고 저장해 주세요. AI 팀원이 이 대화를 읽을 수 있어요.`,
       )
     } catch (e) {
       setError(message(e))
@@ -406,14 +409,15 @@ function RecordEditor({
 
   return (
     <section className="record-document" aria-label={record ? "기록 수정" : "기록 추가"}>
-      <header className="record-document-top"><button disabled={busy} onClick={close}>← 팀 기록</button><span role="status">{busy?"저장 중…":dirty?"저장 대기 중…":notice||"제목을 쓰면 저장돼요"}</span></header>
+      <header className="record-document-top"><button disabled={busy} onClick={close}>← 팀 기록</button><span role="status">{busy?"저장 중…":importPending?"가져온 대화 확인 후 저장해 주세요":dirty?"저장 대기 중…":notice||"제목을 쓰면 저장돼요"}</span></header>
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          void save()
+          void save(true)
         }}
       >
         <fieldset disabled={busy} className="record-document-fields">
+          <aside className="record-metadata">
           <div className="grid gap-3 sm:grid-cols-2">
             <label>
               종류
@@ -443,17 +447,6 @@ function RecordEditor({
             </label>
           </div>
           {current?.created_by && <p className="text-xs text-muted">작성자 · {personName(current.created_by)}</p>}
-          <label className="record-title">
-            <span className="sr-only">제목</span>
-            <input
-              className={field}
-              required
-              placeholder="제목"
-              maxLength={100}
-              value={draft.title}
-              onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-            />
-          </label>
           <label>
             출처
             <input
@@ -479,7 +472,6 @@ function RecordEditor({
               />
             </label>
           )}
-          <section className="record-body"><div className="record-body-tools"><span>내용을 적거나 회의록 틀로 시작해요.</span><button type="button" onClick={()=>{if(!draft.body||confirm("작성한 본문을 회의록 틀로 바꿀까요?"))setDraft({...draft,body:"## 회의에서 정한 것\n\n## 다음 할 일\n\n## 확인할 것\n"})}}>회의록 틀</button></div><KnowledgeMarkdown value={draft.body} disabled={busy} label="기록 내용" onChange={body=>setDraft({...draft,body})}/><small>{draft.body.length} / 20,000자 · 입력을 멈추면 자동 저장돼요.</small></section>
           <fieldset>
             <legend>관련 작업 · 최대 10개</legend>
             <div className="knowledge-task-list">
@@ -515,6 +507,20 @@ function RecordEditor({
                 </p>
               ))}
           </fieldset>
+          </aside>
+          <div className="record-main">
+          <label className="record-title">
+            <span className="sr-only">제목</span>
+            <input
+              className={field}
+              required
+              placeholder="제목"
+              maxLength={100}
+              value={draft.title}
+              onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+            />
+          </label>
+          <section className="record-body"><div className="record-body-tools"><span>내용을 적거나 회의록 틀로 시작해요.</span><button type="button" onClick={()=>{if(!draft.body||confirm("작성한 본문을 회의록 틀로 바꿀까요?"))setDraft({...draft,body:"## 회의에서 정한 것\n\n## 다음 할 일\n\n## 확인할 것\n"})}}>회의록 틀</button></div><KnowledgeMarkdown value={draft.body} disabled={busy} label="기록 내용" onChange={body=>setDraft({...draft,body})}/><small>{draft.body.length} / 20,000자 · {importPending?"가져온 대화는 확인 후 저장 버튼을 눌러 주세요.":"입력을 멈추면 자동 저장돼요."}</small></section>
           <p role="status" className="text-xs text-muted">
             {busy ? "저장 중…" : notice}
             {current && dirty && !error ? " · 입력을 멈추면 자동 저장돼요" : ""}
@@ -531,7 +537,7 @@ function RecordEditor({
           )}
           <div className="flex flex-wrap gap-2">
             <button className={button} disabled={conflict}>
-              {current ? "저장" : "기록 만들기"}
+              {current ? "저장하고 목록으로" : "기록 만들고 목록으로"}
             </button>
             <button type="button" className={button} onClick={close}>
               닫기
@@ -572,6 +578,7 @@ function RecordEditor({
                 자동 저장 다시 시도
               </button>
             )}
+          </div>
           </div>
         </fieldset>
       </form>

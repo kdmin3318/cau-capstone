@@ -217,10 +217,10 @@ export async function downloadFile(path: string, filename: string) {
 }
 
 // ---- Notifications & follow-up (check-in, missed, leader alerts, reassign) ----
-export type NotificationItem = { id: number; type: string; message: string; projectName: string; taskTitle: string | null; canRespond: boolean; response: string | null; read: boolean; createdAt: string; linkPath: string | null }
+export type NotificationItem = { id: number; type: string; message: string; projectName: string; projectId: string; taskIds: number[]; taskTitle: string | null; canRespond: boolean; options: string[]; response: string | null; read: boolean; createdAt: string; linkPath: string | null }
 function parseNotification(raw: unknown): NotificationItem {
   const n = raw as Record<string, any>
-  return { id: Number(n.id), type: String(n.type), message: String(n.message ?? ""), projectName: String(n.project?.name ?? ""), taskTitle: n.task?.title ?? null, canRespond: n.can_respond === true, response: n.response ?? null, read: n.read === true, createdAt: String(n.created_at ?? ""), linkPath: typeof n.link_path === "string" ? n.link_path : null }
+  return { id: Number(n.id), type: String(n.type), message: String(n.message ?? ""), projectName: String(n.project?.name ?? ""), projectId: String(n.project?.id??""), taskIds: Array.isArray(n.task_ids)?n.task_ids.filter((id:unknown)=>typeof id==="number"):[], taskTitle: n.task?.title ?? null, canRespond: n.can_respond === true, options: Array.isArray(n.options)?n.options:["IN_PROGRESS","HELP","EXTEND"], response: n.response ?? null, read: n.read === true, createdAt: String(n.created_at ?? ""), linkPath: typeof n.link_path === "string" ? n.link_path : null }
 }
 export async function listNotifications(signal?: AbortSignal) {
   if (demoMode) return [] as NotificationItem[]

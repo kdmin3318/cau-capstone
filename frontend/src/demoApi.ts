@@ -54,7 +54,7 @@ export async function demoRequest(path:string, init:RequestInit={}):Promise<unkn
   if(!tasks[id])throw new Error("프로젝트를 찾을 수 없어요.")
   checkDemoPlan(id,input)
   if((!list.length&&!input.phases.length)||list.some((t:any)=>!t.title?.trim()||!t.due||t.due<dateKey(new Date())))throw new Error("작업명과 오늘 이후 마감일을 확인해 주세요.")
-  const created=list.map((t:any)=>({id:crypto.randomUUID(),title:t.title.trim(),start_date:t.start||dateKey(new Date()),due_at:t.due,status:"NOT_STARTED",assignees:t.owner?people.filter(p=>p.id===t.owner):[people[0]],created_by:demoEmail,completion_criteria:t.conditions.split("\n").map((v:string)=>v.trim()).filter(Boolean)}))
+  const created=list.map((t:any)=>({id:crypto.randomUUID(),title:t.title.trim(),start_date:t.start||dateKey(new Date()),due_at:t.due,status:"NOT_STARTED",assignees:t.owner?people.filter(p=>p.id===t.owner):[],created_by:demoEmail,completion_criteria:t.conditions.split("\n").map((v:string)=>v.trim()).filter(Boolean)}))
   applyDemoPlan(id,input)
   tasks[id].push(...created);return {created:created.length}
  }
