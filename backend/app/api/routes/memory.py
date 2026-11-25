@@ -118,6 +118,7 @@ def revert_memory(project_id: int, body: MemoryRevert, ctx: Project, db: DbSessi
     description="AI가 안 읽은 기록이 없으면 그대로 돌려줘요 (changed=false). 기록이 많으면 3번까지 이어서 읽고, "
     "그래도 남으면 ai_pending=true. AI는 자기가 넣은 줄만 바꾸고, 사람 줄과 다르면 '(확인 필요)' 줄을 붙여요.",
     responses={409: {"description": "MEMORY_REFRESHING (다른 팀원이 누른 반영을 읽는 중. GET으로 다시 불러오기)"},
+               429: {"description": "MEMORY_DAILY_LIMIT (팀 하루 AI 사용량을 다 씀). 나눠 읽는 중에 다 쓰면 거기까지만 하고 ai_pending=true"},
                502: {"description": "MEMORY_AI_FAILED (AI가 실패. 다시 누르면 됨)"}, 503: {"description": "MEMORY_AI_OFF"}},
 )
 def refresh_memory(project_id: int, ctx: Project, db: DbSession) -> RefreshOut:

@@ -56,7 +56,7 @@ def test_suggest_when_empty(client, project, people, ai):
     assert body["mode"] == "suggest"
     assert body["suggestions"] == ["설문 문항 10개 이상", "응답 30명 이상"]  # 중복·빈 줄 정리
     assert body["reviews"] == [] and body["note"].startswith("응답 30명")
-    assert body["remaining_today"] == 49
+    assert body["remaining_today"] > 0 and body["ai_usage"]["used_tokens"] == 0
     assert "설문 조사 진행" in fake.prompts[0] and "학식 만족도" in fake.prompts[0]
 
 
@@ -119,18 +119,18 @@ def test_consent_required_and_ai_off(client, project, people, ai, monkeypatch):
     assert res.status_code == 503 and res.json()["code"] == "CRITERIA_AI_OFF"
 
 
-def test_daily_limit_separate_from_questions(client, project, people, ai, monkeypatch, settings):
+def test_daily_limit_shared_with_team(client, project, people, ai, monkeypatch, settings, db):
+    """11/20 동민: 기능별 횟수 대신 팀 공용 하루 토큰. 질문에서 다 쓰면 조건 추천도 못 받음."""
+    from tests.test_ai_budget import spend
+
     me = people["minjun"]
     _consent(client, me)
     ai(Recorder({"suggestions": ["a"]}))
-    monkeypatch.setattr(settings, "CRITERIA_DAILY_LIMIT", 2)
-    assert _assist(client, project, me, title="자료조사").json()["remaining_today"] == 1
-    assert _assist(client, project, me, title="자료조사").json()["remaining_today"] == 0
+    monkeypatch.setattr(settings, "AI_TEAM_DAILY_TOKENS", 5_000)
+    assert _assist(client, project, me, title="자료조사").status_code == 200
+    spend(db, project["id"], 5_000, "ASK")
     res = _assist(client, project, me, title="자료조사")
     assert res.status_code == 429 and res.json()["code"] == "CRITERIA_DAILY_LIMIT"
-    # 질문 횟수와 따로 셈
-    left = client.get(f"/api/projects/{project['id']}/assistant", headers=me.headers).json()
-    assert left["remaining_today"] == settings.ASSISTANT_DAILY_LIMIT
     hist = client.get(f"/api/projects/{project['id']}/assistant/messages", headers=me.headers).json()
     assert hist == []  # 질문 기록에 조건 받기는 안 섞임
 
@@ -142,7 +142,7 @@ def test_failure_does_not_use_count(client, project, people, ai, db):
     res = _assist(client, project, me, title="자료조사")
     assert res.status_code == 502 and res.json()["code"] == "CRITERIA_AI_FAILED"
     ai(Recorder({"suggestions": ["a"]}))
-    assert _assist(client, project, me, title="자료조사").json()["remaining_today"] == 49
+    assert _assist(client, project, me, title="자료조사").status_code == 200
     kinds = db.scalars(select(AssistantMessage.status).where(AssistantMessage.kind == "CRITERIA").order_by(AssistantMessage.id)).all()
     assert kinds == ["FAILED", "DONE"]
 

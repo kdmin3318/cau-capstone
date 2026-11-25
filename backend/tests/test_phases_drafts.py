@@ -114,3 +114,66 @@ def test_split_needs_consent(client, project, people, ai, who):  # noqa: F811
     res = client.post(_p(project, "/phases/split"), json={"title": "x", "start_date": _d(0), "end_date": _d(3)},
                       headers=people[who].headers)
     assert res.status_code == 403 and res.json()["code"] == "PLAN_CONSENT_REQUIRED"
+
+
+def test_only_creator_or_leader_can_replace_draft(client, project, people, ai):  # noqa: F811
+    """11/20 동민 리뷰: 조장이 고치던 초안을 초대받은 팀원이 [다시 만들기]로 날려 버리던 문제."""
+    lead, s, h = people["minjun"], people["seoyeon"], people["hyunwoo"]
+    _consent(client, lead, s, h)
+
+    class Counting(FakeClient):
+        def __init__(self):
+            self.prompts: list[str] = []
+
+        def chat_json(self, system, user, schema=None):
+            self.prompts.append(user)
+            return super().chat_json(system, user, schema=schema)
+
+    fake = Counting()
+    ai(fake)
+    first = _draft(client, project, s).json()  # 서연이 받은 초안
+    cur = client.get(_p(project, "/plan/drafts/current"), headers=h.headers).json()
+    assert cur["created_by"]["user_id"] == s.id and cur["can_replace"] is False  # 현우는 버튼 숨김
+    assert client.get(_p(project, "/plan/drafts/current"), headers=s.headers).json()["can_replace"] is True
+
+    # 현우: 새로 받기·직접 만들기·버리기 다 막힘. AI는 안 부름 (횟수·비용)
+    calls = len(fake.prompts)
+    r = _draft(client, project, h)
+    assert r.status_code == 403 and r.json()["code"] == "PLAN_DRAFT_OWNED" and "서연" in r.json()["message"]
+    assert len(fake.prompts) == calls
+    assert client.post(_p(project, "/plan/drafts"), json={"data": {}}, headers=h.headers).json()["code"] == "PLAN_DRAFT_OWNED"
+    assert client.delete(_p(project, f"/plan/drafts/{first['draft_id']}"), headers=h.headers).status_code == 403
+    # 현우도 보고 고치기(담당 정하기)는 됨
+    saved = client.put(_p(project, f"/plan/drafts/{cur['id']}"), json={"data": {"phases": []}, "base_version": cur["version"]},
+                       headers=h.headers)
+    assert saved.status_code == 200
+
+    # 서연(만든 사람)·조장도 현우가 방금 고쳤으면 한 번 멈춤 → 확인하고 force
+    r = _draft(client, project, s)
+    assert r.status_code == 409 and r.json()["code"] == "PLAN_DRAFT_IN_USE" and "현우" in r.json()["message"]
+    assert len(fake.prompts) == calls
+    assert client.delete(_p(project, f"/plan/drafts/{cur['id']}"), headers=lead.headers).json()["code"] == "PLAN_DRAFT_IN_USE"
+    again = _draft(client, project, lead, force=True)
+    assert again.status_code == 200 and again.json()["draft_id"] != first["draft_id"]
+    old = client.put(_p(project, f"/plan/drafts/{cur['id']}"), json={"data": {}}, headers=h.headers)
+    assert old.json()["code"] == "PLAN_DRAFT_CLOSED"
+    # 내가 마지막으로 고친 초안은 바로 새로 받기 가능
+    assert _draft(client, project, lead).status_code == 200
+
+
+
+def test_ai_calls_feature_split_separate(client, project, people, ai, db):  # noqa: F811
+    """11/20 동민: 작업 쪼개기는 첫 계획(PLAN)과 따로 SPLIT, 계획 수정은 REVISE로 남김 (ai_usage에서 따로 보기)."""
+    from sqlalchemy import select
+
+    from app.models.ai_call import AiCall
+
+    me = people["minjun"]
+    _consent(client, me)
+    ai(FakeClient())
+    _draft(client, project, me)
+    client.post(_p(project, "/phases/split"), json={"title": "발표 준비", "start_date": _d(10), "end_date": _d(16)},
+                headers=me.headers)
+    db.expire_all()
+    rows = [(r.feature, r.prompt_version) for r in db.scalars(select(AiCall).order_by(AiCall.id))]
+    assert rows[0][0] == "PLAN" and rows[1] == ("SPLIT", "v1")

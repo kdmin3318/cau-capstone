@@ -30,7 +30,6 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.time import KST, now_utc, today_kst
 from app.models import (
@@ -43,7 +42,7 @@ from app.models import (
     User,
 )
 from app.models.codes import DONE_STATUSES
-from app.services import ai_check, ai_log, retrieval
+from app.services import ai_budget, ai_check, ai_log, retrieval
 from app.services import memory as memory_service
 from app.services.llm_client import LlmError, get_client
 from app.services.memory import memory_for_prompt
@@ -67,7 +66,7 @@ STATUS_KO = {
 }
 
 # 시스템 프롬프트를 고치면 올리기: AI 호출 기록(ai_calls)에서 버전끼리 속도·실패·비용을 비교함
-PROMPT_VERSION = "v2"  # v2: 메모 쓰기(memory), '관련 작업' 대신 작업 이름
+PROMPT_VERSION = "v3"  # v2: 메모 쓰기(memory), '관련 작업' 대신 작업 이름 · v3: 확정·정정하는 말 (11/20 동민 #44)
 
 SYSTEM_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 팀원이 프로젝트에 대해 물으면 <team> 안의 기록만 보고 짧게 답한다.
 
@@ -87,6 +86,11 @@ SYSTEM_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 팀�
    - 줄마다 op(add 또는 replace), section(정한 것·일정·피드백·역할 중 하나), text(80자 이내 한 줄), old.
    - [M] 팀 메모에 같은 뜻의 줄이 있으면 넣지 않는다. 내용이 바뀐 줄은 replace로 하고 old에 그 줄을 글자 그대로 복사한다.
    - 질문만 했거나, 아직 정하지 않은 의견·추측·잡담이면 memory는 빈 배열. 한 번에 3줄까지.
+   - "ㅇㅋ 그렇게 반영하자", "그걸로 하자", "응 그렇게 정했어"처럼 확정하는 말이면, <previous>의 마지막 대화에서
+     제안하거나 이야기한 내용이 이제 정해진 것이다. 그 내용을 무엇을·언제·누가가 보이게 구체적으로 적는다 ("그렇게 함" 같은 줄 금지).
+     <previous>에 '기억에 적음'으로 이미 적힌 것은 다시 적지 않는다. 확정할 내용이 <previous>에 없으면 빈 배열로 두고 무엇을 정했는지 되묻는다.
+   - "아니 12/5야", "잘못 말했어"처럼 앞에서 적은 것을 바로잡는 말이면 그 줄을 replace로 고친다.
+   - "아니 그건 좀 더 생각해 보자"처럼 미루거나 거절하면 빈 배열.
    - 메모에 적었으면 answer 끝에 "기억해 둘게요."처럼 한마디 덧붙인다.
 8. 출력은 JSON 하나만: {"answer": "...", "quote": "", "quote_source": "", "sources": [], "task_ids": [], "memory": []}"""
 
@@ -296,6 +300,30 @@ def used_today(db: Session, ctx: ProjectContext, user_id: int, now: datetime | N
     ) or 0
 
 
+def format_previous(turns: list[tuple[str, dict]]) -> str:
+    """지난 질문·답 (오래된 것부터). 그 대화에서 기억에 적은 줄도 같이 → 'ㅇㅋ'에 같은 줄을 또 적지 않게 (11/20 #44).
+    최근 것부터 HISTORY_CHARS까지. 평가(evals/memory)도 이 함수를 그대로 씀."""
+    kept: list[str] = []
+    for question, answer in reversed(turns):
+        item = f"- 질문: {question}\n  답: {answer.get('answer', '')}"
+        upd = answer.get("memory_update") or {}
+        if upd and not upd.get("undone"):
+            lines = list(upd.get("lines") or []) + [p.get("text", "") for p in upd.get("replaced") or []]
+            if lines:
+                item += "\n  기억에 적음: " + " / ".join(x for x in lines if x)
+        if sum(len(x) for x in kept) + len(item) > HISTORY_CHARS:
+            break
+        kept.insert(0, item)
+    return "\n".join(kept)
+
+
+def compose_user_prompt(team_text: str, past: str, question: str) -> str:
+    out = f"<team>\n{team_text}\n</team>\n\n"
+    if past:
+        out += f"<previous>\n{past}\n</previous>\n\n"
+    return out + f"<question>{question}</question>"
+
+
 def history(db: Session, ctx: ProjectContext, user_id: int, limit: int) -> list[AssistantMessage]:
     rows = db.scalars(
         select(AssistantMessage)
@@ -311,7 +339,8 @@ def unavailable(db: Session, ctx: ProjectContext, user: User) -> str | None:
         return "AI_OFF"
     if user.llm_consent_at is None:
         return "CONSENT_REQUIRED"
-    if used_today(db, ctx, user.id) >= get_settings().ASSISTANT_DAILY_LIMIT:
+    u = ai_budget.usage(db, ctx.team.id)
+    if u["used_tokens"] >= u["limit_tokens"]:
         return "DAILY_LIMIT"
     return None
 
@@ -319,7 +348,7 @@ def unavailable(db: Session, ctx: ProjectContext, user: User) -> str | None:
 UNAVAILABLE = {
     "AI_OFF": (503, "지금은 AI 팀원을 쓸 수 없어요. (서버에 AI 설정이 없어요)"),
     "CONSENT_REQUIRED": (403, "AI 팀원에게 물어보려면 외부 AI 전송에 동의해 주세요. 동의한 팀원의 글만 AI에게 보내요."),
-    "DAILY_LIMIT": (429, "오늘 물어볼 수 있는 횟수를 다 썼어요. 내일 다시 물어봐 주세요."),
+    "DAILY_LIMIT": (429, ai_budget.MESSAGE),
 }
 
 
@@ -437,13 +466,7 @@ def ask(db: Session, ctx: ProjectContext, user: User, question: str) -> Assistan
                            user_id=user.id)
     c = build_context(db, ctx)
     turns = [m for m in history(db, ctx, user.id, HISTORY_TURNS) if m.status == "DONE" and m.answer]
-    kept: list[str] = []
-    for m in reversed(turns):  # 최근 것부터 HISTORY_CHARS까지
-        item = f"- 질문: {m.question}\n  답: {m.answer.get('answer', '')}"
-        if sum(len(x) for x in kept) + len(item) > HISTORY_CHARS:
-            break
-        kept.insert(0, item)
-    past = "\n".join(kept)
+    past = format_previous([(m.question, m.answer) for m in turns])
     # 지난 질문·답도 지금 질문과 똑같이 가림 (동민 #23 리뷰: 이메일이 <previous>로 그대로 나가던 것)
     past, _ = ai_check.redact(past, [])
     scrub_q, _ = ai_check.redact(question, [])
@@ -452,10 +475,7 @@ def ask(db: Session, ctx: ProjectContext, user: User, question: str) -> Assistan
             scrub_q = scrub_q.replace(name, c.alias[uid])
             past = past.replace(name, c.alias[uid])
     team_text, focused = focus(c, f"{scrub_q} {turns[-1].question if turns else ''}")
-    user_prompt = f"<team>\n{team_text}\n</team>\n\n"
-    if past:
-        user_prompt += f"<previous>\n{past}\n</previous>\n\n"
-    user_prompt += f"<question>{scrub_q}</question>"
+    user_prompt = compose_user_prompt(team_text, past, scrub_q)
 
     msg = AssistantMessage(team_id=ctx.team.id, user_id=user.id, question=question, status="DONE")
     edits: list = []
@@ -491,14 +511,14 @@ def overview(db: Session, ctx: ProjectContext, user: User) -> dict:
     """채팅 창 위 한 줄 + 상태: '팀 작업 10개와 댓글·일정을 보고 답해요'."""
     task_count = db.scalar(select(func.count()).select_from(Task).where(Task.team_id == ctx.team.id, Task.deleted_at.is_(None))) or 0
     reason = unavailable(db, ctx, user)
-    limit = get_settings().ASSISTANT_DAILY_LIMIT
     return {
         "available": reason is None,
         "unavailable_code": reason,
         "unavailable_message": UNAVAILABLE[reason][1] if reason else None,
         "task_count": task_count,
         "subtitle": f"팀 작업 {task_count}개와 댓글·일정·AI 팀원 기억을 보고 답해요",
-        "remaining_today": max(0, limit - used_today(db, ctx, user.id)),
+        "remaining_today": ai_budget.remaining_estimate(db, ctx.team.id, "ASK"),  # 예전 칸 (어림)
+        "ai_usage": ai_budget.usage(db, ctx.team.id),
         "suggestions": suggestions(db, ctx, user.id),
         "notice": "작업 내용·댓글·일정은 누구 것이든 답해요 · AI 팀원 확인 피드백은 담당자에게만 보여서 답하지 않아요",
     }

@@ -19,7 +19,7 @@ router = APIRouter(prefix="/projects/{project_id}/criteria", tags=["criteria"])
     responses={
         403: {"description": "CRITERIA_CONSENT_REQUIRED"},
         404: {"description": "TASK_NOT_FOUND (task_id가 이 프로젝트 작업이 아님)"},
-        429: {"description": "CRITERIA_DAILY_LIMIT (하루 50번)"},
+        429: {"description": "CRITERIA_DAILY_LIMIT (팀 하루 AI 사용량을 다 씀, 11/20)"},
         502: {"description": "CRITERIA_AI_FAILED (횟수 안 깎임)"},
         503: {"description": "CRITERIA_AI_OFF"},
     },

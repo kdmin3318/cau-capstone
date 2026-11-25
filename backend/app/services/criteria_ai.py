@@ -16,7 +16,6 @@ import re
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
 from app.core.errors import AppError
 from app.models import (
     AssistantMessage,
@@ -161,11 +160,6 @@ def interpret(data: dict, criteria: list[str]) -> dict:
 
 # ---------- 화면에서: 'AI 팀원에게 받기' ----------
 
-def _used_today(db: Session, ctx: ProjectContext, user_id: int) -> int:
-    from app.services.assistant import used_today
-
-    return used_today(db, ctx, user_id, kind="CRITERIA")
-
 
 def assist(db: Session, ctx: ProjectContext, user: User, *, title: str, description: str | None,
            criteria: list[str], task_id: int | None) -> dict:
@@ -173,8 +167,9 @@ def assist(db: Session, ctx: ProjectContext, user: User, *, title: str, descript
         raise AppError(503, "CRITERIA_AI_OFF", "지금은 AI 팀원에게 조건을 받을 수 없어요. 직접 적어 주세요.")
     if user.llm_consent_at is None:
         raise AppError(403, "CRITERIA_CONSENT_REQUIRED", "AI 팀원에게 조건을 받으려면 외부 AI 전송에 동의해 주세요.")
-    if _used_today(db, ctx, user.id) >= get_settings().CRITERIA_DAILY_LIMIT:
-        raise AppError(429, "CRITERIA_DAILY_LIMIT", "오늘 받을 수 있는 횟수를 다 썼어요. 직접 적거나 내일 다시 받아 주세요.")
+    from app.services import ai_budget
+
+    ai_budget.check(db, ctx.team.id, code="CRITERIA_DAILY_LIMIT")
     if task_id is not None:
         exists = db.scalar(select(Task.id).where(Task.id == task_id, Task.team_id == ctx.team.id, Task.deleted_at.is_(None)))
         if exists is None:
@@ -195,7 +190,8 @@ def assist(db: Session, ctx: ProjectContext, user: User, *, title: str, descript
     db.commit()
     if log.status == "FAILED":
         raise AppError(502, "CRITERIA_AI_FAILED", "AI 팀원이 지금 답하지 못했어요. 잠시 후 다시 받아 주세요.")
-    result["remaining_today"] = max(0, get_settings().CRITERIA_DAILY_LIMIT - _used_today(db, ctx, user.id))
+    result["remaining_today"] = ai_budget.remaining_estimate(db, ctx.team.id, "CRITERIA")  # 예전 칸 (어림)
+    result["ai_usage"] = ai_budget.usage(db, ctx.team.id)
     return result
 
 

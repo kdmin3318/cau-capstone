@@ -77,5 +77,6 @@ class AssistantOverview(BaseModel):
     task_count: int
     subtitle: str = Field(description="채팅 창 제목 아래 한 줄")
     remaining_today: int
+    ai_usage: dict | None = Field(default=None, description="팀 오늘 AI 사용량 {used_tokens, limit_tokens, percent, by_feature} (11/20: 횟수 대신 이걸 보여 주기)")
     suggestions: list[str] = Field(description="입력창 위 추천 질문 칩")
     notice: str

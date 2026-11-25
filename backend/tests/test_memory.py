@@ -370,3 +370,87 @@ def test_lines_remember_only_their_own_record_when_read_together(client, project
     client.delete(f"/api/projects/{project['id']}/records/{r1['id']}", headers=s.headers)
     body = client.get(_url(project), headers=s.headers).json()["body"]
     assert "11/20 중간 발표" not in body and "- 로고는 초록" in body and "- 서연: 프론트" in body
+
+
+# ---------- 긴 기록 (11/20 동민 #41: 3,000자 넘으면 뒤쪽만 읽던 문제) ----------
+
+def test_long_record_front_part_is_read(client, project, people, ai):
+    """4,000자 회의록 맨 앞의 결정이 AI에 그대로 감 (예전엔 뒤 3,000자만)."""
+    s = people["seoyeon"]
+    _consent(client, s)
+    body = "결정: 발표 자료는 PPT로 만든다\n" + ("회의 내용 " * 400)[:4000]
+    _new(client, project, s, title="긴 회의록", body=body)
+    fake = ai(Recorder({"edits": [{"op": "add", "section": "정한 것", "text": "발표 자료는 PPT"}], "summary": ""}))
+    m = _refresh(client, project, s).json()
+    assert "결정: 발표 자료는 PPT로 만든다" in fake.prompts[0] and "긴 기록" not in fake.prompts[0]
+    assert "- 발표 자료는 PPT" in m["body"] and m["ai_pending"] is False
+
+
+def test_record_longer_than_budget_is_read_in_pieces(client, project, people, ai, db, monkeypatch):
+    """한 번에 보내는 양보다 긴 기록(카톡 20,000자 등)은 앞에서부터 나눠서 이어 읽음."""
+    s = people["seoyeon"]
+    _consent(client, s)
+    monkeypatch.setattr(memory, "RECORDS_BUDGET", 1000)
+    lines = [f"{i:03d} 대화 줄입니다" for i in range(150)]  # 약 2,000자
+    _new(client, project, s, kind="CHAT", title="카톡", body="\n".join(lines))
+    _new(client, project, s, title="다음 회의", body="짧은 회의")
+    fake = ai(Recorder())
+    memory.sync_team(project["id"], now_utc())
+    first = fake.prompts[0]
+    assert "000 대화" in first and "149 대화" not in first and "뒤는 다음에 이어서" in first
+    assert "'다음 회의'" not in first
+    db.expire_all()
+    m = db.scalar(select(TeamMemory).where(TeamMemory.team_id == project["id"]))
+    assert m.ai_cursor and memory.ai_pending(m)
+    for _ in range(5):
+        if not memory.ai_pending(m):
+            break
+        memory.sync_team(project["id"], now_utc())
+        db.expire_all()
+        m = db.scalar(select(TeamMemory).where(TeamMemory.team_id == project["id"]))
+    joined = "\n".join(fake.prompts)
+    assert all(f"{i:03d} 대화" in joined for i in range(150))  # 빠진 줄 없음
+    assert "'다음 회의'" in fake.prompts[-1] and m.ai_cursor is None and not memory.ai_pending(m)
+
+
+def test_failed_piece_is_read_again(client, project, people, ai, db, monkeypatch):
+    s = people["seoyeon"]
+    _consent(client, s)
+    monkeypatch.setattr(memory, "RECORDS_BUDGET", 1000)
+    _new(client, project, s, kind="CHAT", title="카톡", body="\n".join(f"{i:03d} 대화 줄입니다" for i in range(150)))
+    fake = ai(Recorder(error="HTTP 503"))
+    with pytest.raises(LlmError):
+        memory.sync_team(project["id"], now_utc())
+    fake.error = None
+    memory.sync_team(project["id"], now_utc())
+    assert "000 대화" in fake.prompts[1]  # AI가 실패한 조각은 건너뛰지 않음
+
+
+# ---------- 11/20 동민: [지금 반영]도 팀 하루 AI 사용량 안에서 ----------
+
+def test_refresh_blocked_when_team_budget_used(client, project, people, ai, db, settings, monkeypatch):
+    from tests.test_ai_budget import spend
+
+    s = people["seoyeon"]
+    _consent(client, s)
+    _new(client, project, s, title="회의", body="발표는 PPT로")
+    fake = ai(Recorder())
+    monkeypatch.setattr(settings, "AI_TEAM_DAILY_TOKENS", 1_000)
+    spend(db, project["id"], 1_000, "ASK")
+    res = _refresh(client, project, s)
+    assert res.status_code == 429 and res.json()["code"] == "MEMORY_DAILY_LIMIT" and fake.prompts == []
+    m = client.get(f"/api/projects/{project['id']}/memory", headers=s.headers).json()
+    assert m["ai_pending"] is True and m["refresh"]["status"] != "RUNNING"  # 읽는 중으로 남지 않음
+
+
+def test_refresh_stops_between_rounds_when_budget_runs_out(client, project, people, ai, monkeypatch):
+    s = people["seoyeon"]
+    _consent(client, s)
+    monkeypatch.setattr(memory, "BATCH", 1)
+    for i in range(3):
+        _new(client, project, s, title=f"회의{i}", body=f"내용 {i}")
+    fake = ai(Recorder())
+    calls = iter([True])  # 첫 묶음 뒤에 다 썼다고 치기
+    monkeypatch.setattr(memory, "_over_budget", lambda db, t: next(calls, True))
+    m = _refresh(client, project, s).json()
+    assert len(fake.prompts) == 1 and m["ai_pending"] is True

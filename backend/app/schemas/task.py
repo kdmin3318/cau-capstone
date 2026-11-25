@@ -350,7 +350,8 @@ class DeliverableOut(BaseModel):
     content: dict = Field(description="보고서 {title, summary, sections:[{heading, body, sources}]} · "
                           "PPT {title, slides:[{title, bullets, note, sources}]}. sources는 S1 같은 자료 번호")
     sources: list[DeliverableSource]
-    skipped: list[dict] = Field(description="못 넣은 자료 {kind, id, title, reason: NO_CONSENT·DELETED·TOO_LONG}")
+    skipped: list[dict] = Field(description="못 넣거나 줄인 자료 {kind, id, title, reason}. reason: NO_CONSENT·DELETED·"
+                                "TRIMMED(길어서 앞부분만 보냄: sent_chars·total_chars 같이 옴)")
     download_path: str = Field(description="GET 하면 .docx·.pptx (로그인 토큰 필요)")
     created_by: PersonRef
     created_at: datetime
@@ -361,4 +362,9 @@ class DeliverableState(BaseModel):
     status: str = Field(description="작업 상태: NOT_STARTED(아직 안 만듦) · DRAFTING(초안 있음) · COMPLETED(팀원이 확인하고 완료)")
     assignment: dict = Field(description="{formats, instructions, sources:[{kind, id, title, confirmed, owner}]}")
     latest: list[DeliverableOut] = Field(description="형식마다 최신 결과물")
-    attempts: int = Field(description="만든 횟수 (실패 포함)")
+    attempts: int = Field(description="만든 횟수 (실패·만드는 중 포함)")
+    running: list[dict] = Field(default_factory=list, description="지금 만드는 중 [{format, version, started_at, expected_seconds}] "
+                                "(11/20: 뒤에서 만듦). 비어 있지 않으면 몇 초마다 GET으로 다시 보기. 그동안 다른 화면 써도 돼요")
+    failed: list[dict] = Field(default_factory=list, description="형식마다 마지막 시도가 실패했으면 [{format, version, message}]")
+    usage: dict = Field(default_factory=dict, description="팀 오늘 AI 사용량 {used_tokens, limit_tokens, percent, by_feature}. "
+                        "모든 AI 기능 공용 (11/20 동민). 화면에는 사용량 막대로")

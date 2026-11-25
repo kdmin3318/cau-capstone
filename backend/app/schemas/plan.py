@@ -27,6 +27,7 @@ class PlanDraftRequest(RequestModel):
     goal: str | None = Field(default=None, max_length=1000, description="만들 것·목표. 비우면 프로젝트 소개를 씀")
     way_of_working: str | None = Field(default=None, max_length=300, description="일하는 방식 더 적기 (예: '주 1회 회의')")
     note: str | None = Field(default=None, max_length=1000, description="이미 정한 것·교수님 요구 등")
+    force: bool = Field(default=False, description="열린 초안을 다른 팀원이 방금 고쳤어도 새로 받기 (409 PLAN_DRAFT_IN_USE 뒤 확인했을 때만)")
 
     @field_validator("outputs")
     @classmethod
@@ -65,6 +66,7 @@ class PlanDraftOut(BaseModel):
     final_due: date
     style: PlanStyle
     remaining_today: int = Field(description="'AI 팀원에게 받기'(조건 추천)와 같이 세는 오늘 남은 횟수")
+    ai_usage: dict | None = Field(default=None, description="팀 오늘 AI 사용량 {used_tokens, limit_tokens, percent, by_feature} (11/20: 횟수 대신 이걸 보여 주기)")
     draft_id: int = Field(description="서버에 저장된 초안 (11/17). 고치면 PUT /plan/drafts/{draft_id}, 넣을 때 draft_id 같이")
     draft_version: int
 
@@ -142,6 +144,7 @@ class PlanDraftSave(RequestModel):
 class PlanDraftCreate(RequestModel):
     kind: Literal["INITIAL", "REVISION"] = "INITIAL"
     data: dict
+    force: bool = Field(default=False, description="열린 초안을 다른 팀원이 방금 고쳤어도 새로 받기 (409 PLAN_DRAFT_IN_USE 뒤 확인했을 때만)")
 
 
 class PlanDraftStored(BaseModel):
@@ -150,9 +153,12 @@ class PlanDraftStored(BaseModel):
     status: str = Field(description="OPEN · APPLIED · DISCARDED")
     data: dict = Field(description="처음 AI 초안이면 PlanDraftOut 모양(+final_due·style), 화면이 고친 뒤엔 화면이 보낸 모양")
     version: int
+    created_by: PersonBrief | None = Field(default=None, description="이 초안을 받은 사람")
     updated_by: PersonBrief | None
     updated_at: datetime
     applied_at: datetime | None
+    can_replace: bool = Field(default=True, description="내가 [다시 만들기]·버리기를 할 수 있나 (만든 사람·조장). "
+                              "false면 버튼을 숨기고 보기·고치기만")
 
 
 # ---------- 큰 단계 (11/17) ----------
@@ -211,6 +217,9 @@ class SplitOut(BaseModel):
     note: str
     dropped: int
     remaining_today: int
+    memory_refresh: dict | None = Field(default=None, description="만들기 전에 기억을 먼저 정리한 결과 {records, chats, changed, failed} (11/20). "
+                                          "changed면 'AI 팀원 기억을 먼저 정리했어요' 안내")
+    ai_usage: dict | None = Field(default=None, description="팀 오늘 AI 사용량 {used_tokens, limit_tokens, percent, by_feature} (11/20: 횟수 대신 이걸 보여 주기)")
 
 
 # ---------- 대화 후 계획 수정 초안 (11/17) ----------
@@ -218,6 +227,7 @@ class SplitOut(BaseModel):
 class RevisionRequest(RequestModel):
     request: str = Field(min_length=1, max_length=500, description="바뀐 상황 (예: '중간 발표가 12/4로 당겨졌어')")
     message_id: int | None = Field(default=None, description="이 채팅 대화를 같이 보고 고치기 (내 대화만)")
+    force: bool = Field(default=False, description="열린 수정안을 다른 팀원이 방금 고쳤어도 새로 받기 (409 PLAN_DRAFT_IN_USE 뒤 확인했을 때만)")
 
 
 class RevisionChange(BaseModel):
@@ -237,6 +247,9 @@ class RevisionDraftOut(BaseModel):
     changes: list[RevisionChange]
     note: str
     remaining_today: int
+    memory_refresh: dict | None = Field(default=None, description="만들기 전에 기억을 먼저 정리한 결과 {records, chats, changed, failed} (11/20). "
+                                          "changed면 'AI 팀원 기억을 먼저 정리했어요' 안내")
+    ai_usage: dict | None = Field(default=None, description="팀 오늘 AI 사용량 {used_tokens, limit_tokens, percent, by_feature} (11/20: 횟수 대신 이걸 보여 주기)")
 
 
 class RevisionApplyChange(RequestModel):
@@ -266,3 +279,12 @@ class RevisionApplyOut(BaseModel):
     created_phase_ids: list[int]
     updated_phase_ids: list[int]
     deleted_phase_ids: list[int]
+
+
+class MemoryRefreshOut(BaseModel):
+    """계획 전 기억 정리 결과 (POST /plan/prepare, 계획 수정·쪼개기 응답의 memory_refresh)."""
+    records: bool = Field(description="안 읽은 기록을 읽었나")
+    chats: int = Field(description="읽은 채팅 수 (대화 중 이미 적은 건 빼고)")
+    changed: bool = Field(description="기억이 바뀌었나 → 'AI 팀원 기억을 먼저 정리했어요' 안내")
+    failed: bool = Field(description="AI가 실패함 (계획은 지금 기억으로 이어서)")
+    skipped: bool = Field(default=False, description="팀 하루 AI 사용량을 다 써서 정리를 건너뜀")

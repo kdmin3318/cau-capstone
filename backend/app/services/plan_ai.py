@@ -7,7 +7,7 @@
 - draft는 초안(plan_drafts)으로 서버에 저장 (11/17: 새로고침해도 이어서 고치기). 화면에서 고치고(PUT)
   담당을 고른 뒤 apply('계획 넣기')로 단계와 작업을 한 번에 만듦. 같은 초안은 두 번 반영 못 함
 - 날짜·개수·중복은 프롬프트에 부탁하지 않고 서버가 직접 맞춤 (판정 실험 교훈: 규칙을 더하면 다른 게 깨짐)
-- 하루 횟수는 'AI 팀원에게 받기'(완료 조건 추천)와 같이 셈 (kind=CRITERIA, 하루 CRITERIA_DAILY_LIMIT)
+- 하루 사용량은 팀 공용 토큰 (ai_budget, 11/20 동민: 기능별 횟수 없앰)
 - 큰 단계는 project_phases로 저장 (11/17). 작업이 없는 단계도 저장 (daily의 나중 단계)
 - [AI로 작업 쪼개기] split_phase: 큰 단계 하나를 독립 작업 여러 개로 (저장 안 함, 11/17 인준)
 """
@@ -18,12 +18,11 @@ from datetime import date, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.time import kst_date, today_kst
 from app.models import AssistantMessage, Task, TeamMember, User
 from app.schemas.task import TaskCreate
-from app.services import ai_check, ai_log
+from app.services import ai_budget, ai_check, ai_log
 from app.services.criteria_ai import _dedupe
 from app.services.llm_client import LlmError, get_client
 from app.services.projects import ProjectContext
@@ -48,6 +47,7 @@ STYLE_TEXT = {
 
 # 시스템 프롬프트를 고치면 올리기: AI 호출 기록(ai_calls)에서 버전끼리 속도·실패·비용을 비교함
 PROMPT_VERSION = "v2"  # v2: 단계 설명(description)
+SPLIT_PROMPT_VERSION = "v1"  # 작업 쪼개기 (ai_calls feature=SPLIT, 11/20 동민: 첫 계획과 따로 보기)
 
 SYSTEM_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 팀이 적은 소개·결과물·최종 마감을 보고 첫 계획 초안을 만든다.
 초안은 팀원이 보고 고친 뒤 작업으로 넣는다. 담당자는 사람이 정하므로 정하지 않는다.
@@ -289,15 +289,12 @@ def _iso(result: dict) -> dict:
 
 # ---------- 화면에서: 'AI 팀원에게 첫 계획 받기' ----------
 
-def _used_today(db: Session, ctx: ProjectContext, user_id: int) -> int:
-    from app.services.assistant import used_today
-
-    return used_today(db, ctx, user_id, kind="CRITERIA")
-
 
 def draft(db: Session, ctx: ProjectContext, user: User, *, final_due: date, style: str = "daily",
           outputs: list[str] | None = None, team_size: int | None = None, goal: str | None = None,
-          way: str | None = None, note: str | None = None) -> dict:
+          way: str | None = None, note: str | None = None, force: bool = False) -> dict:
+    from app.services import plan_drafts
+
     outputs = outputs or []
     client = ai_log.logged(get_client(), feature="PLAN", prompt_version=PROMPT_VERSION, team_id=ctx.team.id,
                            user_id=user.id)
@@ -312,9 +309,8 @@ def draft(db: Session, ctx: ProjectContext, user: User, *, final_due: date, styl
         raise AppError(400, "PLAN_DUE_PAST", "최종 마감이 오늘보다 앞이에요. 날짜를 다시 골라 주세요.")
     if final_due > today + FAR_LIMIT:
         raise AppError(400, "PLAN_DUE_TOO_FAR", "최종 마감은 1년 안으로 골라 주세요.")
-    limit = get_settings().CRITERIA_DAILY_LIMIT
-    if _used_today(db, ctx, user.id) >= limit:
-        raise AppError(429, "PLAN_DAILY_LIMIT", "오늘 AI 팀원에게 받을 수 있는 횟수를 다 썼어요. 내일 다시 받아 주세요.")
+    ai_budget.check(db, ctx.team.id, code="PLAN_DAILY_LIMIT")
+    plan_drafts.guard_replace(db, ctx, "INITIAL", force=force)  # 남이 고치던 초안이면 AI 부르기 전에 멈춤
 
     names = _names(db, ctx.team.id)
     prompt = build_prompt(db, ctx, final_due=final_due, style=style, outputs=outputs, team_size=team_size,
@@ -342,12 +338,11 @@ def draft(db: Session, ctx: ProjectContext, user: User, *, final_due: date, styl
     result["final_due"] = final_due
     result["style"] = style
     # 초안을 서버에 저장 (새로고침해도 이어서 고치기). 앞에 열려 있던 첫 계획 초안은 버림
-    from app.services import plan_drafts
-
-    saved = plan_drafts.replace_open(db, ctx, kind="INITIAL",
+    saved = plan_drafts.replace_open(db, ctx, kind="INITIAL", force=force,
                                      data={**_iso(result), "final_due": final_due.isoformat(), "style": style})
     result["draft_id"], result["draft_version"] = saved.id, saved.version
-    result["remaining_today"] = max(0, limit - _used_today(db, ctx, user.id))
+    result["remaining_today"] = ai_budget.remaining_estimate(db, ctx.team.id, "PLAN")  # 예전 칸 (어림)
+    result["ai_usage"] = ai_budget.usage(db, ctx.team.id)
     return result
 
 
@@ -451,7 +446,7 @@ def split_phase(db: Session, ctx: ProjectContext, user: User, *, phase_id: int |
     from app.services import phases as phase_service
     from app.services.memory import memory_for_prompt
 
-    client = ai_log.logged(get_client(), feature="PLAN", prompt_version=PROMPT_VERSION, team_id=ctx.team.id,
+    client = ai_log.logged(get_client(), feature="SPLIT", prompt_version=SPLIT_PROMPT_VERSION, team_id=ctx.team.id,
                            user_id=user.id)
     if client is None:
         raise AppError(503, "PLAN_AI_OFF", "지금은 AI 팀원에게 작업 쪼개기를 받을 수 없어요. 직접 작업을 추가해 주세요.")
@@ -466,9 +461,7 @@ def split_phase(db: Session, ctx: ProjectContext, user: User, *, phase_id: int |
         raise AppError(400, "PHASE_REQUIRED", "쪼갤 단계(phase_id 또는 이름·기간)를 보내 주세요.")
     if end_date < start_date:
         raise AppError(400, "PHASE_DATES", "단계 기간을 확인해 주세요.")
-    limit = get_settings().CRITERIA_DAILY_LIMIT
-    if _used_today(db, ctx, user.id) >= limit:
-        raise AppError(429, "PLAN_DAILY_LIMIT", "오늘 AI 팀원에게 받을 수 있는 횟수를 다 썼어요. 내일 다시 받아 주세요.")
+    ai_budget.check(db, ctx.team.id, code="PLAN_DAILY_LIMIT")
 
     today = today_kst()
     lo, hi = max(start_date, today), max(end_date, today)
@@ -486,6 +479,9 @@ def split_phase(db: Session, ctx: ProjectContext, user: User, *, phase_id: int |
     lines.append("</phase>")
     if existing:
         lines += ["<existing>", *[f"- {t.title}" for t in existing], "</existing>"]
+    from app.services.memory import refresh_before_plan
+
+    refreshed = refresh_before_plan(db, ctx)  # 11/20 #45: 안 읽은 기록·채팅을 먼저 기억에
     memo = memory_for_prompt(db, ctx.team.id)
     if memo:
         lines += ["<memory>", memo, "</memory>"]
@@ -515,5 +511,7 @@ def split_phase(db: Session, ctx: ProjectContext, user: User, *, phase_id: int |
     if log.status == "FAILED":
         raise AppError(502, "PLAN_AI_FAILED", "AI 팀원이 지금 답하지 못했어요. 잠시 후 다시 받아 주세요.")
     result["phase"] = {"id": phase_id, "title": title, "start_date": lo, "end_date": hi}
-    result["remaining_today"] = max(0, limit - _used_today(db, ctx, user.id))
+    result["memory_refresh"] = refreshed
+    result["remaining_today"] = ai_budget.remaining_estimate(db, ctx.team.id, "SPLIT")  # 예전 칸 (어림)
+    result["ai_usage"] = ai_budget.usage(db, ctx.team.id)
     return result

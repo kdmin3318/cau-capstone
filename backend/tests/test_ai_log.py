@@ -51,7 +51,10 @@ def test_success_row_with_tokens_time_and_cost(db, settings, monkeypatch, clock)
     assert r.cost_usd == Decimal("0.000200")
 
 
-def test_no_price_means_cost_left_empty_but_tokens_kept(db, clock):
+def test_no_price_means_cost_left_empty_but_tokens_kept(db, clock, settings, monkeypatch):
+    # .env에 LLM_PRICE_*를 넣어도 이 테스트는 '단가 없음'을 봐야 함 (11/23 동민 리뷰)
+    monkeypatch.setattr(settings, "LLM_PRICE_INPUT_PER_MTOK", 0.0)
+    monkeypatch.setattr(settings, "LLM_PRICE_OUTPUT_PER_MTOK", 0.0)
     ai_log.logged(Fake(Usage(10, 5)), feature="PLAN", prompt_version="v1").chat_json("s", "u", schema={})
     [r] = _rows(db)
     assert r.cost_usd is None and r.input_tokens == 10 and r.team_id is None

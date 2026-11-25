@@ -39,3 +39,4 @@ class CriteriaAssistOut(BaseModel):
     reviews: list[CriterionReview] = Field(description="review일 때 조건마다 하나")
     note: str = Field(description="숫자 근거 등 한 줄. 예: '응답 30명은 비슷한 수업 설문 기준이에요. 숫자는 고칠 수 있어요.'")
     remaining_today: int
+    ai_usage: dict | None = Field(default=None, description="팀 오늘 AI 사용량 {used_tokens, limit_tokens, percent, by_feature} (11/20: 횟수 대신 이걸 보여 주기)")
