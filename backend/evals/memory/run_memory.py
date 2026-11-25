@@ -198,7 +198,9 @@ def main(argv=None) -> int:
     name = f"{datetime.now().astimezone():%Y%m%d-%H%M%S}_{getattr(client, 'model', 'ai')}.json"
     (out / name).write_text(json.dumps({"summary": s, "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"\n자세한 결과: evals/memory/results/{name}")
-    if not wanted:  # 전부 돌렸을 때만 성적표에
+    if not wanted and s["실패"] > len(rows) * 0.2:
+        print(f"\n실패가 {s['실패']}번이라 성적표에 안 남겼어요 (20% 넘으면 숫자를 믿기 어려움). 나중에 다시 돌려 주세요.")
+    elif not wanted:  # 전부 돌렸을 때만 성적표에
         from app.services import assistant, memory
 
         pct = lambda v: "-" if v is None else f"{v:.0%}"
