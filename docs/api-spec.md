@@ -469,10 +469,13 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 | `MISSED`에 **24시간** 답이 없고 아직 미제출 | 조장 + 작업에 `NO_RESPONSE` 표시 | `LEADER_ALERT` |
 | 담당자가 도움 요청 / 연장 요청으로 답함 | 조장 | `HELP_REQUESTED` / `EXTENSION_REQUESTED` |
 | 조장이 재배정 | 새 담당자 / 원래 담당자 | `REASSIGNED` / `REASSIGNED_AWAY` |
+| 남이 나를 담당으로 정함 / 담당에서 뺌 (11/21) | 그 사람 | `ASSIGNED` / `ASSIGNEE_REMOVED` |
+| 조장이 연장 요청을 [승인] (11/21) | 요청한 사람 | `EXTENSION_APPROVED` |
 
 - 같은 작업·사람·종류의 `CHECKIN`·`MISSED`·`LEADER_ALERT`는 한 번만
 - 메일도 같이 보냄 (서버 메일 설정이 있을 때). 메일이 실패해도 앱 알림은 남음
 - 배포 직후 예전 미제출 작업에 알림이 몰리지 않게, 판정된 지 2일 넘은 미제출은 건너뜀
+- **담당 지정 알림 규칙 (11/21 동민)**: ① 남이 정했을 때만 (내가 나를 정하면 안 보냄) ② 한 번 행동하면 하나 (계획 넣기로 4개를 받아도 "민준님이 작업 4개를 맡겼어요: '…' 외 3개") ③ 같은 사람이 준 안 읽은 알림이 10분 안에 있으면 거기에 합침. 메일은 안 보냄. 묶인 작업은 `task_ids`
 
 ### 내 알림
 | API | 설명 |
@@ -491,20 +494,28 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
   "read": false, "created_at": "...", "link_path": "/projects/1/tasks/3" }
 ```
 - `can_respond: true`면 **진행 중 / 도움 요청 / 연장 요청** 버튼. 작업이 끝났거나 담당이 바뀌면 false
+- `options` (11/21): 보여 줄 버튼. 팀원은 `["IN_PROGRESS", "HELP", "EXTEND"]`, **조장이 담당이면 `["IN_PROGRESS", "EXTEND"]`** → 이때 EXTEND 버튼 이름은 "마감 바꾸기" (요청 없이 바로 바뀜)
 - `link_path`: 눌렀을 때 갈 프론트 주소 (지운 작업이면 null)
 
 ### POST `/api/notifications/{id}/respond`
 요청 `{ "response": "IN_PROGRESS" | "HELP" | "EXTEND", "note": "선택 (300자)", "requested_due_date": "EXTEND일 때 필수" }` → 200 알림
 - 답하면 `NO_RESPONSE` 표시가 꺼짐 (24시간 뒤에 답해도)
 - `HELP`: 작업에 `HELP_REQUESTED` 표시 + 조장 알림 (`note` 포함)
-- `EXTEND`: 원하는 마감일을 조장에게. 마감을 바꾸는 건 조장이 작업 수정에서
-- 에러: 400 `NOT_RESPONDABLE` · `DUE_DATE_REQUIRED` · `DUE_DATE_NOT_LATER` · `DUE_DATE_PAST`, 409 `ALREADY_RESPONDED` · `NO_LONGER_NEEDED`
+- `EXTEND`: 원하는 마감일을 조장에게. 조장은 띠에서 [승인]하면 바로 바뀌고(아래), 다른 날짜면 작업 수정에서
+  - 조장 본인이 담당이면 요청할 사람이 없어서 **그 날짜로 바로 바꿔요** (11/21). `HELP`는 400 `LEADER_SELF_HELP`
+- 에러: 400 `NOT_RESPONDABLE` · `DUE_DATE_REQUIRED` · `DUE_DATE_NOT_LATER` · `DUE_DATE_PAST` · `LEADER_SELF_HELP`, 409 `ALREADY_RESPONDED` · `NO_LONGER_NEEDED`
 
 ### POST `/api/projects/{id}/tasks/{task_id}/reassign` — 재배정 (조장)
 요청 `{ "from_user_id", "to_user_id" }` → 200 작업 상세
 - 원래 담당자에게 `REASSIGNED` 표시 (**영구**, 기여 기록), 새 담당자가 제출하면 `COVERED`(대신 완료) 표시
 - 원래 담당자의 `NO_RESPONSE`·`HELP_REQUESTED`는 꺼짐. 미제출 작업도 새 담당자가 바로 (늦게) 제출 가능
 - 에러: 403 `LEADER_ONLY`, 400 `SAME_PERSON` · `NOT_ASSIGNEE` · `ALREADY_ASSIGNEE`, 404 `MEMBER_NOT_FOUND`, 409 `ALREADY_SUBMITTED`
+
+### 담당 미정 작업 (11/21 회의)
+- 계획 넣기·계획 수정에서 담당을 비우면 **넣은 사람에게 자동 배정하지 않고 미정 그대로** 만들어요 (일이 조장에게 몰리지 않게)
+- 작업 목록·상세에 `unassigned: true` → 카드에 **'담당 미정'을 눈에 띄게** (색 띠·배지). AI 팀원 작업은 false
+- 미정인 동안: 마감 판정·중간 점검·미제출 알림에서 빠지고, 조장 띠에 `NO_ASSIGNEE`(담당자 없음)로 떠요. 담당을 정하면 사라지고 그 사람에게 `ASSIGNED`
+- 화면에서 직접 만드는 작업은 지금처럼 담당 1명 이상
 
 ### GET `/api/projects/{id}/attention` — 조장이 볼 것 (조장 화면의 띠)
 조장이 아니면 `[]`
@@ -515,6 +526,10 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
 ```
 - `kind`: `NO_RESPONSE`(24시간 응답 없음) · `HELP_REQUESTED`(`note`에 요청 메모) · `EXTENSION_REQUESTED`(`requested_due_date`)
 - 사라지는 때: 담당자가 답함·제출, 재배정, 조장이 '확인했어요', 연장 요청은 마감을 그 날짜 이후로 바꾸면
+
+### POST `/api/projects/{id}/attention/extension/approve` — 연장 요청 [승인] (조장, 11/21 동민)
+요청 `{ "key": "EXT:45" }` (띠 항목의 key) → 204. 요청한 날짜로 마감을 바로 바꾸고(작업 수정과 같은 길: 기록·미제출이면 다시 열림) 요청한 사람에게 `EXTENSION_APPROVED`, 띠에서 내려가요
+- 에러: 403 `LEADER_ONLY`, 404 `ATTENTION_NOT_FOUND`, 409 `EXTENSION_NOT_NEEDED`(이미 그 뒤로 바뀜·끝남) · `EXTENSION_DATE_PAST`
 
 ### POST `/api/projects/{id}/attention/{flag_id}/dismiss` — '확인했어요' (조장)
 `NO_RESPONSE`·`HELP_REQUESTED`를 띠에서 내림 → 204
@@ -547,6 +562,8 @@ fetch(`${base}/projects/${id}/tasks/${taskId}/files`, { method: "POST", headers:
     "tasks": [] } }
 ```
 "다음 주 마감인 작업 뭐 있어?"처럼 목록으로 답하면 `tasks`에 카드가 와요 (`sources`에는 `{type: "CALENDAR", label: "팀 달력"}`)
+- **조언 `answer.advice` (11/21 동민)**: "발표 준비 어떻게 하면 좋을까?", "뭐부터 해야 해?"처럼 방법을 물으면 AI 팀원의 조언이 와요 (없으면 빈 문자열).
+  `answer`는 지금처럼 기록에 있는 것만(지어내지 않음), 조언은 따로 → 화면에서 "AI 팀원 조언" 표시로 답 아래에 떼어서 보여 주기
 AI 팀원 기억(4-5)를 근거로 답하면 `sources`에 `{type: "MEMORY", label: "AI 팀원 기억"}` (누르면 메모 탭). AI 팀원은 답할 때 AI 팀원 기억를 항상 **통째로**(10,000자까지) 먼저 읽고, 댓글과 다르면 메모를 따라요
 ```json
 "tasks": [ { "id": 3, "title": "경쟁 브랜드 자료조사", "assignees": [{ "user_id": 3, "name": "현우" }, { "user_id": 2, "name": "서연" }],
@@ -606,14 +623,15 @@ AI 팀원 기억(4-5)를 근거로 답하면 `sources`에 `{type: "MEMORY", labe
   "reviews": [], "note": "응답 30명은 비슷한 수업 설문 기준이에요. 숫자는 고칠 수 있어요.", "remaining_today": 49 }
 ```
 응답 (점검) — `checkable: false`인 줄에 "이 조건은 했다 / 안 했다로 확인하기 어려워요" 상자 + **바꾸기 / 그대로 두기**
+- **11/21 동민**: 확인할 수 있는 조건은 `reviews`에서 빼요 (잘 만든 조건에 '그대로 두기'를 안 띄우게). `ok_count`가 문제없는 조건 수 → `reviews`가 비면 "조건 n개 모두 확인할 수 있어요"
+- 완료 조건 규칙은 조건 추천·첫 계획·작업 쪼개기·계획 수정이 하나를 같이 써요 (`app/services/criteria_rules.py`)
 ```json
 { "mode": "review", "suggestions": [],
   "reviews": [
-    { "index": 0, "text": "출처 링크 첨부", "checked": true, "checkable": true, "reason": "", "rewrite": [] },
     { "index": 1, "text": "꼼꼼하게 조사하기", "checked": true, "checkable": false,
       "reason": "무엇을 보면 '꼼꼼하다'인지 정해져 있지 않아요.",
       "rewrite": ["경쟁 브랜드 3곳 이상", "브랜드마다 가격대·주 고객층 적기"] } ],
-  "note": "", "remaining_today": 48 }
+  "note": "", "ok_count": 1, "remaining_today": 48 }
 ```
 - '바꾸기' = `index` 줄을 `rewrite` 줄들로 바꿔 넣기 (한 줄이 여러 줄이 될 수 있어요. 합쳐서 20개까지)
 - 줄마다 `checked`: `false`면 AI가 그 줄을 점검하지 못한 것 → "점검하지 못했어요. 다시 받아 보세요" (확인 가능으로 보이면 안 돼요)
@@ -793,7 +811,7 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
 |---|---|
 | `title` · `due` | 필수 |
 | `start` | 선택. 비우면 오늘 → **초안의 `start_date`를 그대로 보내 주세요** (안 보내면 모든 작업이 오늘 시작) |
-| `owner` | user_id (글자도 됨). `""`·`null` = 미정 → **넣는 사람이 담당** (작업은 담당 1명 이상이 규칙). 여러 명은 `owners: [id, ...]` |
+| `owner` | user_id (글자도 됨). `""`·`null` = 미정 → **담당 미정 그대로 (11/21 회의)** (작업은 담당 1명 이상이 규칙). 여러 명은 `owners: [id, ...]` |
 | `conditions` | 목록 또는 줄바꿈으로 나눈 글 |
 | `description` | 선택 |
 
@@ -863,8 +881,13 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
 
 ### 초안 받기 `POST /projects/{id}/plan/revise` · 아무것도 안 바꿈
 ```json
+{}
 {"request": "중간 발표가 12/4로 당겨졌어", "message_id": 31}
 ```
+- **11/21 동민: 버튼만 눌러도 돼요** (`request` 선택). 채팅에서 정한 건 이미 AI 팀원 기억에 들어가 있으니, AI가 기억 + 최근 7일 팀 대화(10개)를 지금 계획과 비교해서
+  ① 어긋난 곳(예: 리허설 12/9인데 발표 자료 마감 12/10) ② 대화·기억에서 하기로 했는데 계획에 없는 작업을 제안해요. `request`가 있으면 그것도 반영
+- 제안마다 `evidence`(근거: "기억: 일정 '12/9 리허설'", "대화 11/21", "요청") → 제안 옆에 작게
+- **고칠 게 없으면** `{"up_to_date": true, "draft_id": null, "changes": [], "note": "지금 계획이 AI 팀원 기억과 맞아요. 바꿀 곳이 없어요."}` → 초안을 안 만들어서 남이 보던 수정안도 그대로
 `message_id`(선택): 이 채팅 대화를 같이 보고 고치기 (내 대화만, 아니면 404 `MESSAGE_NOT_FOUND`)
 
 응답
@@ -873,7 +896,7 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
  "changes": [
    {"key": "c1", "op": "update", "target": "task", "id": 12,
     "before": {"title": "발표 슬라이드", "due_date": "2026-12-10", "start_date": "…", "description": "", "criteria": [], "phase_id": 3, "status": "DRAFTING"},
-    "after": {"due_date": "2026-12-03"}, "reason": "발표가 당겨져서 마감을 앞당겨요."},
+    "after": {"due_date": "2026-12-03"}, "reason": "발표가 당겨져서 마감을 앞당겨요.", "evidence": "기억: 일정 '12/4 중간 발표'"},
    {"key": "c2", "op": "add", "target": "task", "id": null, "before": null,
     "after": {"title": "리허설", "description": "…", "start_date": "2026-12-02", "due_date": "2026-12-03", "criteria": ["녹음 링크"], "phase_id": 3},
     "reason": "…"},
@@ -896,7 +919,7 @@ Claude Code의 메모리(CLAUDE.md)처럼 **프로젝트마다 마크다운 문�
   {"op": "add", "target": "task", "title": "리허설", "due_date": "2026-12-03", "phase_title": "리허설 주간", "owner_ids": [2], "criteria": ["녹음 링크"]},
   {"op": "delete", "target": "task", "id": 15}]}
 ```
-- 칸: `title`, `description`, `start_date`, `due_date`(작업 마감·단계 끝), `criteria`, `phase_id`, `phase_title`(같이 새로 만드는 단계 이름), `owner_ids`(새 작업에서 비우면 반영하는 사람). update는 보낸 칸만 바꿈
+- 칸: `title`, `description`, `start_date`, `due_date`(작업 마감·단계 끝), `criteria`, `phase_id`, `phase_title`(같이 새로 만드는 단계 이름), `owner_ids`(새 작업에서 비우면 담당 미정 (11/21 회의)). update는 보낸 칸만 바꿈
 - 순서: 단계 추가 → 단계 바꾸기·지우기 → 작업. **하나라도 틀리면 아무것도 안 바뀜** (422 `errors[].field`에 `changes[i]`)
 - 권한은 평소와 같음: 마감은 조장만(403), 작업 삭제는 조장·만든 사람
 - 응답 `{created_task_ids, updated_task_ids, deleted_task_ids, created_phase_ids, updated_phase_ids, deleted_phase_ids}`

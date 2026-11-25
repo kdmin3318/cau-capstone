@@ -147,4 +147,11 @@ def test_format_previous_skips_undone():
              ("q2", {"answer": "a2", "memory_update": {"lines": [], "replaced": [{"text": "y", "old": "z"}]}})]
     out = assistant.format_previous(turns)
     assert "기억에 적음: x" not in out and "기억에 적음: y" in out
-    assert "ㅇㅋ" in assistant.SYSTEM_PROMPT and assistant.PROMPT_VERSION == "v3"
+    assert "ㅇㅋ" in assistant.SYSTEM_PROMPT and assistant.PROMPT_VERSION >= "v3"
+
+
+def test_previous_includes_advice():
+    """11/23 동민: 조언 뒤 'ㅇㅋ 그렇게 하자'가 무엇을 정한 건지 보이게 지난 대화에 조언도 넣음."""
+    out = assistant.format_previous([("데모 앞에 넣을까 뒤에 넣을까?",
+                                      {"answer": "팀 기록에는 아직 없어요.", "advice": "앞에 넣어 보세요."})])
+    assert "조언: 앞에 넣어 보세요." in out

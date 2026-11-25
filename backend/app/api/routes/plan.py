@@ -64,7 +64,7 @@ def draft(project_id: int, body: PlanDraftRequest, ctx: Project, user: CurrentUs
     status_code=status.HTTP_201_CREATED,
     summary="계획 넣기 (단계와 작업 한 번에 만들기)",
     description="고친 초안의 큰 단계와 작업을 한 번에 만들어요. 하나라도 틀리면 아무것도 안 만들어요 "
-    "(errors[].field에 phases[i].tasks[j] 위치). 담당 미정은 넣는 사람이 담당. "
+    "(errors[].field에 phases[i].tasks[j] 위치). 담당 미정은 미정 그대로 (11/21 회의, 조장 띠 '담당자 없음'). "
     "이름이 있는 단계는 작업이 없어도 저장 (11/17). draft_id를 주면 그 초안은 '반영됨'이 돼서 두 번 넣을 수 없어요. 팀원 누구나.",
     responses={400: {"description": "PLAN_EMPTY · PLAN_TOO_MANY (40개)"}, 422: {"description": "VALIDATION_ERROR"},
                404: {"description": "PLAN_DRAFT_NOT_FOUND"},

@@ -73,11 +73,11 @@ def test_review_vague_line_gets_rewrite(client, project, people, ai):
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["mode"] == "review" and body["suggestions"] == []
-    assert [r["index"] for r in body["reviews"]] == [0, 1]  # 없는 줄은 버림
-    vague = body["reviews"][1]
+    assert [r["index"] for r in body["reviews"]] == [1]  # 없는 줄은 버림, 확인할 수 있는 줄은 안 돌려줌 (11/21)
+    assert body["ok_count"] == 1
+    vague = body["reviews"][0]
     assert vague["text"] == "꼼꼼하게 조사하기" and vague["checkable"] is False
     assert vague["rewrite"] == ["경쟁 브랜드 3곳 이상", "브랜드마다 가격대·주 고객층 적기"]
-    assert body["reviews"][0]["checkable"] is True and body["reviews"][0]["rewrite"] == []
     assert all(r["checked"] for r in body["reviews"])
 
 
@@ -90,10 +90,10 @@ def test_review_lines_ai_skipped_are_not_shown_as_ok(client, project, people, ai
         {"index": 2, "checkable": True, "reason": "", "rewrite": []},
     ]}))
     body = _assist(client, project, me, title="자료조사", criteria=["열심히", "출처 3개", "요약 1쪽"]).json()
-    a, b, c = body["reviews"]
+    a, b = body["reviews"]  # 확인할 수 있는 3번째 줄은 빠짐 (11/21 동민: '그대로 두기' 안 띄우기)
     assert (a["checked"], a["checkable"], a["rewrite"]) == (True, False, []) and a["reason"]
     assert (b["checked"], b["checkable"]) == (False, False) and "점검하지 못했어요" in b["reason"]
-    assert (c["checked"], c["checkable"]) == (True, True)
+    assert body["ok_count"] == 1
 
 
 def test_other_tasks_in_prompt_but_not_self(client, project, people, ai):
@@ -168,7 +168,7 @@ def test_fake_provider_gives_usable_answer(client, project, people, monkeypatch,
     s = _assist(client, project, me, title="설문 조사 진행").json()
     assert s["mode"] == "suggest" and 3 <= len(s["suggestions"]) <= 5
     r = _assist(client, project, me, title="자료조사", criteria=["열심히 하기", "출처 3개 이상"]).json()
-    assert [x["checkable"] for x in r["reviews"]] == [False, True]
+    assert [x["checkable"] for x in r["reviews"]] == [False] and r["ok_count"] == 1
     assert r["reviews"][0]["rewrite"]
 
 
@@ -184,3 +184,14 @@ def test_empty_criteria_are_not_filled_on_the_cycle(client, project, people, ai,
     db.expire_all()
     assert db.get(Task, t["id"]).completion_criteria == []
     assert fake.prompts == []
+
+
+
+def test_shared_criteria_rules_in_every_prompt():
+    """11/21 동민: 완료 조건을 만드는 네 곳이 같은 규칙을 씀 (판정 기준이 흔들리지 않게)."""
+    from app.services import plan_ai, plan_revise
+    from app.services.criteria_rules import CRITERIA_RULES
+
+    for prompt in (criteria_ai.SYSTEM_PROMPT, plan_ai.SYSTEM_PROMPT, plan_ai.SPLIT_PROMPT, plan_revise.SYSTEM_PROMPT):
+        assert CRITERIA_RULES in prompt
+    assert "팀원 의견과 반영 여부 정리" in CRITERIA_RULES  # '결과물 밖에서만' 오판 사례

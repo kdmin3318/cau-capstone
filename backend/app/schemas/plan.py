@@ -77,7 +77,7 @@ class PlanApplyTask(RequestModel):
     title: str = Field(min_length=1, max_length=100)
     due: date = Field(description="마감 날짜")
     start: date | None = Field(default=None, description="시작일. 비우면 오늘 (마감보다 늦으면 마감 날)")
-    owner: int | str | None = Field(default=None, description="담당 user_id. ''·null이면 미정 → 넣는 사람이 담당")
+    owner: int | str | None = Field(default=None, description="담당 user_id. ''·null이면 담당 미정 (11/21 회의: 넣는 사람에게 자동 배정 안 함)")
     owners: list[int] | None = Field(default=None, description="여러 명이면 이걸로 (owner보다 먼저)")
     conditions: list[str] | str = Field(default_factory=list, description="완료 조건. 목록 또는 줄바꿈으로 나눈 글")
     description: str | None = Field(default=None, max_length=2000)
@@ -225,7 +225,8 @@ class SplitOut(BaseModel):
 # ---------- 대화 후 계획 수정 초안 (11/17) ----------
 
 class RevisionRequest(RequestModel):
-    request: str = Field(min_length=1, max_length=500, description="바뀐 상황 (예: '중간 발표가 12/4로 당겨졌어')")
+    request: str | None = Field(default=None, max_length=500,
+                                description="바뀐 상황 (선택, 11/21부터). 없으면 기억·최근 대화와 지금 계획을 비교해서 제안")
     message_id: int | None = Field(default=None, description="이 채팅 대화를 같이 보고 고치기 (내 대화만)")
     force: bool = Field(default=False, description="열린 수정안을 다른 팀원이 방금 고쳤어도 새로 받기 (409 PLAN_DRAFT_IN_USE 뒤 확인했을 때만)")
 
@@ -239,11 +240,14 @@ class RevisionChange(BaseModel):
     after: dict = Field(description="add·update: 바뀌는 칸만 {title, description, start_date, due_date, criteria, phase_id} → '후'. "
                         "단계는 due_date가 끝나는 날")
     reason: str
+    evidence: str = Field(default="", description="근거 (예: \"기억: 일정 '12/9 리허설'\", \"대화 11/21\", \"요청\") → 제안 옆에 작게")
 
 
 class RevisionDraftOut(BaseModel):
-    draft_id: int = Field(description="초안 (kind=REVISION). 고치면 PUT /plan/drafts/{id}, 반영할 때 같이")
-    draft_version: int
+    draft_id: int | None = Field(description="초안 (kind=REVISION). 고치면 PUT /plan/drafts/{id}, 반영할 때 같이. "
+                                 "고칠 게 없으면(up_to_date) null")
+    draft_version: int | None
+    up_to_date: bool = Field(default=False, description="true면 바꿀 곳 없음 → note('지금 계획이 기억과 맞아요')만 보여 주기")
     changes: list[RevisionChange]
     note: str
     remaining_today: int
@@ -263,7 +267,7 @@ class RevisionApplyChange(RequestModel):
     criteria: list[str] | None = None
     phase_id: int | None = Field(default=None, description="작업: 넣을 단계")
     phase_title: str | None = Field(default=None, max_length=80, description="작업: 같이 새로 만드는 단계 이름으로 넣기")
-    owner_ids: list[int] | None = Field(default=None, description="작업 담당. 새 작업에서 비우면 반영하는 사람")
+    owner_ids: list[int] | None = Field(default=None, description="작업 담당. 새 작업에서 비우면 담당 미정 (11/21: 반영하는 사람에게 자동 배정 안 함)")
 
 
 class RevisionApplyRequest(RequestModel):

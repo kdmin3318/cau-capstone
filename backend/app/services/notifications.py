@@ -319,10 +319,21 @@ def can_respond(db: Session, n: Notification, task: Task | None) -> bool:
     )
 
 
+def response_options(db: Session, n: Notification, task: Task | None) -> list[str]:
+    """화면에 보여 줄 버튼. 조장이 담당인 작업이면 도움·연장을 '요청'할 사람이 자기뿐이라
+    [진행 중]·[마감 바꾸기](EXTEND = 바로 바뀜)만 (11/21 동민 dev 테스트)."""
+    if not can_respond(db, n, task):
+        return []
+    if n.user_id in _leader_ids(db, n.team_id):
+        return ["IN_PROGRESS", "EXTEND"]
+    return ["IN_PROGRESS", "HELP", "EXTEND"]
+
+
 def respond(
     db: Session, user: User, notification_id: int, *, response: str, note: str | None, requested_due_date: date | None
 ) -> Notification:
-    """담당자 응답. 진행 중 / 도움 요청(조장에게 알림 + 표시) / 연장 요청(원하는 날짜를 조장에게)."""
+    """담당자 응답. 진행 중 / 도움 요청(조장에게 알림 + 표시) / 연장 요청(원하는 날짜를 조장에게).
+    조장 본인이 담당이면: 도움 요청은 없고, 연장은 요청 대신 그 날짜로 바로 바꿈."""
     n = _mine(db, user, notification_id, lock=True)
     if n.type not in RESPONDABLE_TYPES:
         raise AppError(400, "NOT_RESPONDABLE", "답할 수 있는 알림이 아니에요.")
@@ -332,6 +343,9 @@ def respond(
     if not can_respond(db, n, task):
         raise AppError(409, "NO_LONGER_NEEDED", "이미 끝났거나 담당이 바뀐 작업이라 답하지 않아도 돼요.")
     now = now_utc()
+    is_leader = user.id in _leader_ids(db, task.team_id)
+    if is_leader and response == "HELP":
+        raise AppError(400, "LEADER_SELF_HELP", "조장이 맡은 작업이라 도움 요청 대신 팀원에게 재배정하거나 마감을 바꿔 주세요.")
     if response == "EXTEND":
         if requested_due_date is None:
             raise AppError(400, "DUE_DATE_REQUIRED", "원하는 마감일을 골라 주세요.")
@@ -356,16 +370,130 @@ def respond(
                 notify(db, user_id=leader, task=task, type="HELP_REQUESTED", actor_id=user.id,
                        message=f"{who}님이 '{task.title}'에 도움을 요청했어요.{extra}",
                        mail_subject=f"'{task.title}' 도움 요청")
+    elif response == "EXTEND" and is_leader:  # 조장은 요청할 사람이 없음 → 바로 바꿈
+        _change_due(db, task, user, requested_due_date)
     elif response == "EXTEND":
         d = requested_due_date
         for leader in _leader_ids(db, task.team_id):
             if leader != user.id:
                 notify(db, user_id=leader, task=task, type="EXTENSION_REQUESTED", actor_id=user.id,
-                       message=f"{who}님이 '{task.title}' 마감을 {d.month}/{d.day}로 미뤄 달라고 해요.{extra} 작업 수정에서 마감을 바꿀 수 있어요.",
+                       message=f"{who}님이 '{task.title}' 마감을 {d.month}/{d.day}로 미뤄 달라고 해요.{extra} 조장 확인 목록에서 [승인]하면 바로 바뀌어요.",
                        mail_subject=f"'{task.title}' 연장 요청")
     db.commit()
     db.refresh(n)
     return n
+
+
+def _change_due(db: Session, task: Task, user: User, due: date) -> None:
+    """마감 바꾸기 (조장). 작업 수정과 같은 길로 (기록·다시 열기·권한)."""
+    from app.schemas.task import TaskUpdate
+    from app.services import projects, tasks
+
+    ctx = projects.get_project_context(db, project_id=task.team_id, user=user)
+    tasks.update_task(db, ctx, task.id, TaskUpdate(due_date=due), commit=False)
+
+
+def approve_extension(db: Session, ctx: ProjectContext, user: User, key: str) -> Task:
+    """조장 확인 목록의 연장 요청 [승인]: 요청한 날짜로 바로 바꾸고 요청한 사람에게 알림 (11/21 동민).
+    다른 날짜로 하고 싶으면 지금처럼 작업 수정에서 직접."""
+    if not ctx.is_leader:
+        raise AppError(403, "LEADER_ONLY", "조장만 승인할 수 있어요.")
+    if not key.startswith("EXT:") or not key[4:].isdigit():
+        raise AppError(404, "ATTENTION_NOT_FOUND", "그 연장 요청을 찾을 수 없어요.")
+    n = db.get(Notification, int(key[4:]))
+    task = db.get(Task, n.task_id) if n and n.task_id else None
+    if n is None or n.response != "EXTEND" or task is None or task.team_id != ctx.team.id or task.deleted_at is not None:
+        raise AppError(404, "ATTENTION_NOT_FOUND", "그 연장 요청을 찾을 수 없어요.")
+    d = n.requested_due_date
+    if kst_date(task.due_at) >= d or task.status in DONE_STATUSES:
+        raise AppError(409, "EXTENSION_NOT_NEEDED", "이미 마감이 그 날짜 뒤이거나 끝난 작업이에요.")
+    if d < kst_date(now_utc()):
+        raise AppError(409, "EXTENSION_DATE_PAST", "요청한 날짜가 지났어요. 작업 수정에서 새 마감을 정해 주세요.")
+    _change_due(db, task, user, d)
+    notify(db, user_id=n.user_id, task=task, type="EXTENSION_APPROVED", actor_id=user.id,
+           message=f"{user.name}님이 '{task.title}' 마감을 {d.month}/{d.day}로 바꿨어요.")
+    if db.scalar(select(AttentionDismissal.id).where(AttentionDismissal.team_id == ctx.team.id,
+                                                     AttentionDismissal.key == key)) is None:
+        db.add(AttentionDismissal(team_id=ctx.team.id, key=key, dismissed_by=user.id))
+    db.commit()
+    db.refresh(task)
+    return task
+
+
+# ---------- 담당 지정 알림 (11/21 동민) ----------
+# 규칙: ① 남이 정했을 때만 (내가 나를 정하면 안 보냄) ② 한 번 행동하면 한 번 (계획 넣기로 4개를 받아도 하나)
+#       ③ 안 읽은 같은 알림이 MERGE_MINUTES 안에 있으면 합침. 메일은 안 보냄 (앱 알림만)
+MERGE_MINUTES = 10
+_EVENTS = "assign_events"
+
+
+def queue_assignment(db: Session, *, actor_id: int, task: Task, added: list[int], removed: list[int]) -> None:
+    """작업을 만들거나 담당을 바꿀 때 부름. 실제 알림은 commit 직전에 모아서 (_flush_assignments)."""
+    if task.ai_assignment is not None:
+        return
+    db.info.setdefault(_EVENTS, []).append((actor_id, task.id, task.title, task.team_id,
+                                            [u for u in added if u != actor_id], [u for u in removed if u != actor_id]))
+
+
+def _title(t: str) -> str:
+    return t if len(t) <= 30 else t[:29] + "…"
+
+
+def _assign_message(type_: str, actor: str, titles: list[str]) -> str:
+    n = len(titles)
+    if type_ == "ASSIGNED":
+        return (f"{actor}님이 '{_title(titles[0])}' 작업을 맡겼어요." if n == 1
+                else f"{actor}님이 작업 {n}개를 맡겼어요: '{_title(titles[0])}' 외 {n - 1}개")
+    return (f"{actor}님이 '{_title(titles[0])}' 담당을 바꿨어요. 이제 맡지 않아도 돼요." if n == 1
+            else f"{actor}님이 작업 {n}개의 담당을 바꿨어요. 이제 맡지 않아도 돼요: '{_title(titles[0])}' 외 {n - 1}개")
+
+
+def _flush_assignments(session: Session) -> None:
+    events = session.info.pop(_EVENTS, None)
+    if not events:
+        return
+    groups: dict[tuple[int, str, int, int], dict[int, str]] = {}  # (받는 사람, 종류, 한 사람, 팀) → {작업: 제목}
+    for actor, task_id, title, team_id, added, removed in events:
+        for uid in added:
+            groups.setdefault((uid, "ASSIGNED", actor, team_id), {})[task_id] = title
+            groups.get((uid, "ASSIGNEE_REMOVED", actor, team_id), {}).pop(task_id, None)
+        for uid in removed:
+            groups.setdefault((uid, "ASSIGNEE_REMOVED", actor, team_id), {})[task_id] = title
+            groups.get((uid, "ASSIGNED", actor, team_id), {}).pop(task_id, None)
+    since = now_utc() - timedelta(minutes=MERGE_MINUTES)
+    for (uid, type_, actor, team_id), tasks_ in groups.items():
+        if not tasks_:
+            continue
+        actor_name = _name(session, actor)
+        old = session.scalar(select(Notification).where(
+            Notification.user_id == uid, Notification.type == type_, Notification.actor_id == actor,
+            Notification.team_id == team_id, Notification.read_at.is_(None), Notification.created_at >= since)
+            .order_by(Notification.id.desc()).limit(1))
+        if old is not None:  # 안 읽은 알림에 합침
+            ids = list((old.data or {}).get("task_ids") or [old.task_id])
+            titles = list((old.data or {}).get("titles") or [])
+            for tid, t in tasks_.items():
+                if tid not in ids:
+                    ids.append(tid)
+                    titles.append(t)
+            old.data = {"task_ids": ids, "titles": titles}
+            old.message = _assign_message(type_, actor_name, titles or list(tasks_.values()))
+            continue
+        ids, titles = list(tasks_), list(tasks_.values())
+        session.add(Notification(user_id=uid, team_id=team_id, task_id=ids[0], type=type_, actor_id=actor,
+                                 message=_assign_message(type_, actor_name, titles),
+                                 data={"task_ids": ids, "titles": titles}))
+    session.flush()
+
+
+@event.listens_for(Session, "before_commit")
+def _before_commit(session: Session) -> None:
+    _flush_assignments(session)
+
+
+@event.listens_for(Session, "after_rollback")
+def _after_rollback(session: Session) -> None:
+    session.info.pop(_EVENTS, None)
 
 
 # ---------- 재배정 (조장) ----------

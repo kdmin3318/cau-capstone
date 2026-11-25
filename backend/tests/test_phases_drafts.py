@@ -2,6 +2,7 @@
 
 import pytest
 
+from app.services import plan_ai
 from app.services.llm_client import FakeClient
 from tests.test_plan_ai import _consent, _d, _draft, ai  # noqa: F401  (ai는 fixture)
 from tests.test_tasks import _base, _create
@@ -176,4 +177,4 @@ def test_ai_calls_feature_split_separate(client, project, people, ai, db):  # no
                 headers=me.headers)
     db.expire_all()
     rows = [(r.feature, r.prompt_version) for r in db.scalars(select(AiCall).order_by(AiCall.id))]
-    assert rows[0][0] == "PLAN" and rows[1] == ("SPLIT", "v1")
+    assert rows[0][0] == "PLAN" and rows[1] == ("SPLIT", plan_ai.SPLIT_PROMPT_VERSION)

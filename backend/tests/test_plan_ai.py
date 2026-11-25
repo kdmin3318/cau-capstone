@@ -203,7 +203,7 @@ def test_apply_creates_all_tasks(client, project, people):
     tasks = client.get(f"/api/projects/{project['id']}/tasks", headers=me.headers).json()
     tasks = {t["title"]: t for t in tasks}
     first, second = tasks["목표 정리"], tasks["자료 조사"]
-    assert [a["user_id"] for a in first["assignees"]] == [me.id]  # 미정 → 넣은 사람
+    assert first["assignees"] == [] and first["unassigned"] is True  # 미정은 미정 그대로 (11/21 회의)
     assert [a["user_id"] for a in second["assignees"]] == [other.id]
     detail = client.get(f"/api/projects/{project['id']}/tasks/{first['id']}", headers=me.headers).json()
     assert detail["start_date"] == _d(0) and detail["completion_criteria"] == ["목표 3개 정리"]
@@ -246,3 +246,22 @@ def test_fake_ai_end_to_end(client, project, people, ai):
          "conditions": "\n".join(t["criteria"])} for t in p["tasks"]]} for p in body["phases"]]
     made = _apply(client, project, me, phases)
     assert made.status_code == 201 and made.json()["created"] == 3, made.text
+
+
+def test_apply_keeps_unassigned_tasks_unassigned(client, project, people):
+    """11/21 회의: 계획 넣을 때 담당 미정은 넣은 사람에게 자동 배정하지 않고 미정 그대로 + 눈에 띄게."""
+    lead, s = people["minjun"], people["seoyeon"]
+    body = {"phases": [{"name": "1단계", "tasks": [
+        {"title": "미정 작업", "due": _d(3), "owner": "", "conditions": ["a"]},
+        {"title": "서연 작업", "due": _d(3), "owner": s.id, "conditions": ["a"]}]}]}
+    res = client.post(f"/api/projects/{project['id']}/initial-plan", json=body, headers=lead.headers)
+    assert res.status_code == 201, res.text
+    tasks = {t["title"]: t for t in client.get(f"/api/projects/{project['id']}/tasks", headers=lead.headers).json()}
+    assert tasks["미정 작업"]["assignees"] == [] and tasks["미정 작업"]["unassigned"] is True
+    assert tasks["서연 작업"]["unassigned"] is False
+    att = client.get(f"/api/projects/{project['id']}/attention", headers=lead.headers).json()
+    assert [a["kind"] for a in att] == ["NO_ASSIGNEE"] and att[0]["task"]["title"] == "미정 작업"
+    # 조장이 나중에 담당을 정하면 띠에서 사라지고 그 사람에게 알림
+    client.patch(f"/api/projects/{project['id']}/tasks/{tasks['미정 작업']['id']}", json={"assignee_ids": [s.id]},
+                 headers=lead.headers)
+    assert client.get(f"/api/projects/{project['id']}/attention", headers=lead.headers).json() == []
