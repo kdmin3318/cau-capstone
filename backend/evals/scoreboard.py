@@ -166,6 +166,53 @@ def _from_db(days: int) -> dict[str, dict]:
     return out
 
 
+# ---------- 여러 번 돌려서 안정됐나 (11/27 동민: 한 번 점수 말고 안정될 때까지) ----------
+
+# 기능마다 대표 점수 하나 (metrics 안의 이름)
+PRIMARY = {"JUDGE": "item_accuracy", "ASK": "accuracy", "MEMORY": "반영 재현율", "CHAT_MEMORY": "채팅 쓰기 재현율"}
+STABLE_RUNS = 3      # 같은 조건으로 최소 이만큼 돌려야 판단
+STABLE_SPREAD = 0.05  # 최근 기록의 최고-최저가 5%p 이내면 '안정'
+WINDOW = 5           # 최근 몇 번을 볼지
+
+
+def _score(r: dict) -> float | None:
+    v = (r.get("metrics") or {}).get(PRIMARY.get(r["key"], ""))
+    return float(v) if isinstance(v, int | float) else None
+
+
+def stability(rows: list[dict], latest: dict) -> dict | None:
+    """latest와 같은 조건(기능·프롬프트 버전·모델·문제 수)으로 돌린 최근 기록의 평균·범위·판정.
+
+    조건이 하나라도 바뀌면(프롬프트 수정, 문제 추가) 처음부터 다시 셈: 다른 시험의 점수를 섞으면 안 되니까.
+    """
+    same = [s for r in rows if (r["key"], r["prompt_version"], r["model"], r["cases"])
+            == (latest["key"], latest["prompt_version"], latest["model"], latest["cases"])
+            and (s := _score(r)) is not None][-WINDOW:]
+    if not same:
+        return None
+    n, lo, hi = len(same), min(same), max(same)
+    if n < STABLE_RUNS:
+        verdict = f"{STABLE_RUNS}번 이상 돌려야 판단"
+    elif hi - lo <= STABLE_SPREAD:
+        verdict = "안정"
+    else:
+        verdict = "흔들림"
+    out = {"runs": n, "mean": sum(same) / n, "min": lo, "max": hi, "verdict": verdict, "perfect": lo >= 0.995}
+    return out
+
+
+def _stab_text(st: dict | None) -> str:
+    if not st:
+        return "-"
+    s = f"{st['runs']}번 평균 {st['mean']:.0%}"
+    if st["runs"] > 1:
+        s += f" ({st['min']:.0%}~{st['max']:.0%})"
+    s += f" · {st['verdict']}"
+    if st["perfect"]:
+        s += " · 계속 만점이라 문제를 더 어렵게"
+    return s
+
+
 def table(use_db: bool = False, days: int = 30) -> str:
     rows, versions = _load(), _versions()
     latest = {}
@@ -177,8 +224,9 @@ def table(use_db: bool = False, days: int = 30) -> str:
             real = _from_db(days)
         except Exception as e:  # noqa: BLE001  (DB가 안 켜져 있어도 표는 나오게)
             db_note = f"\n\n(실사용 기록을 못 읽었어요: {type(e).__name__}. DB가 켜져 있는지 확인하세요)"
-    lines = ["| 무슨 AI 기능 | metric 어떻게 되는지랑 점수 | 프롬프트 버전 | 테스트 데이터셋 개수 | 평균 단가 | 응답 시간 |",
-             "| --- | --- | --- | --- | --- | --- |"]
+    lines = [("| 무슨 AI 기능 | metric 어떻게 되는지랑 점수 | 프롬프트 버전 | 테스트 데이터셋 개수 | 평균 단가 | 응답 시간 "
+              "| 여러 번 돌린 결과 |"),
+             "| --- | --- | --- | --- | --- | --- | --- |"]
     for name, key, feature, count, desc in ROWS:
         r = latest.get(key)
         now_v = versions.get(key, "-")
@@ -193,11 +241,16 @@ def table(use_db: bool = False, days: int = 30) -> str:
             price = price if price != "-" else _price(u) + f" (실사용 {u['calls']}회)"
             secs = secs if secs != "-" else _secs(u) + " (실사용)"
         n = count()
-        lines.append(f"| {name} | {score} | {ver} | {n if n else '없음'} | {price} | {secs} |")
+        stab = _stab_text(stability(rows, r)) if r else "-"
+        lines.append(f"| {name} | {score} | {ver} | {n if n else '없음'} | {price} | {secs} | {stab} |")
     stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
     return (f"# AI 기능 성적표\n\n{stamp} 기준. `python -m evals.scoreboard`로 다시 만들기"
             + (f" (평가셋 없는 기능의 단가·시간은 최근 {days}일 실제 사용 기록)" if use_db else "") + "\n\n"
-            + "\n".join(lines) + db_note + "\n")
+            + "\n".join(lines) + db_note + "\n\n"
+            + f"여러 번 돌린 결과: 프롬프트 버전·모델·문제 수가 같은 최근 {WINDOW}번의 대표 점수"
+            + f" ({', '.join(f'{k} {v}' for k, v in PRIMARY.items())})."
+            + f" {STABLE_RUNS}번 이상이고 최고-최저가 {STABLE_SPREAD:.0%}p 이내면 '안정'."
+            + " 프롬프트를 고치거나 문제를 추가하면 처음부터 다시 셈. `python -m evals.run_all`로 한 번에 돌리기\n")
 
 
 def main(argv=None) -> int:
