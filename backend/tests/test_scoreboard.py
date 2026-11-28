@@ -65,3 +65,13 @@ def test_run_all_rejects_unknown_name():
     from evals import run_all
     with pytest.raises(SystemExit):
         run_all.main(["--only", "nope"])
+
+
+def test_run_all_stops_when_nothing_gets_recorded(tmp_path, monkeypatch):
+    from evals import run_all
+    monkeypatch.setattr(run_all, "LOG", tmp_path / "s.jsonl")
+    calls = []
+    monkeypatch.setattr(run_all.subprocess, "call", lambda cmd: calls.append(cmd) or 0)
+    assert run_all.main(["--times", "3", "--pause", "0"]) == 0
+    # 평가 2개가 연달아 성적표에 안 남으면 멈추고 표만 만듦 (9번 + 표 대신 2번 + 표)
+    assert len(calls) == 3 and calls[-1][-1] == "evals.scoreboard"
