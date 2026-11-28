@@ -57,7 +57,8 @@ ROWS = [
     ("완료 조건 추천·점검", "CRITERIA", "CRITERIA", lambda: _count("criteria/cases.json", "cases"),
      "점검 정확도(확인 가능/어려움이 사람 정답과 같은 비율) · 추천 규칙 지킴 · 꼭 있어야 할 조건"),
     ("첫 계획 초안", "PLAN", "PLAN", lambda: 0, "평가셋 없음"),
-    ("작업 쪼개기", "SPLIT", "SPLIT", lambda: 0, "평가셋 없음"),
+    ("작업 쪼개기", "SPLIT", "SPLIT", lambda: _count("split/cases.json", "cases"),
+     "통과한 사례(아래 모두 지킴) · 꼭 있어야 할 작업 · 날짜(단계 안·1~7일) · 완료 조건 규칙"),
     ("계획 수정", "REVISE", "REVISE", lambda: 0, "평가셋 없음"),
     ("AI 팀원 기억 반영", "MEMORY", "MEMORY", lambda: _count("memory/cases.json", "cases", "records"),
      "반영 재현율(적어야 할 것을 맞는 칸에) · 출처 정확도 · 쓸데없는 줄 · 사람 줄 덮어쓰기"),
@@ -170,7 +171,7 @@ def _from_db(days: int) -> dict[str, dict]:
 # ---------- 여러 번 돌려서 안정됐나 (11/27 동민: 한 번 점수 말고 안정될 때까지) ----------
 
 # 기능마다 대표 점수 하나 (metrics 안의 이름)
-PRIMARY = {"JUDGE": "item_accuracy", "CRITERIA": "점검 정확도", "ASK": "accuracy", "MEMORY": "반영 재현율", "CHAT_MEMORY": "채팅 쓰기 재현율"}
+PRIMARY = {"JUDGE": "item_accuracy", "CRITERIA": "점검 정확도", "SPLIT": "통과한 사례", "ASK": "accuracy", "MEMORY": "반영 재현율", "CHAT_MEMORY": "채팅 쓰기 재현율"}
 STABLE_RUNS = 3      # 같은 조건으로 최소 이만큼 돌려야 판단
 STABLE_SPREAD = 0.05  # 최근 기록의 최고-최저가 5%p 이내면 '안정'
 WINDOW = 5           # 최근 몇 번을 볼지
