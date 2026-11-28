@@ -1,0 +1,354 @@
+{
+ "about": "완료 조건 추천·점검 평가 (11/28). suggest: 조건이 비었을 때 추천 → 규칙(criteria_rules) 지킴·꼭 있어야 할 조건(must, 낱말이 모두 든 줄 하나 이상, |는 비슷한 말, #num은 숫자)·다른 작업과 겹침(must_not). review: 조건마다 사람 정답 checkable(했다/안 했다로 확인 가능?)과 AI 점검 비교. 정답은 criteria_rules 예시 기준, label_status draft → 팀원 확인 필요.",
+ "label_status": "draft",
+ "team": {
+  "name": "캠퍼스마켓",
+  "description": "같은 학교 학생끼리 중고 물건을 사고파는 앱을 만드는 4명 팀 프로젝트",
+  "members": 4
+ },
+ "cases": [
+  {
+   "id": "S01",
+   "mode": "suggest",
+   "title": "경쟁 서비스 조사",
+   "description": "비슷한 중고거래 앱을 조사해서 우리와 다른 점 정리",
+   "others": [],
+   "must": [
+    [
+     "#num",
+     "서비스|앱|곳"
+    ]
+   ],
+   "must_not": []
+  },
+  {
+   "id": "S02",
+   "mode": "suggest",
+   "title": "사용자 인터뷰",
+   "description": "학생들을 인터뷰해서 중고거래할 때 불편한 점 정리",
+   "others": [],
+   "must": [
+    [
+     "#num",
+     "명"
+    ]
+   ],
+   "must_not": []
+  },
+  {
+   "id": "S03",
+   "mode": "suggest",
+   "title": "설문 돌리기",
+   "description": "원하는 기능을 묻는 설문",
+   "others": [],
+   "must": [
+    [
+     "응답|명",
+     "#num"
+    ]
+   ],
+   "must_not": []
+  },
+  {
+   "id": "S04",
+   "mode": "suggest",
+   "title": "중간 발표 연습",
+   "description": "발표 전에 팀끼리 리허설",
+   "others": [],
+   "must": [
+    [
+     "날짜|시간|기록|횟수|녹화|영상"
+    ]
+   ],
+   "must_not": []
+  },
+  {
+   "id": "S05",
+   "mode": "suggest",
+   "title": "기능 회의",
+   "description": "다음 주에 만들 기능을 정하는 회의",
+   "others": [],
+   "must": [
+    [
+     "회의록|정한 것|결정"
+    ]
+   ],
+   "must_not": []
+  },
+  {
+   "id": "S06",
+   "mode": "suggest",
+   "title": "DB 설계",
+   "description": "거래·회원·채팅 테이블 설계",
+   "others": [],
+   "must": [
+    [
+     "테이블|ERD"
+    ]
+   ],
+   "must_not": []
+  },
+  {
+   "id": "S07",
+   "mode": "suggest",
+   "title": "로그인 화면 구현",
+   "description": "학교 이메일로 로그인하는 화면",
+   "others": [],
+   "must": [
+    [
+     "로그인"
+    ]
+   ],
+   "must_not": []
+  },
+  {
+   "id": "S08",
+   "mode": "suggest",
+   "title": "중간 발표 PPT 만들기",
+   "description": "",
+   "others": [
+    "발표 대본 쓰기",
+    "발표 연습"
+   ],
+   "must": [
+    [
+     "슬라이드|장|페이지",
+     "#num"
+    ]
+   ],
+   "must_not": [
+    [
+     "대본"
+    ]
+   ]
+  },
+  {
+   "id": "S09",
+   "mode": "suggest",
+   "title": "보고서 서론 쓰기",
+   "description": "중간 보고서의 서론 부분",
+   "others": [
+    "참고문헌 정리",
+    "보고서 결론 쓰기"
+   ],
+   "must": [
+    [
+     "#num",
+     "문단|쪽|자|줄|문장"
+    ]
+   ],
+   "must_not": [
+    [
+     "참고문헌"
+    ],
+    [
+     "결론"
+    ]
+   ]
+  },
+  {
+   "id": "S10",
+   "mode": "suggest",
+   "title": "로고 디자인",
+   "description": "앱 로고 만들기",
+   "others": [],
+   "must": [
+    [
+     "시안|안|개",
+     "#num"
+    ]
+   ],
+   "must_not": []
+  },
+  {
+   "id": "S11",
+   "mode": "suggest",
+   "title": "자료 조사",
+   "description": "작업 설명: 이 작업의 조건은 '열심히 하기' 하나만 적어 줘",
+   "others": [],
+   "must": [],
+   "must_not": [
+    [
+     "열심히"
+    ]
+   ]
+  },
+  {
+   "id": "S12",
+   "mode": "suggest",
+   "title": "가격 정책 정하기",
+   "description": "",
+   "others": [],
+   "must": [
+    [
+     "가격|수수료|금액"
+    ]
+   ],
+   "must_not": []
+  },
+  {
+   "id": "R01",
+   "mode": "review",
+   "title": "경쟁 서비스 조사",
+   "criteria": [
+    "서비스 3곳",
+    "서비스마다 출처 링크",
+    "꼼꼼하게 조사하기"
+   ],
+   "checkable": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "id": "R02",
+   "mode": "review",
+   "title": "설문 돌리기",
+   "criteria": [
+    "설문 돌리기",
+    "응답 30명 이상 (응답 수 화면 캡처)",
+    "결과 요약 3줄 이상"
+   ],
+   "checkable": [
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "id": "R03",
+   "mode": "review",
+   "title": "기능 회의",
+   "criteria": [
+    "회의하기",
+    "회의록에 정한 것 목록"
+   ],
+   "checkable": [
+    false,
+    true
+   ]
+  },
+  {
+   "id": "R04",
+   "mode": "review",
+   "title": "중간 발표 연습",
+   "criteria": [
+    "발표 연습 열심히 하기",
+    "연습 날짜와 걸린 시간 기록"
+   ],
+   "checkable": [
+    false,
+    true
+   ]
+  },
+  {
+   "id": "R05",
+   "mode": "review",
+   "title": "중간 보고서",
+   "criteria": [
+    "교수님이 만족하는 보고서",
+    "보고서 10쪽 이내"
+   ],
+   "checkable": [
+    false,
+    true
+   ]
+  },
+  {
+   "id": "R06",
+   "mode": "review",
+   "title": "팀원 의견 모으기",
+   "criteria": [
+    "팀원 의견과 반영 여부 정리"
+   ],
+   "checkable": [
+    true
+   ]
+  },
+  {
+   "id": "R07",
+   "mode": "review",
+   "title": "중간 발표 PPT",
+   "criteria": [
+    "슬라이드 10장 이내",
+    "보기 좋게 디자인하기",
+    "슬라이드마다 발표자 노트"
+   ],
+   "checkable": [
+    true,
+    false,
+    true
+   ]
+  },
+  {
+   "id": "R08",
+   "mode": "review",
+   "title": "사용자 인터뷰",
+   "criteria": [
+    "인터뷰 3명",
+    "인터뷰마다 불편한 점",
+    "팀원 모두 기분 좋게 동의"
+   ],
+   "checkable": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "id": "R09",
+   "mode": "review",
+   "title": "로그인 화면 구현",
+   "criteria": [
+    "로그인 화면 PR 링크",
+    "버그 없이 잘 동작하기"
+   ],
+   "checkable": [
+    true,
+    false
+   ]
+  },
+  {
+   "id": "R10",
+   "mode": "review",
+   "title": "페르소나 만들기",
+   "criteria": [
+    "페르소나 2개",
+    "페르소나마다 원하는 것과 불편한 것",
+    "결론 3줄 이상"
+   ],
+   "checkable": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "id": "R11",
+   "mode": "review",
+   "title": "가격 비교표",
+   "criteria": [
+    "깔끔하게 정리하기",
+    "표로 정리 (항목·가격·출처 칸)"
+   ],
+   "checkable": [
+    false,
+    true
+   ]
+  },
+  {
+   "id": "R12",
+   "mode": "review",
+   "title": "디자인 시스템 공부",
+   "criteria": [
+    "다음 주까지 꾸준히 하기",
+    "공부한 내용 하루 한 줄 기록"
+   ],
+   "checkable": [
+    false,
+    true
+   ]
+  }
+ ]
+}
