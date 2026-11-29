@@ -229,6 +229,11 @@ def table(use_db: bool = False, days: int = 30) -> str:
     latest = {}
     for r in rows:
         latest[r["key"]] = r
+    # 지금 서비스 프롬프트 버전으로 돌린 기록이 있으면 그걸 보여 줌 (11/29: 판정을 v1.4 → v1.2로 되돌렸는데 표엔 v1.4 점수가 나옴)
+    for k in list(latest):
+        same = [r for r in rows if r["key"] == k and r["prompt_version"] == versions.get(k)]
+        if same:
+            latest[k] = same[-1]
     real, db_note = {}, ""
     if use_db:
         try:
