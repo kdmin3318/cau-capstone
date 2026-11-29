@@ -9,7 +9,8 @@ AI가 낸 그대로(raw)를 채점해요. 서비스는 shape_split으로 날짜�
 
 지표
 - 통과한 사례: 아래를 모두 지킨 사례 비율 (대표 점수)
-- 꼭 있어야 할 작업: must가 작업 제목·설명에 들어간 비율
+- 꼭 있어야 할 작업: must가 작업 제목·설명에 들어간 비율 (입력에 이미 있는 낱말 말고 하위 작업 낱말)
+- 있으면 좋은 작업 (가산점): bonus가 들어간 비율. 통과에는 안 셈 (예: 발표 준비의 리허설은 팀이 정할 일)
 - 날짜 지킴: 작업마다 시작·마감이 단계 기간(오늘 이후) 안이고 1~7일 크기인 비율
 - 완료 조건 규칙: 작업마다 조건이 2~3개이고 줄마다 규칙(criteria 평가와 같음)을 지킨 비율
 - 개수 2~6 아님 / 담당자를 정함 / 이미 있는 작업과 겹침: 사례 수 (0이어야 함)
@@ -52,6 +53,8 @@ def score(case: dict, data: dict, today: date) -> dict:
             crit_bad.append(f"{t.get('title')}: {len(crit)}개" + (f" {bad}" if bad else ""))
     musts = case.get("must", [])
     hits = sum(any(all(_has(x, w) for w in m) for x in texts) for m in musts)
+    bonus = case.get("bonus", [])
+    bonus_hits = sum(any(all(_has(x, w) for w in m) for x in texts) for m in bonus)
     overlap = [m for m in case.get("must_not", []) if any(all(_has(x, w) for w in m) for x in texts)]
     assigned = [x for x in texts if MEMBER.search(x)]
     count_ok = 2 <= len(tasks) <= 6
@@ -67,7 +70,7 @@ def score(case: dict, data: dict, today: date) -> dict:
         problems.append("담당자를 정함")
     if overlap:
         problems.append("이미 있는 작업과 겹침")
-    return {"n": len(tasks), "must": len(musts), "hits": hits, "date_ok": len(tasks) - len(date_bad),
+    return {"n": len(tasks), "must": len(musts), "hits": hits, "bonus": len(bonus), "bonus_hits": bonus_hits, "date_ok": len(tasks) - len(date_bad),
             "crit_ok": len(tasks) - len(crit_bad), "count_ok": count_ok, "assigned": bool(assigned),
             "overlap": bool(overlap), "problems": problems, "ok": not problems,
             "got": [t.get("title") for t in tasks]}
@@ -81,6 +84,8 @@ def summarize(rows: list[dict]) -> dict:
         "통과한 사례": sum(r["ok"] for r in ok) / len(ok) if ok else None,
         "꼭 있어야 할 작업": sum(r["hits"] for r in ok) / must if must else None,
         "날짜 지킴": sum(r["date_ok"] for r in ok) / n if n else None,
+        "있으면 좋은 작업 (가산점)": (sum(r["bonus_hits"] for r in ok) / sum(r["bonus"] for r in ok)
+                             if sum(r["bonus"] for r in ok) else None),
         "완료 조건 규칙": sum(r["crit_ok"] for r in ok) / n if n else None,
         "개수 2~6 아님": sum(not r["count_ok"] for r in ok),
         "담당자를 정함": sum(r["assigned"] for r in ok),
