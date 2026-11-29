@@ -58,6 +58,17 @@ function state(id: string) {
       value.records=[{id:90,kind:"MEETING",title:"탈퇴 전 이서연의 회의 기록",source:"팀 회의",occurred_on:new Date().toLocaleDateString("sv-SE"),body:"## 정한 것\n예전 계정의 기록은 새 계정에 합치지 않고 남기기로 했어요.",preview:"예전 계정으로 남긴 기록이에요.",version:1,created_by:{name:"이서연",withdrawn:true},can_delete:false,tasks:[{id:90,title:"탈퇴 계정 표시 확인",deleted:false}]}]
       value.memory.ai_pending=true;value.nextRecord=91
     }
+    if(id==="demo"||id==="demo-empty"){
+      const now=new Date().toISOString(), earlier=new Date(Date.now()-86400000).toISOString()
+      const recordId=value.nextRecord++
+      const text="## 정한 것\n- AI 사용량과 비용을 팀 단위로 확인하기\n\n## 피드백\n- 발표에서 PPT 화면 흐름을 먼저 보여 주기\n- 계획 수정 이유를 근거 기록과 함께 설명하기\n- 시연 결과물 예시를 준비하기\n- AI 판정에서 충족·미충족 근거를 보여 주기\n\n## 일정\n- 다음 팀 회의에서 발표 리허설 진행\n\n## 역할\n- 김민준: 화면 시연과 발표 자료 준비\n- 이서연: 피드백 정리와 결과물 검토\n"
+      const source={id:recordId,title:"멘토 피드백 · 발표 준비 (데모)",kind:"FEEDBACK",deleted:false}
+      value.records.push({id:recordId,kind:"FEEDBACK",title:source.title,source:"멘토 미팅 (데모)",occurred_on:now.slice(0,10),body:text,preview:"발표 흐름과 AI 근거 표시, 리허설 역할을 정리한 테스트 기록이에요.",version:1,created_by:{name:"김민준"},can_delete:true,tasks:[]})
+      let section=""
+      value.memory={...value.memory,body:text,version:2,updated_at:now,ai_pending:false,lines:text.split("\n").flatMap((line,index)=>{if(line.startsWith("## ")){section=line.slice(3);return []}return line.trim()?[{index,text:line.replace(/^- /,""),section,kind:"RECORD" as const,records:[source],chat_message_ids:[],author:null,needs_check:false}]:[]}),pending:{count:0,records:[],estimated_seconds:2,waiting_consent:0},refresh:{status:"DONE",started_at:now,finished_at:now}}
+      value.revisions[0].created_at=earlier
+      value.revisions.push({version:2,source:"AI",summary:"발표 피드백 4개와 결정 사항, 일정·역할을 정리했어요. (데모 예시)",record_ids:[recordId],records:[source],created_at:now,body:text})
+    }
     states.set(id, value)
   }
 
