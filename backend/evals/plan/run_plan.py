@@ -9,7 +9,7 @@
 
 지표
 - 통과한 사례: 아래를 모두 지킨 사례 비율 (대표 점수)
-- 단계 규칙: 3~5개, 겹치지 않고 차례로, 오늘부터 시작해 최종 마감에 끝남
+- 단계 규칙: 3~5개(남은 날 10일 이하면 2개부터), 겹치지 않고 차례로, 오늘부터 시작해 최종 마감에 끝남
 - 작업 날짜: 오늘~최종 마감 안, 1~7일, 속한 단계 기간 안 (작업마다)
 - 계획 방식: daily는 2주 안에 시작하는 작업 3~8개, full은 15개 이하
 - 완료 조건 규칙: 작업마다 2~3개, 줄마다 규칙 (criteria 평가와 같음)
@@ -49,7 +49,8 @@ def score(case: dict, data: dict, today: date) -> dict:
 
     # 단계
     spans = [(p.get("title"), _date(p.get("start_date")), _date(p.get("end_date"))) for p in phases]
-    phase_ok = 3 <= len(phases) <= 5 and all(s and e and s <= e for _, s, e in spans)
+    lo_n = 2 if (due - today).days <= 10 else 3  # 프롬프트 v4: 남은 날이 10일 이하면 2~3개
+    phase_ok = lo_n <= len(phases) <= 5 and all(s and e and s <= e for _, s, e in spans)
     if phase_ok:
         spans.sort(key=lambda x: x[1])
         phase_ok = (spans[0][1] <= today + timedelta(days=2) and spans[0][1] >= today and spans[-1][2] == due
@@ -85,7 +86,8 @@ def score(case: dict, data: dict, today: date) -> dict:
     else:
         style_ok = 1 <= len(tasks) <= 15
     if not style_ok:
-        problems.append(f"계획 방식({case['style']}): 작업 {len(tasks)}개")
+        late_n = len(late) if case["style"] == "daily" else 0
+        problems.append(f"계획 방식({case['style']}): 작업 {len(tasks)}개" + (f", 2주 뒤 시작 {late_n}개" if late_n else ""))
 
     texts = [f"{t.get('title', '')} {t.get('description', '')}" for t in tasks]
     musts = case.get("must", [])
