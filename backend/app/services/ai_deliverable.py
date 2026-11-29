@@ -269,6 +269,20 @@ class Job:
     client: object = field(repr=False)
 
 
+def compose_prompt(*, project: str, task_title: str, request: str, sources: list[tuple[str, str]]) -> str:
+    """결과물에 보낼 글 (이름 가린 뒤). 평가(evals/output)도 이 함수를 그대로 씀. sources: (S번호, 글)."""
+    src_text = "\n\n".join(f"[{k}] {t}" for k, t in sources)
+    return (f"<project>{project}</project>\n<task>{task_title}</task>\n"
+            + (f"<request>\n{request}\n</request>\n" if request else "") + f"<sources>\n{src_text}\n</sources>")
+
+
+def system_for(fmt: str) -> tuple[str, dict]:
+    """형식(REPORT·PPT)마다 시스템 프롬프트와 스키마."""
+    system = SYSTEM_PROMPT.format(kind="보고서 취합본" if fmt == "REPORT" else "발표 초안",
+                                  format_rules=REPORT_RULES if fmt == "REPORT" else PPT_RULES)
+    return system, REPORT_SCHEMA if fmt == "REPORT" else PPT_SCHEMA
+
+
 def start(db: Session, ctx: ProjectContext, user: User, task_id: int, formats: list[str] | None) -> Job:
     """고른 형식(없으면 맡길 때 고른 형식 전부)을 '만드는 중'으로 저장하고, 뒤에서 할 일을 돌려줌 (11/20 동민 #46).
     확인(동의·자료·한도·이미 만드는 중)은 여기서 바로 → 틀리면 기다리지 않고 바로 오류."""
@@ -288,10 +302,9 @@ def start(db: Session, ctx: ProjectContext, user: User, task_id: int, formats: l
     picked, skipped = _collect(db, task, names)
     if not picked:
         raise AppError(400, "AI_NO_SOURCES", "AI에게 보낼 수 있는 자료가 없어요. 담당자 동의나 자료를 확인해 주세요.")
-    src_text = "\n\n".join(f"[{k}] {t}" for k, _, t in picked)
-    request = _scrub(task.ai_assignment.get("instructions") or "", names)
-    user_prompt = (f"<project>{_scrub(ctx.team.name, names)}</project>\n<task>{_scrub(task.title, names)}</task>\n"
-                   + (f"<request>\n{request}\n</request>\n" if request else "") + f"<sources>\n{src_text}\n</sources>")
+    user_prompt = compose_prompt(project=_scrub(ctx.team.name, names), task_title=_scrub(task.title, names),
+                                 request=_scrub(task.ai_assignment.get("instructions") or "", names),
+                                 sources=[(k, t) for k, _, t in picked])
     ai_budget.check(db, ctx.team.id, code="AI_OUTPUT_DAILY_LIMIT",
                     need_chars=(len(user_prompt) + len(SYSTEM_PROMPT) + len(PPT_RULES)) * len(wanted))
     rows = []
@@ -316,11 +329,9 @@ def run(job: Job, session_factory=SessionLocal) -> None:
             if row is None or row.status != "RUNNING":
                 continue
             fmt = row.format
-            system = SYSTEM_PROMPT.format(kind="보고서 취합본" if fmt == "REPORT" else "발표 초안",
-                                          format_rules=REPORT_RULES if fmt == "REPORT" else PPT_RULES)
+            system, schema = system_for(fmt)
             try:
-                reply = job.client.chat_json(system, job.user_prompt,
-                                             schema=REPORT_SCHEMA if fmt == "REPORT" else PPT_SCHEMA)
+                reply = job.client.chat_json(system, job.user_prompt, schema=schema)
                 row.content = _shape(fmt, reply.data if isinstance(reply.data, dict) else {}, job.allowed, job.names)
                 row.model, row.status = reply.model, "DONE"
             except LlmError as e:
