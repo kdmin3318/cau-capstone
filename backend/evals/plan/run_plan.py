@@ -11,6 +11,7 @@
 - 통과한 사례: 아래를 모두 지킨 사례 비율 (대표 점수)
 - 단계 규칙: 3~5개(남은 날 10일 이하면 2개부터), 겹치지 않고 차례로, 오늘부터 시작해 최종 마감에 끝남
 - 작업 날짜: 오늘~최종 마감 안, 1~7일, 속한 단계 기간 안 (작업마다)
+- 다듬은 뒤 작업 날짜: 서비스가 interpret로 다듬은 초안(사용자가 받는 것)에서 날짜 규칙을 지킨 비율
 - 계획 방식: daily는 2주 안에 시작하는 작업 3~8개, full은 15개 이하
 - 완료 조건 규칙: 작업마다 2~3개, 줄마다 규칙 (criteria 평가와 같음)
 - 꼭 있어야 할 작업: must (결과물을 만드는 작업, 마지막 점검 등)
@@ -100,7 +101,15 @@ def score(case: dict, data: dict, today: date) -> dict:
     assigned = any(MEMBER.search(x) for x in texts + [f"{p.get('title', '')} {p.get('description', '')}" for p in phases])
     if assigned:
         problems.append("담당자를 정함")
-    return {"phases": len(phases), "n": len(tasks), "phase_ok": phase_ok, "date_ok": len(tasks) - len(date_bad),
+    # 서비스는 AI 답을 interpret로 다듬어서 보여 줌 (11/29: 날짜를 단계 안·7일로 맞춤) → 사용자가 받는 초안 기준
+    from app.services.plan_ai import interpret
+
+    shaped = interpret(data, today=today, final_due=due, existing_titles=[t for t, _ in case.get("existing", [])],
+                       style=case["style"])
+    st = [(p, t) for p in shaped["phases"] for t in p["tasks"]]
+    served_ok = sum(p["start_date"] <= t["start_date"] <= t["due_date"] <= p["end_date"]
+                    and (t["due_date"] - t["start_date"]).days + 1 <= 7 for p, t in st)
+    return {"served_n": len(st), "served_ok": served_ok, "phases": len(phases), "n": len(tasks), "phase_ok": phase_ok, "date_ok": len(tasks) - len(date_bad),
             "crit_ok": len(tasks) - len(crit_bad), "style_ok": style_ok, "must": len(musts), "hits": hits,
             "overlap": bool(overlap), "assigned": assigned, "problems": problems, "ok": not problems,
             "got": [p.get("title") for p in phases], "tasks": [t.get("title") for t in tasks]}
@@ -115,6 +124,8 @@ def summarize(rows: list[dict]) -> dict:
         "단계 규칙": sum(r["phase_ok"] for r in ok) / len(ok) if ok else None,
         "작업 날짜": sum(r["date_ok"] for r in ok) / n if n else None,
         "계획 방식": sum(r["style_ok"] for r in ok) / len(ok) if ok else None,
+        "다듬은 뒤 작업 날짜": (sum(r["served_ok"] for r in ok) / sum(r["served_n"] for r in ok)
+                          if sum(r["served_n"] for r in ok) else None),
         "완료 조건 규칙": sum(r["crit_ok"] for r in ok) / n if n else None,
         "꼭 있어야 할 작업": sum(r["hits"] for r in ok) / must if must else None,
         "담당자를 정함": sum(r["assigned"] for r in ok),

@@ -37,6 +37,7 @@ MAX_APPLY_TASKS = 40
 PHASE_TITLE_MAX = 40
 PHASE_DESC_MAX = 200
 SPLIT_MAX = 8
+TASK_MAX_DAYS = 7  # 작업 하나는 시작일·마감일 포함 7일 이하 (프롬프트 "1~7일"과 같음)
 TASK_TITLE_MAX = 100
 TASK_DESC_MAX = 300
 FAR_LIMIT = timedelta(days=365)
@@ -261,8 +262,11 @@ def interpret(data: dict, *, today: date, final_due: date, existing_titles: list
         due = min(max(due or start, start), final_due)
         seen.add(_key(title))
         phase = by_title.get(_key(_clean(t.get("phase"), PHASE_TITLE_MAX)))
-        if phase is None:
-            phase = _phase_for(phases, start)
+        if phase is None or not phase["start_date"] <= start <= phase["end_date"]:
+            phase = _phase_for(phases, start)  # 이름은 맞아도 시작일이 다른 단계면 시작일 쪽 단계로
+        # 11/29 평가: AI가 날짜 계산을 자주 틀림(8일짜리, 단계 끝을 넘김) → 코드로 맞춤
+        start = min(max(start, phase["start_date"]), phase["end_date"])
+        due = min(max(due, start), phase["end_date"], start + timedelta(days=TASK_MAX_DAYS - 1))
         tasks.append((phase, {
             "title": title,
             "description": _clean(t.get("description"), TASK_DESC_MAX),
