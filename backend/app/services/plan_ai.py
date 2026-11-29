@@ -148,18 +148,14 @@ def _existing(db: Session, team_id: int) -> list[Task]:
     ))
 
 
-def build_prompt(db: Session, ctx: ProjectContext, *, final_due: date, style: str, outputs: list[str],
-                 team_size: int | None, goal: str | None, way: str | None, note: str | None,
-                 today: date, names: list[tuple[str, str]]) -> str:
-    team = ctx.team
-    if team_size is None:  # 만든 직후엔 1명뿐이라 화면에서 물어본 값을 먼저 씀
-        team_size = db.scalar(
-            select(func.count()).select_from(TeamMember).where(TeamMember.team_id == team.id, TeamMember.left_at.is_(None))
-        ) or 1
+def compose_plan_prompt(*, today: date, final_due: date, team_name: str, team_description: str | None, style: str,
+                        outputs: list[str], team_size: int, goal: str | None, way: str | None, note: str | None,
+                        existing: list[tuple[str, date]]) -> str:
+    """첫 계획에 보낼 글 (이름 가리기 전). 평가(evals/plan)도 이 함수를 그대로 씀. existing: (제목, 마감일)."""
     lines = [f"오늘: {_fmt(today)}", f"최종 마감: {_fmt(final_due)}", f"남은 날: {(final_due - today).days}일",
-             "<project>", f"프로젝트: {team.name}"]
-    if team.description:
-        lines.append(f"프로젝트 소개: {team.description}")
+             "<project>", f"프로젝트: {team_name}"]
+    if team_description:
+        lines.append(f"프로젝트 소개: {team_description}")
     if goal:
         lines.append(f"만들 것(목표): {goal}")
     if outputs:
@@ -171,12 +167,25 @@ def build_prompt(db: Session, ctx: ProjectContext, *, final_due: date, style: st
     if note:
         lines.append(f"참고 메모: {note}")
     lines.append("</project>")
-    existing = _existing(db, team.id)
     if existing:
         lines.append("<existing>")
-        lines += [f"- {t.title} (마감 {kst_date(t.due_at).month}/{kst_date(t.due_at).day})" for t in existing]
+        lines += [f"- {t} (마감 {d.month}/{d.day})" for t, d in existing]
         lines.append("</existing>")
-    return _scrub("\n".join(lines), names)
+    return "\n".join(lines)
+
+
+def build_prompt(db: Session, ctx: ProjectContext, *, final_due: date, style: str, outputs: list[str],
+                 team_size: int | None, goal: str | None, way: str | None, note: str | None,
+                 today: date, names: list[tuple[str, str]]) -> str:
+    team = ctx.team
+    if team_size is None:  # 만든 직후엔 1명뿐이라 화면에서 물어본 값을 먼저 씀
+        team_size = db.scalar(
+            select(func.count()).select_from(TeamMember).where(TeamMember.team_id == team.id, TeamMember.left_at.is_(None))
+        ) or 1
+    existing = [(t.title, kst_date(t.due_at)) for t in _existing(db, team.id)]
+    return _scrub(compose_plan_prompt(today=today, final_due=final_due, team_name=team.name,
+                                      team_description=team.description, style=style, outputs=outputs,
+                                      team_size=team_size, goal=goal, way=way, note=note, existing=existing), names)
 
 
 # ---------- 결과 다듬기 (서버가 직접) ----------

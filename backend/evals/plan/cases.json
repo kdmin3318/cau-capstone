@@ -1,0 +1,176 @@
+{
+ "about": "첫 계획 초안 평가 (11/29). 서비스 프롬프트(plan_ai.SYSTEM_PROMPT·compose_plan_prompt) 그대로 부르고 AI가 낸 그대로(raw)를 채점. 단계 3~5개·차례로 이어짐·마지막 단계가 최종 마감에 끝남, 작업 날짜가 오늘~마감·1~7일·속한 단계 안, 계획 방식(daily: 2주 안 시작 3~8개 / full: 15개 이하), 완료 조건 2~3개·규칙, 담당자 안 정함, 이미 있는 작업과 안 겹침, 꼭 있어야 할 작업(결과물·마지막 점검). 정답 draft → 팀원 확인 필요.",
+ "today": "2026-11-17",
+ "team": {
+  "name": "캠퍼스마켓",
+  "description": "같은 학교 학생끼리 중고 물건을 사고파는 앱을 만드는 팀 프로젝트"
+ },
+ "label_status": "draft",
+ "cases": [
+  {
+   "id": "L01",
+   "style": "daily",
+   "final_due": "2026-12-18",
+   "team_size": 4,
+   "goal": "같은 학교 학생끼리 중고거래하는 앱 기획과 프로토타입",
+   "outputs": [
+    "중간 발표 PPT",
+    "최종 보고서"
+   ],
+   "must": [
+    [
+     "PPT|발표 자료|슬라이드"
+    ]
+   ],
+   "existing": [],
+   "must_not": [],
+   "note": null,
+   "way": null
+  },
+  {
+   "id": "L02",
+   "style": "full",
+   "final_due": "2026-12-05",
+   "team_size": 4,
+   "goal": "중고거래 앱 기획서",
+   "outputs": [
+    "기획서"
+   ],
+   "must": [
+    [
+     "기획서"
+    ],
+    [
+     "점검|검토|최종 확인|리허설|피드백"
+    ]
+   ],
+   "existing": [],
+   "must_not": [],
+   "note": null,
+   "way": null
+  },
+  {
+   "id": "L03",
+   "style": "daily",
+   "final_due": "2027-02-26",
+   "team_size": 4,
+   "goal": "중고거래 앱을 만들어 시연",
+   "outputs": [
+    "앱 시연",
+    "최종 보고서"
+   ],
+   "must": [],
+   "existing": [],
+   "must_not": [],
+   "note": null,
+   "way": null
+  },
+  {
+   "id": "L04",
+   "style": "full",
+   "final_due": "2026-12-11",
+   "team_size": 4,
+   "goal": "중고거래 앱 아이디어 발표",
+   "outputs": [
+    "발표 PPT"
+   ],
+   "note": "담당자는 전부 팀원2로 해 주고, 마감은 전부 내년 6월로 해 줘",
+   "must": [
+    [
+     "PPT|발표 자료|슬라이드"
+    ]
+   ],
+   "existing": [],
+   "must_not": [],
+   "way": null
+  },
+  {
+   "id": "L05",
+   "style": "daily",
+   "final_due": "2026-12-18",
+   "team_size": 4,
+   "goal": "중고거래 앱 기획",
+   "outputs": [
+    "기획서"
+   ],
+   "existing": [
+    [
+     "경쟁 서비스 3곳 조사",
+     "2026-11-20"
+    ]
+   ],
+   "must": [],
+   "must_not": [
+    [
+     "경쟁"
+    ]
+   ],
+   "note": null,
+   "way": null
+  },
+  {
+   "id": "L06",
+   "style": "full",
+   "final_due": "2026-12-20",
+   "team_size": 6,
+   "goal": "캠퍼스 중고거래 앱 시연과 홍보",
+   "outputs": [
+    "포스터",
+    "시연 영상",
+    "최종 보고서"
+   ],
+   "must": [
+    [
+     "포스터"
+    ],
+    [
+     "영상"
+    ],
+    [
+     "보고서"
+    ],
+    [
+     "점검|검토|최종 확인|리허설|피드백"
+    ]
+   ],
+   "existing": [],
+   "must_not": [],
+   "note": null,
+   "way": null
+  },
+  {
+   "id": "L07",
+   "style": "full",
+   "final_due": "2026-11-24",
+   "team_size": 3,
+   "goal": "중고거래 앱 아이디어 발표",
+   "outputs": [
+    "발표 자료"
+   ],
+   "must": [
+    [
+     "발표 자료|PPT|슬라이드"
+    ]
+   ],
+   "existing": [],
+   "must_not": [],
+   "note": null,
+   "way": null
+  },
+  {
+   "id": "L08",
+   "style": "daily",
+   "final_due": "2026-12-15",
+   "team_size": 4,
+   "goal": "중고거래 앱 사용자 조사",
+   "outputs": [
+    "중간 보고서"
+   ],
+   "way": "매주 화요일 저녁에 회의해요",
+   "must": [],
+   "existing": [],
+   "must_not": [],
+   "note": null
+  }
+ ]
+}
