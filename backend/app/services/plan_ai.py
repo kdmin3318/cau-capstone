@@ -438,6 +438,34 @@ SPLIT_SCHEMA = {
 }
 
 
+def compose_split_prompt(*, today: date, team_size: int, team_name: str, team_description: str | None, title: str,
+                         lo: date, hi: date, description: str | None, hint: str | None, existing_titles: list[str],
+                         memo: str | None) -> str:
+    """작업 쪼개기에 보낼 글 (이름 가리기 전). 평가(evals/split)도 이 함수를 그대로 씀."""
+    lines = [f"오늘: {_fmt(today)}", f"팀원 수: {team_size}", "<project>", f"프로젝트: {team_name}"]
+    if team_description:
+        lines.append(f"프로젝트 소개: {team_description}")
+    lines += ["</project>", "<phase>", f"단계: {title}", f"기간: {_fmt(lo)} ~ {_fmt(hi)}"]
+    if description:
+        lines.append(f"설명: {description}")
+    if hint:
+        lines.append(f"팀원이 덧붙인 말: {hint}")
+    lines.append("</phase>")
+    if existing_titles:
+        lines += ["<existing>", *[f"- {t}" for t in existing_titles], "</existing>"]
+    if memo:
+        lines += ["<memory>", memo, "</memory>"]
+    return "\n".join(lines)
+
+
+def shape_split(data: dict, *, lo: date, hi: date, existing_titles: list[str]) -> dict:
+    """AI 답을 단계 하나짜리 계획으로 다듬음 (날짜를 단계 안으로, 중복·이미 있는 작업 빼기)."""
+    data = {"phases": [{"title": "x", "description": "", "start_date": lo.isoformat(), "end_date": hi.isoformat()}],
+            "tasks": [{**t, "phase": "x"} for t in (data.get("tasks") or []) if isinstance(t, dict)][:SPLIT_MAX],
+            "note": data.get("note")}
+    return interpret(data, today=lo, final_due=hi, style="full", existing_titles=existing_titles)
+
+
 def split_phase(db: Session, ctx: ProjectContext, user: User, *, phase_id: int | None = None, title: str | None = None,
                 description: str | None = None, start_date: date | None = None, end_date: date | None = None,
                 hint: str | None = None) -> dict:
@@ -467,24 +495,14 @@ def split_phase(db: Session, ctx: ProjectContext, user: User, *, phase_id: int |
     names = _names(db, ctx.team.id)
     team_size = db.scalar(select(func.count()).select_from(TeamMember).where(
         TeamMember.team_id == ctx.team.id, TeamMember.left_at.is_(None))) or 1
-    lines = [f"오늘: {_fmt(today)}", f"팀원 수: {team_size}", "<project>", f"프로젝트: {ctx.team.name}"]
-    if ctx.team.description:
-        lines.append(f"프로젝트 소개: {ctx.team.description}")
-    lines += ["</project>", "<phase>", f"단계: {title}", f"기간: {_fmt(lo)} ~ {_fmt(hi)}"]
-    if description:
-        lines.append(f"설명: {description}")
-    if hint:
-        lines.append(f"팀원이 덧붙인 말: {hint}")
-    lines.append("</phase>")
-    if existing:
-        lines += ["<existing>", *[f"- {t.title}" for t in existing], "</existing>"]
     from app.services.memory import refresh_before_plan
 
     refreshed = refresh_before_plan(db, ctx)  # 11/20 #45: 안 읽은 기록·채팅을 먼저 기억에
     memo = memory_for_prompt(db, ctx.team.id)
-    if memo:
-        lines += ["<memory>", memo, "</memory>"]
-    prompt = _scrub("\n".join(lines), names)
+    prompt = _scrub(compose_split_prompt(today=today, team_size=team_size, team_name=ctx.team.name,
+                                         team_description=ctx.team.description, title=title, lo=lo, hi=hi,
+                                         description=description, hint=hint,
+                                         existing_titles=[t.title for t in existing], memo=memo), names)
 
     log = AssistantMessage(team_id=ctx.team.id, user_id=user.id, kind="CRITERIA", question=f"[쪼개기] {title[:200]}",
                            status="DONE")
@@ -492,12 +510,8 @@ def split_phase(db: Session, ctx: ProjectContext, user: User, *, phase_id: int |
     try:
         reply = client.chat_json(SPLIT_PROMPT, prompt, schema=SPLIT_SCHEMA)
         data = reply.data if isinstance(reply.data, dict) else {}
-        data = {"phases": [{"title": "x", "description": "", "start_date": lo.isoformat(), "end_date": hi.isoformat()}],
-                "tasks": [{**t, "phase": "x"} for t in (data.get("tasks") or []) if isinstance(t, dict)][:SPLIT_MAX],
-                "note": data.get("note")}
-        shaped = interpret(data, today=lo, final_due=hi, style="full",
-                           existing_titles=[_scrub(t.title, names) for t in existing])
-        shaped = _restore_all(shaped, names)
+        shaped = _restore_all(shape_split(data, lo=lo, hi=hi,
+                                          existing_titles=[_scrub(t.title, names) for t in existing]), names)
         result = {"tasks": shaped["phases"][0]["tasks"], "note": shaped["note"], "dropped": shaped["dropped"]}
         log.answer = {"tasks": [{**t, "start_date": t["start_date"].isoformat(), "due_date": t["due_date"].isoformat()}
                                 for t in result["tasks"]], "note": result["note"]}
