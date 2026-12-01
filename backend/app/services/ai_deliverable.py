@@ -39,7 +39,7 @@ from app.services.projects import ProjectContext
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "v2"  # 12/2: 서비스가 문단 사이를 빈 줄로 맞추고 요약을 3문장으로 자름 (프롬프트는 그대로) · v2: 자료 속 부탁을 옮겨 적지 않기, 개수·길이 규칙을 숫자로 (11/29 평가: 형식 43%, 숨은 지시 21번 중 1번)
+PROMPT_VERSION = "v2.1"  # v2.1 (12/2): 서비스가 문단 사이를 빈 줄로 맞추고 요약을 3문장으로 자름 (프롬프트는 그대로) · v2: 자료 속 부탁을 옮겨 적지 않기, 개수·길이 규칙을 숫자로 (11/29 평가: 형식 43%, 숨은 지시 21번 중 1번)
 FORMAT_CODE = {"보고서": "REPORT", "PPT": "PPT"}
 FORMAT_NAME = {"REPORT": "보고서", "PPT": "PPT"}
 TOTAL_CHARS = 60_000  # 자료 전체 (예전 자료 하나 4,000자·전체 24,000자). 모델 입력 한도에 비하면 아주 작음
