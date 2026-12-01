@@ -52,6 +52,8 @@ class MemoryUpdateOut(BaseModel):
 
 class AnswerOut(BaseModel):
     answer: str
+    advice: str = Field(default="", description="조언 (11/21). '어떻게 하면 좋을까' 같은 질문에만. 팀 기록이 아니라 AI 팀원의 제안이라 "
+                        "답과 떼어서 'AI 팀원 조언' 표시로 보여 주기. 없으면 빈 문자열")
     quote: QuoteOut | None = None
     sources: list[SourceOut] = []
     tasks: list[TaskCard] = Field(default=[], description="작업 목록으로 답할 때 카드 (DB 값으로 만듦)")
@@ -77,5 +79,6 @@ class AssistantOverview(BaseModel):
     task_count: int
     subtitle: str = Field(description="채팅 창 제목 아래 한 줄")
     remaining_today: int
+    ai_usage: dict | None = Field(default=None, description="팀 오늘 AI 사용량 {used_tokens, limit_tokens, percent, by_feature} (11/20: 횟수 대신 이걸 보여 주기)")
     suggestions: list[str] = Field(description="입력창 위 추천 질문 칩")
     notice: str

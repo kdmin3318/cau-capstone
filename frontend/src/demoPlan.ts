@@ -17,7 +17,7 @@ export function demoPlan(path:string,init:RequestInit){
  if(parts[3]==="phases"){
  if(parts[4]==="split"){
  const phase=body.phase_id?list.find(p=>p.id===body.phase_id):body;if(!phase)throw new ApiError(404,{message:"단계가 없어요."})
- return {phase,tasks:["자료 조사","내용 정리"].map(title=>({title:phase.title+" · "+title,description:"테스트용 작업 제안",start_date:phase.start_date,due_date:phase.end_date,criteria:["근거와 결과 정리"]})),note:"테스트용 작업 쪼개기 제안이에요.",remaining_today:49}
+ return {phase,tasks:["자료 조사","내용 정리"].map(title=>({title:phase.title+" · "+title,description:"테스트용 작업 제안",start_date:phase.start_date,due_date:phase.end_date,criteria:["근거와 결과 정리"]})),note:"테스트용 AI 작업 추천이에요.",remaining_today:49}
  }
  if(method==="GET")return structuredClone(list)
  if(parts[4]==="order"){phases.set(project,body.ids.map((id:number,i:number)=>({...list.find(p=>p.id===id),position:i})));return null}
@@ -58,7 +58,7 @@ export function demoRevisionPlan(path:string,init:RequestInit,tasks:any[],people
  }else{
  const phaseId=c.phase_title?nextPhases.find((p:any)=>p.title===c.phase_title)?.id:c.phase_id??old?.phase_id
  if(c.phase_title&&!phaseId)throw new ApiError(422,{message:"새 단계 이름을 확인해 주세요."})
- const task={...old,id:String(id),title:c.title??old?.title,start_date:c.start_date??old?.start_date??c.due_date,due_at:c.due_date??old?.due_at,description:c.description??old?.description??"",completion_criteria:c.criteria??old?.completion_criteria??[],assignees:c.owner_ids?.length?people.filter(p=>c.owner_ids.includes(Number(p.id))):old?.assignees??[people[0]],phase_id:phaseId,created_by:old?.created_by??people[0].email,status:old?.status??"NOT_STARTED"};if(old)list[index]=task;else list.push(task)
+ const task={...old,id:String(id),title:c.title??old?.title,start_date:c.start_date??old?.start_date??c.due_date,due_at:c.due_date??old?.due_at,description:c.description??old?.description??"",completion_criteria:c.criteria??old?.completion_criteria??[],assignees:c.owner_ids?.length?people.filter(p=>c.owner_ids.includes(Number(p.id))):old?.assignees??[],phase_id:phaseId,created_by:old?.created_by??people[0].email,status:old?.status??"NOT_STARTED"};if(old)list[index]=task;else list.push(task)
  }
  result[`${c.op==="add"?"created":"updated"}_${c.target}_ids`].push(id)
  }

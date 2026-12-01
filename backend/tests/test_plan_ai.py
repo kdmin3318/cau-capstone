@@ -92,7 +92,7 @@ def test_dates_counts_and_duplicates_are_fixed_by_server(client, project, people
     assert design["criteria"] == ["화면 5개", "화면마다 버튼 설명"]
     assert body["dropped"] == 3
     assert body["note"].startswith("발표 1주 전")
-    assert body["style"] == "daily" and body["remaining_today"] == 49
+    assert body["style"] == "daily" and body["remaining_today"] > 0 and body["ai_usage"]["limit_tokens"] > 0
 
 
 def test_full_style_keeps_later_tasks_and_caps_count(client, project, people, ai):
@@ -140,7 +140,7 @@ def test_prompt_has_project_context(client, project, people, ai):
     assert "팀원 수: 3" in fake.prompts[1]  # 안 보내면 지금 팀원 수
 
 
-def test_rules_consent_due_limit_failure(client, project, people, ai, monkeypatch, settings):
+def test_rules_consent_due_limit_failure(client, project, people, ai, monkeypatch, settings, db):
     me = people["minjun"]
     ai(Recorder())
     assert _draft(client, project, me).json()["code"] == "PLAN_CONSENT_REQUIRED"
@@ -155,12 +155,11 @@ def test_rules_consent_due_limit_failure(client, project, people, ai, monkeypatc
     res = _draft(client, project, me)
     assert res.status_code == 502 and res.json()["code"] == "PLAN_AI_FAILED"
 
-    # 조건 추천과 같은 횟수를 나눠 씀
-    monkeypatch.setattr(settings, "CRITERIA_DAILY_LIMIT", 2)
-    ai(Recorder({"suggestions": ["a"]}))
-    assert client.post(f"/api/projects/{project['id']}/criteria/assist", json={"title": "자료조사"},
-                       headers=me.headers).status_code == 200
-    assert _draft(client, project, me).json()["remaining_today"] == 0
+    # 팀 공용 하루 토큰을 다 쓰면 (11/20)
+    from tests.test_ai_budget import spend
+
+    monkeypatch.setattr(settings, "AI_TEAM_DAILY_TOKENS", 1_000)
+    spend(db, project["id"], 1_000, "ASK")
     res = _draft(client, project, me)
     assert res.status_code == 429 and res.json()["code"] == "PLAN_DAILY_LIMIT"
 
@@ -204,7 +203,7 @@ def test_apply_creates_all_tasks(client, project, people):
     tasks = client.get(f"/api/projects/{project['id']}/tasks", headers=me.headers).json()
     tasks = {t["title"]: t for t in tasks}
     first, second = tasks["목표 정리"], tasks["자료 조사"]
-    assert [a["user_id"] for a in first["assignees"]] == [me.id]  # 미정 → 넣은 사람
+    assert first["assignees"] == [] and first["unassigned"] is True  # 미정은 미정 그대로 (11/21 회의)
     assert [a["user_id"] for a in second["assignees"]] == [other.id]
     detail = client.get(f"/api/projects/{project['id']}/tasks/{first['id']}", headers=me.headers).json()
     assert detail["start_date"] == _d(0) and detail["completion_criteria"] == ["목표 3개 정리"]
@@ -247,3 +246,40 @@ def test_fake_ai_end_to_end(client, project, people, ai):
          "conditions": "\n".join(t["criteria"])} for t in p["tasks"]]} for p in body["phases"]]
     made = _apply(client, project, me, phases)
     assert made.status_code == 201 and made.json()["created"] == 3, made.text
+
+
+def test_apply_keeps_unassigned_tasks_unassigned(client, project, people):
+    """11/21 회의: 계획 넣을 때 담당 미정은 넣은 사람에게 자동 배정하지 않고 미정 그대로 + 눈에 띄게."""
+    lead, s = people["minjun"], people["seoyeon"]
+    body = {"phases": [{"name": "1단계", "tasks": [
+        {"title": "미정 작업", "due": _d(3), "owner": "", "conditions": ["a"]},
+        {"title": "서연 작업", "due": _d(3), "owner": s.id, "conditions": ["a"]}]}]}
+    res = client.post(f"/api/projects/{project['id']}/initial-plan", json=body, headers=lead.headers)
+    assert res.status_code == 201, res.text
+    tasks = {t["title"]: t for t in client.get(f"/api/projects/{project['id']}/tasks", headers=lead.headers).json()}
+    assert tasks["미정 작업"]["assignees"] == [] and tasks["미정 작업"]["unassigned"] is True
+    assert tasks["서연 작업"]["unassigned"] is False
+    att = client.get(f"/api/projects/{project['id']}/attention", headers=lead.headers).json()
+    assert [a["kind"] for a in att] == ["NO_ASSIGNEE"] and att[0]["task"]["title"] == "미정 작업"
+    # 조장이 나중에 담당을 정하면 띠에서 사라지고 그 사람에게 알림
+    client.patch(f"/api/projects/{project['id']}/tasks/{tasks['미정 작업']['id']}", json={"assignee_ids": [s.id]},
+                 headers=lead.headers)
+    assert client.get(f"/api/projects/{project['id']}/attention", headers=lead.headers).json() == []
+
+
+def test_interpret_fixes_task_dates_into_phase_and_seven_days():
+    """11/29 평가: AI가 8일짜리 작업, 단계 끝을 넘는 작업을 자주 냄 → 서버가 맞춤."""
+    from datetime import date
+
+    from app.services.plan_ai import interpret
+
+    data = {"phases": [{"title": "조사", "start_date": "2026-11-17", "end_date": "2026-11-23"},
+                       {"title": "작성", "start_date": "2026-11-24", "end_date": "2026-12-05"}],
+            "tasks": [{"title": "8일짜리", "start_date": "2026-11-24", "due_date": "2026-12-01", "phase": "작성"},
+                      {"title": "단계 넘김", "start_date": "2026-11-20", "due_date": "2026-11-26", "phase": "조사"},
+                      {"title": "이름만 다른 단계", "start_date": "2026-11-25", "due_date": "2026-11-27", "phase": "조사"}]}
+    out = interpret(data, today=date(2026, 11, 17), final_due=date(2026, 12, 5), existing_titles=[], style="full")
+    got = {t["title"]: (p["title"], t["start_date"], t["due_date"]) for p in out["phases"] for t in p["tasks"]}
+    assert got["8일짜리"] == ("작성", date(2026, 11, 24), date(2026, 11, 30))
+    assert got["단계 넘김"] == ("조사", date(2026, 11, 20), date(2026, 11, 23))
+    assert got["이름만 다른 단계"] == ("작성", date(2026, 11, 25), date(2026, 11, 27))

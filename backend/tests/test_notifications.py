@@ -14,14 +14,25 @@ from tests.test_tasks import _base, _create
 
 def _task(client, project, people, *, days=3, assignees=None):
     s = people["seoyeon"]
-    return _create(
+    ids = assignees or [s.id]
+    t = _create(
         client,
         project,
         people["minjun"],
-        assignee_ids=assignees or [s.id],
+        assignee_ids=ids,
         start_date=today_kst().isoformat(),
         due_date=(today_kst() + timedelta(days=days)).isoformat(),
     ).json()
+    # 11/21부터 남이 담당으로 정하면 'ASSIGNED' 알림이 옴 → 이 파일은 점검·미제출 알림을 보니까 지움
+    # (담당 지정 알림은 tests/test_assignment_notifications.py)
+    from sqlalchemy import delete
+
+    from app.db.session import SessionLocal
+
+    with SessionLocal() as d:
+        d.execute(delete(Notification).where(Notification.type == "ASSIGNED"))
+        d.commit()
+    return t
 
 
 def _due(t):

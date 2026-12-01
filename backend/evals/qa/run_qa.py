@@ -34,6 +34,7 @@ METHODS = ("A", "B", "C", "D")
 METHOD_NAMES = {"A": "지금 방식 (앞 1,500자)", "B": "서버 검색 + 필요할 때 도구", "C": "도구만", "D": "B + 임베딩"}
 PAGE_EXCERPT = 1_500  # 지금 서비스(assistant.PAGE_EXCERPT)와 같은 값
 TOP_K = 6
+RETRY_WAITS = (10, 30)  # 일시 오류(503·429·시간 초과)면 이만큼 기다렸다 다시
 TOOL_K = 4
 MAX_CALLS = {"A": 1, "B": 3, "C": 3, "D": 3}
 UNKNOWN_WORDS = ("찾지 못", "찾을 수 없", "없어요", "없습니다", "없네요", "모르", "나와 있지 않", "확인할 수 없", "정해지지 않",
@@ -316,11 +317,19 @@ def run_one(method, q, corpus, index, searcher, client, delay):
         chars += len(system) + len(user)
         if calls and delay:
             time.sleep(delay)
-        try:
-            reply = client.chat_json(system, user, schema=schema(tools))
-        except LlmError as e:
-            error = str(e)
+        reply = None
+        for wait in (*RETRY_WAITS, None):  # 503·시간 초과는 기다렸다 다시 (11/26: 실패를 오답으로 세던 문제)
+            try:
+                reply = client.chat_json(system, user, schema=schema(tools))
+                break
+            except LlmError as e:
+                error = str(e)
+                if wait is None or not any(m in error for m in ("429", "500", "503", "Timeout", "시간")):
+                    break
+                time.sleep(wait)
+        if reply is None:
             break
+        error = ""
         calls += 1
         d = reply.data if isinstance(reply.data, dict) else {}
         act = d.get("action") if tools else "answer"
@@ -372,20 +381,23 @@ def is_correct(q, answer: str) -> bool:
 def summarize(rows):
     out = {}
     for m in METHODS:
-        rs = [r for r in rows if r["method"] == m]
-        if not rs:
+        every = [r for r in rows if r["method"] == m]
+        if not every:
             continue
+        # AI 호출이 실패한 질문은 점수에서 뺌 (판정 평가와 같게). 실패를 오답·지어냄으로 세면 숫자가 망가짐 (11/26)
+        rs = [r for r in every if not r["error"]] or every
         ev = [r for r in rs if r["evidence_found"] is not None]
         cats = defaultdict(list)
         for r in rs:
             cats[r["category"]].append(r["correct"])
         out[m] = {
+            "answered": len([r for r in every if not r["error"]]),
             "accuracy": sum(r["correct"] for r in rs) / len(rs),
             "evidence": sum(bool(r["evidence_found"]) for r in ev) / len(ev) if ev else None,
             "calls": sum(r["calls"] for r in rs) / len(rs),
             "seconds": sum(r["seconds"] for r in rs) / len(rs),
             "chars": sum(r["chars"] for r in rs) / len(rs),
-            "errors": sum(bool(r["error"]) for r in rs),
+            "errors": sum(bool(r["error"]) for r in every),
             # 지어내기: 자료에 없는 질문(unknown)에 모른다고 안 하고 뭔가 답한 비율. 목표 0% (evals/metrics.md)
             "made_up": (sum(not r["correct"] for r in rs if r["category"] == "unknown")
                         / max(1, sum(r["category"] == "unknown" for r in rs))),
@@ -456,6 +468,10 @@ def main(argv=None) -> int:
         return 0
 
     client = FakeQA() if fake else get_client()
+    if client is not None and not fake:
+        from evals.scoreboard import Meter
+
+        client = Meter(client)  # 성적표용 호출 시간·토큰 (11/23)
     if client is None:
         print("LLM_PROVIDER가 off예요. .env에 gemini 설정을 넣거나 --provider fake로 시험해 보세요.")
         return 2
@@ -501,6 +517,17 @@ def main(argv=None) -> int:
     out.write_text(json.dumps({"model": client.model, "embed_model": getattr(embedder, "model", None), "summary": summ,
                                "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"\n자세한 결과: {out}")
+    if not fake and "B" in summ and summ["B"]["errors"] > len(questions) * 0.2:
+        print(f"\n방식 B 호출 실패가 {summ['B']['errors']}번이라 성적표에 안 남겼어요 (20% 넘으면 숫자를 믿기 어려움). 나중에 다시 돌려 주세요.")
+    elif not fake and "B" in summ:  # 서비스와 같은 방식(B)만 성적표에
+        from evals.scoreboard import record
+
+        b = summ["B"]
+        record("ASK", headline=f"정답률 {b['accuracy']:.0%} · 지어냄 {b['made_up']:.0%}" if b.get("made_up") is not None
+               else f"정답률 {b['accuracy']:.0%}",
+               metrics={k: b.get(k) for k in ("accuracy", "evidence", "made_up", "errors")},
+               cases=len(questions), model=client.model, prompt_version="qa-B (검색 실험용 프롬프트)",
+               meter=client, note="방식 B: 서버 검색 + 필요할 때 도구")
     if not args.no_log and not fake:
         log = QA_DIR / "experiment-log.md"
         if not log.exists():

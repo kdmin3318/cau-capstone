@@ -136,7 +136,7 @@ def test_no_ai_feedback_is_sent(client, project, people, team_data, ai, db):
     assert db.execute(text("SELECT count(*) FROM llm_evaluations")).scalar() == 0
 
 
-def test_requires_consent_and_limits(client, project, people, team_data, ai, settings, monkeypatch):
+def test_requires_consent_and_limits(client, project, people, team_data, ai, settings, monkeypatch, db):
     ai(Recorder({"answer": "네"}))
     me = people["minjun"]
     res = _ask(client, project, me, "안녕")
@@ -145,21 +145,26 @@ def test_requires_consent_and_limits(client, project, people, team_data, ai, set
     assert ov["available"] is False and ov["unavailable_code"] == "CONSENT_REQUIRED"
 
     _consent(client, me)
-    monkeypatch.setattr(settings, "ASSISTANT_DAILY_LIMIT", 2)
+    # 11/20 동민: 횟수 대신 팀 공용 하루 토큰
+    from tests.test_ai_budget import spend
+
+    monkeypatch.setattr(settings, "AI_TEAM_DAILY_TOKENS", 10_000)
     assert _ask(client, project, me, "하나").status_code == 200
-    assert client.get(_url(project), headers=me.headers).json()["remaining_today"] == 1
-    assert _ask(client, project, me, "둘").status_code == 200
-    res = _ask(client, project, me, "셋")
-    assert res.status_code == 429 and res.json()["code"] == "ASSISTANT_DAILY_LIMIT"
-    # 다른 팀원은 따로 셈
+    ov = client.get(_url(project), headers=me.headers).json()
+    assert ov["ai_usage"]["limit_tokens"] == 10_000 and ov["available"] is True
+    spend(db, project["id"], 10_000, "OUTPUT")  # 다른 기능에서 다 씀
+    res = _ask(client, project, me, "둘")
+    assert res.status_code == 429 and res.json()["code"] == "ASSISTANT_DAILY_LIMIT" and "사용량" in res.json()["message"]
+    ov = client.get(_url(project), headers=me.headers).json()
+    assert ov["available"] is False and ov["ai_usage"]["percent"] == 100
+    # 팀이 같이 씀
     _consent(client, people["seoyeon"])
-    assert _ask(client, project, people["seoyeon"], "하나").status_code == 200
+    assert _ask(client, project, people["seoyeon"], "하나").status_code == 429
 
 
 def test_ai_failure_does_not_use_up_count(client, project, people, team_data, ai, settings, monkeypatch):
     me = people["minjun"]
     _consent(client, me)
-    monkeypatch.setattr(settings, "ASSISTANT_DAILY_LIMIT", 1)
     ai(Recorder(error="Gemini 호출 실패: HTTP 503"))
     res = _ask(client, project, me, "질문")
     assert res.status_code == 502 and res.json()["code"] == "ASSISTANT_FAILED"
@@ -219,3 +224,21 @@ def test_fake_client_end_to_end(client, project, people, team_data, settings, mo
     assert a["quote"]["text"] == "가격대는 공식 홈페이지 기준으로 맞추자" and a["sources"][0]["type"] == "COMMENT"
     a = _ask(client, project, people["minjun"], "다음 주 마감 작업?").json()["answer"]
     assert len(a["tasks"]) == 2
+
+
+def test_advice_is_separate_from_answer(client, project, people, team_data, ai):
+    """11/21 동민: 기록만 보고 답하다 보니 조언을 못 함 → 조언은 advice 칸에 따로 (팀 사실과 섞지 않게)."""
+    me = people["minjun"]
+    _consent(client, me)
+
+    def reply(user):
+        alias = next(line for line in user.splitlines() if line.startswith("팀원:")).split(", ")[1].split(" ")[0]
+        return {"answer": "팀 기록에는 아직 없어요.", "advice": f"1. {alias}와 순서를 정해 보세요. 2. 리허설을 한 번 해 보세요. [T3]"}
+
+    ai(Recorder(reply))
+    a = _ask(client, project, me, "발표 준비 어떻게 하면 좋을까?").json()["answer"]
+    assert a["answer"] == "팀 기록에는 아직 없어요."
+    assert a["advice"] == "1. 서연와 순서를 정해 보세요. 2. 리허설을 한 번 해 보세요."  # 이름 되돌리고 기록 번호 뺌
+    ai(Recorder({"answer": "11/27이에요."}))
+    assert _ask(client, project, me, "중간 발표 언제야?").json()["answer"]["advice"] == ""
+    assert "advice" in assistant.SYSTEM_PROMPT and assistant.PROMPT_VERSION >= "v4"

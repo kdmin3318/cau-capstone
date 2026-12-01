@@ -1,3 +1,4 @@
+import {request} from "./api"
 import ActivityDetail, { activityLabels } from "./ActivityDetail"
 import AssistantChat from "./AssistantChat"
 import TeamKnowledge from "./TeamKnowledge"
@@ -745,13 +746,14 @@ function NotificationBell() {
                   <p className="text-xs text-muted">{n.projectName} · {new Date(n.createdAt).toLocaleString("ko-KR", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</p>
                   <p className="mt-1 text-sm leading-relaxed text-ink">{n.message}</p>
                 </button>
+                {["ASSIGNED","ASSIGNEE_REMOVED"].includes(n.type)&&n.taskIds.length>0&&n.projectId&&<details className="mt-2 text-xs"><summary className="cursor-pointer text-brand">작업 {n.taskIds.length}개 보기</summary><div className="mt-2 flex flex-wrap gap-2">{n.taskIds.map(id=><button key={id} onClick={()=>go({...n,linkPath:`/projects/${encodeURIComponent(n.projectId)}/tasks/${id}`})} className="rounded border border-line px-2 py-1 text-brand">작업 #{id}</button>)}</div></details>}
                 {n.response && <p className="mt-1 text-xs font-bold text-success">{ANSWERED[n.response] ?? "답했어요"}</p>}
                 {n.canRespond && (
                   <div className="mt-2 grid gap-2">
                     <div className="flex flex-wrap gap-2">
-                      <button onClick={() => answer(n, "IN_PROGRESS")} className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold hover:bg-surface">진행 중이에요</button>
-                      <button onClick={() => setAnswering({ id: n.id, mode: "HELP", note: "", due: "" })} className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold hover:bg-surface">도움이 필요해요</button>
-                      <button onClick={() => setAnswering({ id: n.id, mode: "EXTEND", note: "", due: "" })} className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold hover:bg-surface">연장 요청</button>
+                      {n.options.includes("IN_PROGRESS")&&<button onClick={() => answer(n, "IN_PROGRESS")} className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold hover:bg-surface">진행 중이에요</button>}
+                      {n.options.includes("HELP")&&<button onClick={() => setAnswering({ id: n.id, mode: "HELP", note: "", due: "" })} className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold hover:bg-surface">도움이 필요해요</button>}
+                      {n.options.includes("EXTEND")&&<button onClick={() => setAnswering({ id: n.id, mode: "EXTEND", note: "", due: "" })} className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold hover:bg-surface">{n.options.includes("HELP")?"연장 요청":"마감 바꾸기"}</button>}
                     </div>
                     {answering?.id === n.id && (
                       <form className="grid gap-2" onSubmit={e => { e.preventDefault(); void answer(n, answering.mode) }}>
@@ -824,7 +826,7 @@ function AttentionBanner({ project, onOpenTask }: { project: Project; onOpenTask
                       <button disabled={!target[key]} onClick={() => void run(() => reassignTask(project.id, a.taskId, a.userId, target[key]), "재배정했어요. 새 담당자에게 알림이 갔어요.")} className="rounded-lg bg-brand px-3 py-1 text-xs font-bold text-white disabled:opacity-40">재배정</button>
                     </>
                   )}
-                  {a.kind === "EXTENSION_REQUESTED" && <button onClick={() => onOpenTask(a.taskId)} className="rounded-lg border border-line px-3 py-1 text-xs font-bold">마감 바꾸러 가기</button>}
+                  {a.kind === "EXTENSION_REQUESTED" && <>{a.key&&a.requestedDueDate&&<button onClick={()=>{if(confirm(`${a.requestedDueDate}까지 마감을 연장할까요?`))void run(async()=>{await request(`/projects/${encodeURIComponent(project.id)}/attention/extension/approve`,{method:"POST",body:JSON.stringify({key:a.key})});window.dispatchEvent(new CustomEvent("team-plan-changed",{detail:{projectId:project.id}}))},"연장 요청을 승인했어요.")}} className="rounded-lg bg-brand px-3 py-1 text-xs font-bold text-white">요청 날짜로 승인</button>}<button onClick={() => onOpenTask(a.taskId)} className="rounded-lg border border-line px-3 py-1 text-xs font-bold">다른 날짜로 변경</button></>}
                   {a.kind === "NO_ASSIGNEE" && <button onClick={() => onOpenTask(a.taskId)} className="rounded-lg border border-line px-3 py-1 text-xs font-bold">담당자 정하러 가기</button>}
                   {a.key && <button onClick={() => void run(() => dismissAttention(project.id, a.key), "확인 처리했어요.")} className="rounded-lg border border-line px-3 py-1 text-xs font-bold">확인했어요</button>}
                 </span>
@@ -1599,6 +1601,14 @@ function App() {
       })
     return () => controller.abort()
   }, [email, loading, routeProjectId, retry, detailRetry])
+  useEffect(()=>{
+    if(demoMode||!email||!routeProjectId)return
+    const c=new AbortController();let inFlight=false
+    const refreshMembers=async()=>{if(inFlight||document.visibilityState!=="visible")return;inFlight=true;try{const detail=await getProject(routeProjectId,c.signal);if(!c.signal.aborted)setProjects(list=>list.map(p=>p.id===detail.id?detail:p))}catch{/* Keep the loaded project if background refresh fails. */}finally{inFlight=false}}
+    const timer=window.setInterval(refreshMembers,15000)
+    window.addEventListener("project-members-refresh",refreshMembers);window.addEventListener("focus",refreshMembers);document.addEventListener("visibilitychange",refreshMembers)
+    return()=>{c.abort();clearInterval(timer);window.removeEventListener("project-members-refresh",refreshMembers);window.removeEventListener("focus",refreshMembers);document.removeEventListener("visibilitychange",refreshMembers)}
+  },[email,routeProjectId])
   if (restoring) return (
     <main className="min-h-screen bg-canvas p-8 text-ink">
       <div className="mx-auto max-w-lg rounded-card border border-line bg-white p-8">

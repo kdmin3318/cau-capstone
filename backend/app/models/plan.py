@@ -75,7 +75,7 @@ class AiDeliverable(Base):
     __tablename__ = "ai_deliverables"
     __table_args__ = (
         CheckConstraint("format IN ('REPORT', 'PPT')", name="ck_ai_deliverables_format"),
-        CheckConstraint("status IN ('DONE', 'FAILED')", name="ck_ai_deliverables_status"),
+        CheckConstraint("status IN ('RUNNING', 'DONE', 'FAILED')", name="ck_ai_deliverables_status"),
         Index("ix_ai_deliverables_task", "task_id", "format", "version"),
     )
 
@@ -91,3 +91,4 @@ class AiDeliverable(Base):
     error: Mapped[str | None] = mapped_column(String(200))
     created_by: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # 11/20: 뒤에서 만들기 (RUNNING → DONE·FAILED)

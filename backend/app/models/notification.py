@@ -26,6 +26,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -40,6 +41,9 @@ NOTIFICATION_TYPES = (
     "REASSIGNED",
     "REASSIGNED_AWAY",
     "UNASSIGNED",
+    "ASSIGNED",  # 11/21: 남이 나를 담당으로 정함 (한 번 행동에 하나, 안 읽은 건 합침)
+    "ASSIGNEE_REMOVED",  # 담당에서 빠짐
+    "EXTENSION_APPROVED",  # 조장이 연장 요청을 승인 → 요청한 사람에게
 )
 # 담당자가 답할 수 있는 알림
 RESPONDABLE_TYPES = ("CHECKIN", "MISSED")
@@ -79,6 +83,8 @@ class Notification(Base):
     requested_due_date: Mapped[date | None] = mapped_column(Date)
     responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # 여러 작업을 한 알림으로 묶을 때 {"task_ids": [...]} (ASSIGNED·ASSIGNEE_REMOVED)
+    data: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 

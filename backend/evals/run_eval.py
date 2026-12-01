@@ -307,6 +307,9 @@ def main(argv=None) -> int:
     if client is None:
         print("LLM_PROVIDER가 off예요. .env에 gemini 설정을 넣거나 --provider fake로 시험해 보세요.")
         return 2
+    from evals.scoreboard import Meter, record
+
+    client = Meter(client)  # 성적표용 호출 시간·토큰 (11/23)
 
     if args.prompt == "current":
         system, label = ai_check.SYSTEM_PROMPT, args.label or f"current-{ai_check.PROMPT_VERSION}"
@@ -360,6 +363,14 @@ def main(argv=None) -> int:
     result_path.write_text(json.dumps(row, ensure_ascii=False, indent=2), encoding="utf-8")
     if not args.no_log:
         append_log(EVAL_DIR / "experiment-log.md", row)
+        if args.prompt == "current" and not args.only and summary.get("failure_rate", 0) > 0.2:
+            print(f"호출 실패가 {summary['errors']}번이라 성적표에 안 남겼어요 (20% 넘으면 숫자를 믿기 어려움).")
+        elif args.prompt == "current" and not args.only:  # 서비스 프롬프트로 전부 돌렸을 때만 성적표에
+            record("JUDGE", headline=f"항목 일치도 {summary['item_accuracy']:.0%}",
+                   metrics={k: summary.get(k) for k in ("item_accuracy", "scenario_accuracy", "unfair_not_met",
+                                                         "missed_not_met", "consistency", "errors")},
+                   cases=len(scenarios), model=client.model, prompt_version=ai_check.PROMPT_VERSION, meter=client,
+                   note=f"{args.runs}번 반복, 실패 {summary['errors']}번은 점수에서 뺌")
 
     print()
     print(

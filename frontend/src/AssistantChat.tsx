@@ -1,3 +1,4 @@
+import AiTeamUsage from "./AiTeamUsage"
 import PlanRevision from "./PlanRevision"
 import type { Person } from "./people"
 import { personName } from "./people"
@@ -27,6 +28,7 @@ export type AssistantMessage = {
   question: string
   answer: {
     answer: string
+    advice?: string
     memory_update?: {summary:string;lines:string[];version:number;undone:boolean} | null
     quote?: {
  text: string
@@ -144,8 +146,7 @@ export default function AssistantChat({ projectId, people = [] }: { projectId: s
         old
           ? {
               ...old,
-              remaining_today: Math.max(0, old.remaining_today - 1),
-              available: old.remaining_today > 1,
+              
             }
           : old,
       )
@@ -203,7 +204,7 @@ export default function AssistantChat({ projectId, people = [] }: { projectId: s
               ✕
             </button>
           </header>
-          <div className="assistant-plan-action"><span>대화와 AI 팀원 기억로 계획을 다시 살펴봐요.</span><button disabled={busy} onClick={()=>setRevisionOpen(true)}>이 대화로 AI 계획 수정</button></div>
+          <div className="assistant-plan-action"><span>대화와 AI 팀원 기억으로 계획을 다시 살펴봐요.</span><button disabled={busy} onClick={()=>setRevisionOpen(true)}>이 대화로 AI 계획 수정</button></div>
           <div className="assistant-messages">
             {!overview && !error && <p role="status">불러오는 중…</p>}
             {!messages.length && overview && (
@@ -219,6 +220,7 @@ export default function AssistantChat({ projectId, people = [] }: { projectId: s
                     <p className="whitespace-pre-wrap">
                       {message.answer.answer}
                     </p>
+                    {message.answer.advice?.trim()&&<section className="assistant-advice"><h3>AI 팀원 조언</h3><p className="whitespace-pre-wrap">{message.answer.advice}</p></section>}
                     {message.answer.quote && (
                       <blockquote>{message.answer.quote.text}</blockquote>
                     )}
@@ -278,7 +280,7 @@ export default function AssistantChat({ projectId, people = [] }: { projectId: s
             {overview && !overview.available && (
               <p className="text-sm text-muted">
                 {overview.unavailable_message ||
-                  "오늘 질문 횟수를 모두 사용했어요."}{" "}
+                  "오늘 팀 AI 사용량을 모두 사용했어요."}{" "}
                 <button
                   className="text-brand"
                   onClick={() => {
@@ -317,7 +319,7 @@ export default function AssistantChat({ projectId, people = [] }: { projectId: s
                 ↑
               </button>
             </form>
-            <small>오늘 남은 질문 {overview?.remaining_today ?? "—"}회</small>
+            <AiTeamUsage projectId={projectId}/>
           </footer>
         </aside>
       )}

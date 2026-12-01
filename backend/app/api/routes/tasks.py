@@ -1,7 +1,7 @@
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, UploadFile, status
 from fastapi.responses import FileResponse, Response
 
 from app.api.deps import CurrentUser, DbSession, get_project
@@ -277,17 +277,20 @@ def _deliverable_out(db, ctx, task_id: int, d) -> DeliverableOut:
 
 
 def _deliverable_state(db, ctx, task_id: int) -> DeliverableState:
-    from app.services import ai_deliverable
+    from app.services import ai_budget, ai_deliverable
 
     task, latest, attempts = ai_deliverable.latest(db, ctx, task_id)
     assignment = ai_deliverable.enrich(db, {task.id: task.ai_assignment})[task.id]
     order = {"REPORT": 0, "PPT": 1}
     return DeliverableState(task_id=task.id, status=task.status, assignment=assignment, attempts=attempts,
+                            usage=ai_budget.usage(db, ctx.team.id), **ai_deliverable.progress(db, task.id),
                             latest=[_deliverable_out(db, ctx, task.id, d)
                                     for d in sorted(latest.values(), key=lambda d: order[d.format])])
 
 
 _ai_errors = {400: {"description": "NOT_AI_TASK · AI_NO_SOURCES"}, 403: {"description": "AI_CONSENT_REQUIRED"},
+              409: {"description": "AI_OUTPUT_RUNNING (이미 만드는 중)"},
+              429: {"description": "AI_OUTPUT_DAILY_LIMIT (팀 하루 AI 사용량을 다 씀)"},
               404: {"description": "TASK_NOT_FOUND"}, 502: {"description": "AI_FAILED"}, 503: {"description": "AI_OFF"}}
 
 
@@ -303,14 +306,16 @@ def get_deliverable(task_id: int, ctx: Project, db: DbSession) -> DeliverableSta
     summary="AI 팀원에게 결과물 만들기 (보고서 취합본·PPT 발표 초안)",
     description="맡길 때 고른 작업·파일을 모아 AI가 보고서(제목·요약·절)나 발표 초안(슬라이드·요점·발표 대본)을 만들어요. "
     "내용마다 근거 자료 번호(sources)가 붙어요. 다시 누르면 새 버전. 담당자 모두가 동의한 작업, 동의한 사람이 올린 파일만 보내요 "
-    "(나머지는 skipped). 팀원 누구나. 처음 만들면 작업이 '작성 중'이 돼요.",
+    "(나머지는 skipped). 팀원 누구나. 처음 만들면 작업이 '작성 중'이 돼요. "
+    "11/20: 확인만 하고 바로 응답(running에 만드는 중인 형식) → 뒤에서 만듦. 화면은 running이 빌 때까지 GET으로 다시 보기.",
     responses=_ai_errors,
 )
 def make_deliverable(task_id: int, body: DeliverableRequest, ctx: Project, user: CurrentUser,
-                     db: DbSession) -> DeliverableState:
+                     db: DbSession, background: BackgroundTasks) -> DeliverableState:
     from app.services import ai_deliverable
 
-    ai_deliverable.generate(db, ctx, user, task_id, body.formats)
+    job = ai_deliverable.start(db, ctx, user, task_id, body.formats)
+    background.add_task(ai_deliverable.run, job)  # 응답을 먼저 돌려주고 뒤에서 만듦 (11/20 동민 #46)
     return _deliverable_state(db, ctx, task_id)
 
 
