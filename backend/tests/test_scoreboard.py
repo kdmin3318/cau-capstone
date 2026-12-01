@@ -25,6 +25,43 @@ def test_meter_records_time_and_tokens_and_scoreboard_table(tmp_path, monkeypatc
     scoreboard.record("MEMORY", headline="가짜", metrics={}, cases=10, model="fake-keyword-v1", prompt_version="v3")
     md = scoreboard.table()
     row = next(x for x in md.splitlines() if x.startswith("| AI 팀원 기억 반영"))
-    assert "반영 100%" in row and "$0.00020/회" in row and "| 10 |" in row
+    assert "반영 100%" in row and "$0.00020/회" in row and "| 16 |" in row
     assert "| 첫 계획 초안 | 평가셋 없음 |" in md  # 평가셋 없는 기능도 줄은 있음
     assert len((tmp_path / "s.jsonl").read_text(encoding="utf-8").splitlines()) == 1  # 가짜 AI는 안 남김
+
+
+def _row(score, *, version="v3", cases=10, at="2026-11-27T10:00+09:00"):
+    return {"at": at, "key": "MEMORY", "headline": f"반영 {score:.0%}", "metrics": {"반영 재현율": score},
+            "cases": cases, "model": "gemini-test", "prompt_version": version}
+
+
+def test_stability_needs_three_same_condition_runs():
+    rows = [_row(0.9), _row(0.92)]
+    st = scoreboard.stability(rows, rows[-1])
+    assert st["runs"] == 2 and st["verdict"].startswith("3번")
+    rows.append(_row(0.94))
+    assert scoreboard.stability(rows, rows[-1])["verdict"] == "안정"  # 90~94%, 4%p
+    rows.append(_row(0.8))
+    st = scoreboard.stability(rows, rows[-1])
+    assert st["verdict"] == "흔들림" and st["min"] == 0.8
+    # 프롬프트를 고치거나 문제를 늘리면 처음부터
+    assert scoreboard.stability(rows + [_row(0.9, version="v4")], _row(0.9, version="v4"))["runs"] == 1
+    assert scoreboard.stability(rows + [_row(0.9, cases=14)], _row(0.9, cases=14))["runs"] == 1
+
+
+def test_stability_flags_perfect_and_shows_in_table(tmp_path, monkeypatch):
+    monkeypatch.setattr(scoreboard, "LOG", tmp_path / "s.jsonl")
+    import json
+    with (tmp_path / "s.jsonl").open("w", encoding="utf-8") as f:
+        for _ in range(3):
+            f.write(json.dumps(_row(1.0), ensure_ascii=False) + "\n")
+    row = next(x for x in scoreboard.table().splitlines() if x.startswith("| AI 팀원 기억 반영"))
+    assert row.endswith("| 3번 평균 100% (100%~100%) · 안정 · 계속 만점이라 문제를 더 어렵게 |")
+
+
+def test_run_all_rejects_unknown_name():
+    import pytest
+
+    from evals import run_all
+    with pytest.raises(SystemExit):
+        run_all.main(["--only", "nope"])
