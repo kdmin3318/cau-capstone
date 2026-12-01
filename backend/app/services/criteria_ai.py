@@ -94,19 +94,13 @@ def _dedupe(items: list[str], limit: int) -> list[str]:
     return out[:limit]
 
 
-def build_prompt(db: Session, team: Team, *, title: str, description: str | None, criteria: list[str],
-                 task_id: int | None) -> str:
+def compose_prompt(*, team_name: str, team_description: str | None, member_count: int | None, title: str,
+                   description: str | None, criteria: list[str], others: list[str]) -> str:
+    """AI에 보낼 글. 평가(evals/criteria)도 이 함수를 그대로 씀."""
     mode = "review" if criteria else "suggest"
-    others = db.scalars(
-        select(Task.title).where(Task.team_id == team.id, Task.deleted_at.is_(None), Task.id != (task_id or 0))
-        .order_by(Task.due_at.desc()).limit(15)
-    ).all()
-    member_count = db.scalar(
-        select(func.count()).select_from(TeamMember).where(TeamMember.team_id == team.id, TeamMember.left_at.is_(None))
-    )
-    lines = [f"mode: {mode}", "<task>", f"프로젝트: {team.name}"]
-    if team.description:
-        lines.append(f"프로젝트 소개: {team.description[:500]}")
+    lines = [f"mode: {mode}", "<task>", f"프로젝트: {team_name}"]
+    if team_description:
+        lines.append(f"프로젝트 소개: {team_description[:500]}")
     if member_count:
         lines.append(f"팀원 수: {member_count}")
     lines.append(f"작업명: {title}")
@@ -120,6 +114,19 @@ def build_prompt(db: Session, team: Team, *, title: str, description: str | None
         lines.append("<other_tasks>\n" + "\n".join(f"- {t}" for t in others) + "\n</other_tasks>")
     text, _ = ai_check.redact("\n".join(lines), [])
     return text
+
+
+def build_prompt(db: Session, team: Team, *, title: str, description: str | None, criteria: list[str],
+                 task_id: int | None) -> str:
+    others = db.scalars(
+        select(Task.title).where(Task.team_id == team.id, Task.deleted_at.is_(None), Task.id != (task_id or 0))
+        .order_by(Task.due_at.desc()).limit(15)
+    ).all()
+    member_count = db.scalar(
+        select(func.count()).select_from(TeamMember).where(TeamMember.team_id == team.id, TeamMember.left_at.is_(None))
+    )
+    return compose_prompt(team_name=team.name, team_description=team.description, member_count=member_count,
+                          title=title, description=description, criteria=criteria, others=list(others))
 
 
 def interpret(data: dict, criteria: list[str]) -> dict:
