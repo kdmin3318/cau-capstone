@@ -184,6 +184,16 @@ PRIMARY = {"JUDGE": "item_accuracy", "CRITERIA": "점검 정확도", "SPLIT": "�
 STABLE_RUNS = 3      # 같은 조건으로 최소 이만큼 돌려야 판단
 STABLE_SPREAD = 0.05  # 최근 기록의 최고-최저가 5%p 이내면 '안정'
 WINDOW = 5           # 최근 몇 번을 볼지
+# 통과한 사례 비율이 대표 점수인 기능: 문제 하나가 몇 %p인지 (12/2: 결과물 14개면 하나가 7%p라 5%p 기준으론 똑같아야만 안정)
+PASS_RATE = {"SPLIT", "PLAN", "REVISE", "OUTPUT"}
+
+
+def _step(r: dict) -> float:
+    """대표 점수가 움직이는 가장 작은 칸. 통과율이면 1/문제 수, 아니면 0."""
+    if r["key"] not in PASS_RATE:
+        return 0.0
+    n = _count_outputs() if r["key"] == "OUTPUT" else r.get("cases") or 0
+    return 1 / n if n else 0.0
 
 
 def _score(r: dict) -> float | None:
@@ -204,7 +214,7 @@ def stability(rows: list[dict], latest: dict) -> dict | None:
     n, lo, hi = len(same), min(same), max(same)
     if n < STABLE_RUNS:
         verdict = f"{STABLE_RUNS}번 이상 돌려야 판단"
-    elif hi - lo <= STABLE_SPREAD:
+    elif hi - lo <= max(STABLE_SPREAD, _step(latest)) + 1e-9:  # 5%p 또는 문제 하나 차이
         verdict = "안정"
     else:
         verdict = "흔들림"
@@ -265,7 +275,7 @@ def table(use_db: bool = False, days: int = 30) -> str:
             + "\n".join(lines) + db_note + "\n\n"
             + f"여러 번 돌린 결과: 프롬프트 버전·모델·문제 수가 같은 최근 {WINDOW}번의 대표 점수"
             + f" ({', '.join(f'{k} {v}' for k, v in PRIMARY.items())})."
-            + f" {STABLE_RUNS}번 이상이고 최고-최저가 {STABLE_SPREAD:.0%}p 이내면 '안정'."
+            + f" {STABLE_RUNS}번 이상이고 최고-최저가 {STABLE_SPREAD:.0%}p 이내(통과율은 문제 하나 차이까지)면 '안정'."
             + " 프롬프트를 고치거나 문제를 추가하면 처음부터 다시 셈. `python -m evals.run_all`로 한 번에 돌리기\n")
 
 

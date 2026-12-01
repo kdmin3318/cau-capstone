@@ -48,7 +48,7 @@ STYLE_TEXT = {
 }
 
 # 시스템 프롬프트를 고치면 올리기: AI 호출 기록(ai_calls)에서 버전끼리 속도·실패·비용을 비교함
-PROMPT_VERSION = "v5"  # v5: 결과물마다 만드는 과정을 나누고 마지막 검토 (12/2 평가) · v2: 단계 설명(description) · v3: 완료 조건 규칙 하나로 (criteria_rules, 11/21) · v4: 7일을 날짜로 세는 법·작업은 단계 안·짧은 프로젝트는 단계 2~3개 (11/29 평가)
+PROMPT_VERSION = "v6"  # v6: daily면 작업 3개 이상·시작일 범위를 날짜로 (12/2 평가 L01·L03·L05) · v5: 결과물마다 만드는 과정을 나누고 마지막 검토 (12/2 평가) · v2: 단계 설명(description) · v3: 완료 조건 규칙 하나로 (criteria_rules, 11/21) · v4: 7일을 날짜로 세는 법·작업은 단계 안·짧은 프로젝트는 단계 2~3개 (11/29 평가)
 SPLIT_PROMPT_VERSION = "v4"  # v2: 완료 조건 규칙 하나로 (11/21) · v3: 7일을 날짜로 세는 법 (11/29 평가 P04) · v4: 준비·확인 작업 하나 더 (12/2 평가: 검토·테스트·명세를 3번 다 빠뜨림) · 작업 쪼개기 (ai_calls feature=SPLIT, 11/20 동민: 첫 계획과 따로 보기)
 
 SYSTEM_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 팀이 적은 소개·결과물·최종 마감을 보고 첫 계획 초안을 만든다.
@@ -168,6 +168,8 @@ def compose_plan_prompt(*, today: date, final_due: date, team_name: str, team_de
         lines.append(f"내야 하는 결과물: {', '.join(outputs)}")
     lines.append(f"팀원 수: {team_size}")
     lines.append(f"계획 방식: {STYLE_TEXT[style]}")
+    if style == "daily":  # 12/2 평가: 작업 2개만 내거나(L05) 2주 뒤에 시작하는 작업을 넣음(L01·L03) → 날짜를 숫자로
+        lines.append(f"작업 개수와 시작일: 작업은 꼭 3개 이상, 시작일은 모두 {_fmt(today)}~{_fmt(today + timedelta(days=DETAIL_DAYS - 1))} 사이")
     if way:
         lines.append(f"일하는 방식: {way}")
     if note:

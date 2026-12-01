@@ -75,3 +75,12 @@ def test_run_all_stops_when_nothing_gets_recorded(tmp_path, monkeypatch):
     assert run_all.main(["--times", "3", "--pause", "0"]) == 0
     # 평가 2개가 연달아 성적표에 안 남으면 멈추고 표만 만듦 (9번 + 표 대신 2번 + 표)
     assert len(calls) == 3 and calls[-1][-1] == "evals.scoreboard"
+
+
+def test_pass_rate_allows_one_case_difference():
+    """12/2: 문제 16개면 하나가 6%p → 한 문제 차이는 안정, 두 문제 차이는 흔들림."""
+    rows = [{"key": "PLAN", "prompt_version": "v", "model": "m", "cases": 16, "metrics": {"통과한 사례": x}}
+            for x in (10 / 16, 11 / 16, 10 / 16)]
+    assert scoreboard.stability(rows, rows[-1])["verdict"] == "안정"
+    rows.append({**rows[0], "metrics": {"통과한 사례": 12 / 16}})
+    assert scoreboard.stability(rows, rows[-1])["verdict"] == "흔들림"
