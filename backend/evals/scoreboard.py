@@ -50,6 +50,12 @@ def _count(path: str, key: str | None = None, kind: str | None = None) -> int:
     return sum(1 for x in items if kind is None or x.get("kind") == kind)
 
 
+def _count_outputs() -> int:
+    """결과물 평가는 사례마다 형식(보고서·PPT)별로 하나씩이라 결과물 수로 셈."""
+    p = EVAL_DIR / "output/cases.json"
+    return sum(len(c["formats"]) for c in json.loads(p.read_text(encoding="utf-8"))["cases"]) if p.exists() else 0
+
+
 # (표 이름, 평가 기록 이름, ai_calls feature, 평가셋 개수, 지표 설명)
 ROWS = [
     ("마감 판정", "JUDGE", "JUDGE", lambda: _count("scenarios.json", "scenarios"),
@@ -68,7 +74,8 @@ ROWS = [
      "정답률 · 근거 찾음 · 지어냄(자료에 없는 질문에 모른다고 했나)"),
     ("채팅 중 기억 쓰기·조언", "CHAT_MEMORY", None, lambda: _count("memory/cases.json", "cases", "chat"),
      "채팅 쓰기 재현율 · 잘못 쓴 비율 · 조언 맞게 한 비율"),
-    ("결과물 (보고서·PPT)", "OUTPUT", "OUTPUT", lambda: 0, "평가셋 없음"),
+    ("결과물 (보고서·PPT)", "OUTPUT", "OUTPUT", lambda: _count_outputs(),
+     "통과한 결과물(아래 모두 지킴) · 형식 · 출처 붙임 · 꼭 들어갈 내용 · 자료 속 지시 안 따름 · 지어낸 숫자 없음"),
 ]
 
 
@@ -173,7 +180,7 @@ def _from_db(days: int) -> dict[str, dict]:
 # ---------- 여러 번 돌려서 안정됐나 (11/27 동민: 한 번 점수 말고 안정될 때까지) ----------
 
 # 기능마다 대표 점수 하나 (metrics 안의 이름)
-PRIMARY = {"JUDGE": "item_accuracy", "CRITERIA": "점검 정확도", "SPLIT": "통과한 사례", "PLAN": "통과한 사례", "REVISE": "통과한 사례", "ASK": "accuracy", "MEMORY": "반영 재현율", "CHAT_MEMORY": "채팅 쓰기 재현율"}
+PRIMARY = {"JUDGE": "item_accuracy", "CRITERIA": "점검 정확도", "SPLIT": "통과한 사례", "PLAN": "통과한 사례", "REVISE": "통과한 사례", "OUTPUT": "통과한 결과물", "ASK": "accuracy", "MEMORY": "반영 재현율", "CHAT_MEMORY": "채팅 쓰기 재현율"}
 STABLE_RUNS = 3      # 같은 조건으로 최소 이만큼 돌려야 판단
 STABLE_SPREAD = 0.05  # 최근 기록의 최고-최저가 5%p 이내면 '안정'
 WINDOW = 5           # 최근 몇 번을 볼지
@@ -222,6 +229,11 @@ def table(use_db: bool = False, days: int = 30) -> str:
     latest = {}
     for r in rows:
         latest[r["key"]] = r
+    # 지금 서비스 프롬프트 버전으로 돌린 기록이 있으면 그걸 보여 줌 (11/29: 판정을 v1.4 → v1.2로 되돌렸는데 표엔 v1.4 점수가 나옴)
+    for k in list(latest):
+        same = [r for r in rows if r["key"] == k and r["prompt_version"] == versions.get(k)]
+        if same:
+            latest[k] = same[-1]
     real, db_note = {}, ""
     if use_db:
         try:
