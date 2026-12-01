@@ -283,3 +283,16 @@ def test_interpret_fixes_task_dates_into_phase_and_seven_days():
     assert got["8일짜리"] == ("작성", date(2026, 11, 24), date(2026, 11, 30))
     assert got["단계 넘김"] == ("조사", date(2026, 11, 20), date(2026, 11, 23))
     assert got["이름만 다른 단계"] == ("작성", date(2026, 11, 25), date(2026, 11, 27))
+
+
+def test_interpret_drops_unreadable_titles():
+    """12/2 평가: 빈칸만이거나 러시아어 같은 알 수 없는 제목은 버림."""
+    from datetime import date
+
+    from app.services.plan_ai import shape_split
+
+    data = {"tasks": [{"title": "  ", "start_date": "2026-12-01", "due_date": "2026-12-02"},
+                      {"title": "сервер агрегат", "start_date": "2026-12-01", "due_date": "2026-12-02"},
+                      {"title": "서버 배포", "start_date": "2026-12-01", "due_date": "2026-12-02"}]}
+    out = shape_split(data, lo=date(2026, 12, 1), hi=date(2026, 12, 4), existing_titles=[])
+    assert [t["title"] for t in out["phases"][0]["tasks"]] == ["서버 배포"]

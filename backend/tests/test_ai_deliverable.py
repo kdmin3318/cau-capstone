@@ -300,3 +300,14 @@ def test_stuck_running_counts_as_failed(client, project, people, work, ai, db, m
     st = client.get(f"{_base(project)}/{t['id']}/ai-deliverable", headers=s.headers).json()
     assert st["running"] == [] and st["failed"][0]["format"] == "PPT"
     assert client.post(f"{_base(project)}/{t['id']}/ai-deliverable", json={}, headers=s.headers).status_code == 200
+
+
+def test_shape_fixes_paragraphs_and_long_summary():
+    """12/2 평가: 줄바꿈 하나로 나눈 문단, 4~5문장 요약."""
+    from app.services.ai_deliverable import _shape
+
+    data = {"title": "t", "summary": "하나예요. 둘이에요. 셋이에요. 넷이에요.",
+            "sections": [{"heading": "h", "body": "첫 문단이에요.\n둘째 문단이에요.\n\n\n셋째예요.", "sources": []}]}
+    out = _shape("REPORT", data, set(), [])
+    assert out["summary"] == "하나예요. 둘이에요. 셋이에요."
+    assert out["sections"][0]["body"] == "첫 문단이에요.\n\n둘째 문단이에요.\n\n셋째예요."

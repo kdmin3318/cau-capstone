@@ -39,7 +39,7 @@ from app.services.projects import ProjectContext
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "v2"  # v2: 자료 속 부탁을 옮겨 적지 않기, 개수·길이 규칙을 숫자로 (11/29 평가: 형식 43%, 숨은 지시 21번 중 1번)
+PROMPT_VERSION = "v2"  # 12/2: 서비스가 문단 사이를 빈 줄로 맞추고 요약을 3문장으로 자름 (프롬프트는 그대로) · v2: 자료 속 부탁을 옮겨 적지 않기, 개수·길이 규칙을 숫자로 (11/29 평가: 형식 43%, 숨은 지시 21번 중 1번)
 FORMAT_CODE = {"보고서": "REPORT", "PPT": "PPT"}
 FORMAT_NAME = {"REPORT": "보고서", "PPT": "PPT"}
 TOTAL_CHARS = 60_000  # 자료 전체 (예전 자료 하나 4,000자·전체 24,000자). 모델 입력 한도에 비하면 아주 작음
@@ -239,15 +239,26 @@ def _clean_sources(keys, allowed: set[str]) -> list[str]:
     return out
 
 
+def _paras(body: str) -> str:
+    """문단 사이를 빈 줄 하나로 (12/2 평가: AI가 줄바꿈 하나로만 나눠서 문단이 1개로 보임)."""
+    return "\n\n".join(x.strip() for x in re.split(r"\n+", body) if x.strip())
+
+
+def _first_sentences(text: str, n: int) -> str:
+    """요약은 앞 n문장만 (12/2 평가: 요약이 4~5문장으로 길어짐)."""
+    parts = [x for x in re.split(r"(?<=[.!?])\s+", text.strip()) if x]
+    return " ".join(parts[:n])
+
+
 def _shape(fmt: str, data: dict, allowed: set[str], names) -> dict:
     r = lambda x: _restore(str(x or "").strip(), names)
     if fmt == "REPORT":
-        sections = [{"heading": r(s.get("heading"))[:120], "body": r(s.get("body"))[:4000],
+        sections = [{"heading": r(s.get("heading"))[:120], "body": _paras(r(s.get("body")))[:4000],
                      "sources": _clean_sources(s.get("sources"), allowed)}
                     for s in (data.get("sections") or [])[:12] if isinstance(s, dict) and s.get("body")]
         if not sections:
             raise LlmError("보고서 절이 비어 있음")
-        return {"title": r(data.get("title"))[:120] or "보고서", "summary": r(data.get("summary"))[:600], "sections": sections}
+        return {"title": r(data.get("title"))[:120] or "보고서", "summary": _first_sentences(r(data.get("summary")), 3)[:600], "sections": sections}
     slides = [{"title": r(s.get("title"))[:80], "bullets": [r(b)[:120] for b in (s.get("bullets") or [])[:7] if str(b).strip()],
                "note": r(s.get("note"))[:800], "sources": _clean_sources(s.get("sources"), allowed)}
               for s in (data.get("slides") or [])[:20] if isinstance(s, dict) and s.get("title")]
