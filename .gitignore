@@ -50,3 +50,4 @@ backend/evals/memory/results/
 backend/evals/criteria/results/
 backend/evals/split/results/
 backend/evals/plan/results/
+backend/evals/revise/results/

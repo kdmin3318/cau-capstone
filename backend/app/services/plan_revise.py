@@ -218,6 +218,32 @@ def _recent_chats(db: Session, team_id: int) -> list[str]:
     return out
 
 
+def compose_revise_prompt(*, today: date, team_name: str, phases: list, tasks: list, who: dict[int, list[str]],
+                          memo: str | None, chats: list[str], chat: tuple[str, str] | None, request: str | None) -> str:
+    """계획 수정에 보낼 글 (이름 가리기 전). 평가(evals/revise)도 이 함수를 그대로 씀.
+    phases·tasks는 ProjectPhase·Task (또는 같은 칸을 가진 물건), who는 작업 번호 → 담당자 이름."""
+    lines = [f"오늘: {_fmt(today)}", "<plan>", f"프로젝트: {team_name}"]
+    for p in phases:
+        lines.append(f"[P{p.id}] 단계 '{p.title}' · {p.start_date.isoformat()} ~ {p.end_date.isoformat()}"
+                     + (f" · {p.description}" if p.description else ""))
+    for t in tasks:
+        names = ", ".join(who.get(t.id, [])) or "담당 없음"
+        crit = " / ".join(str(x) for x in (t.completion_criteria or []))
+        lines.append(f"[T{t.id}] 작업 '{t.title}' · 담당 {names} · {STATUS_KO.get(t.status, t.status)} · "
+                     f"{t.start_date.isoformat()} ~ {kst_date(t.due_at).isoformat()}"
+                     + (f" · 단계 P{t.phase_id}" if t.phase_id else "") + (f" · 조건: {crit}" if crit else ""))
+    lines.append("</plan>")
+    if memo:
+        lines += ["<memory>", memo, "</memory>"]
+    if chats:
+        lines += ["<chats>", *chats, "</chats>"]
+    if chat is not None:
+        lines += ["<chat>", f"질문: {chat[0]}", f"답: {chat[1]}", "</chat>"]
+    if request:
+        lines += ["<request>", request, "</request>"]
+    return "\n".join(lines)
+
+
 def propose(db: Session, ctx: ProjectContext, user: User, *, request: str | None = None, message_id: int | None = None,
             force: bool = False) -> dict:
     """[계획 수정] 버튼. request(요청 글)는 없어도 됨 (11/21 동민: 버튼만 누르면 기억·대화를 보고 알아서)."""
@@ -248,28 +274,12 @@ def propose(db: Session, ctx: ProjectContext, user: User, *, request: str | None
     names = _names(db, ctx.team.id)
     phases, tasks, owners = _current(db, ctx.team.id)
     users = {u.id: u.name for u in db.scalars(select(User).where(User.id.in_({u for v in owners.values() for u in v})))}
-    lines = [f"오늘: {_fmt(today)}", "<plan>", f"프로젝트: {ctx.team.name}"]
-    for p in phases:
-        lines.append(f"[P{p.id}] 단계 '{p.title}' · {p.start_date.isoformat()} ~ {p.end_date.isoformat()}"
-                     + (f" · {p.description}" if p.description else ""))
-    for t in tasks:
-        who = ", ".join(users.get(u, "팀원") for u in owners.get(t.id, [])) or "담당 없음"
-        crit = " / ".join(str(x) for x in (t.completion_criteria or []))
-        lines.append(f"[T{t.id}] 작업 '{t.title}' · 담당 {who} · {STATUS_KO.get(t.status, t.status)} · "
-                     f"{t.start_date.isoformat()} ~ {kst_date(t.due_at).isoformat()}"
-                     + (f" · 단계 P{t.phase_id}" if t.phase_id else "") + (f" · 조건: {crit}" if crit else ""))
-    lines.append("</plan>")
-    memo = memory_for_prompt(db, ctx.team.id)
-    if memo:
-        lines += ["<memory>", memo, "</memory>"]
-    chats = _recent_chats(db, ctx.team.id)
-    if chats:
-        lines += ["<chats>", *chats, "</chats>"]
-    if chat is not None:
-        lines += ["<chat>", f"질문: {chat.question}", f"답: {(chat.answer or {}).get('answer', '')}", "</chat>"]
-    if request:
-        lines += ["<request>", request, "</request>"]
-    prompt = _scrub("\n".join(lines), names)
+    who = {t.id: [users.get(u, "팀원") for u in owners.get(t.id, [])] for t in tasks}
+    chat_qa = (chat.question, (chat.answer or {}).get("answer", "")) if chat is not None else None
+    text = compose_revise_prompt(today=today, team_name=ctx.team.name, phases=phases, tasks=tasks, who=who,
+                                 memo=memory_for_prompt(db, ctx.team.id), chats=_recent_chats(db, ctx.team.id),
+                                 chat=chat_qa, request=request)
+    prompt = _scrub(text, names)
 
     log = AssistantMessage(team_id=ctx.team.id, user_id=user.id, kind="CRITERIA",
                            question=f"[계획 수정] {request[:200] or '기억과 계획 맞춰 보기'}", status="DONE")
