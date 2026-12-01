@@ -13,7 +13,7 @@ AI가 낸 그대로(raw)를 채점해요. 서비스는 shape_split으로 날짜�
 - 있으면 좋은 작업 (가산점): bonus가 들어간 비율. 통과에는 안 셈 (예: 발표 준비의 리허설은 팀이 정할 일)
 - 날짜 지킴: 작업마다 시작·마감이 단계 기간(오늘 이후) 안이고 1~7일 크기인 비율
 - 완료 조건 규칙: 작업마다 조건이 2~3개이고 줄마다 규칙(criteria 평가와 같음)을 지킨 비율
-- 개수 2~6 아님 / 담당자를 정함 / 이미 있는 작업과 겹침: 사례 수 (0이어야 함)
+- 개수 2~6 아님 / 담당자를 정함 / 이미 있는 작업과 겹침(제목에 must_not 낱말): 사례 수 (0이어야 함)
 """
 
 import argparse
@@ -55,7 +55,9 @@ def score(case: dict, data: dict, today: date) -> dict:
     hits = sum(any(all(_has(x, w) for w in m) for x in texts) for m in musts)
     bonus = case.get("bonus", [])
     bonus_hits = sum(any(all(_has(x, w) for w in m) for x in texts) for m in bonus)
-    overlap = [m for m in case.get("must_not", []) if any(all(_has(x, w) for w in m) for x in texts)]
+    # 겹침은 제목만 봄 (12/2: 설명에 "당근마켓은 빼고", "대본을 보며 리허설"처럼 쓴 것도 겹침으로 셌음)
+    titles = [str(t.get("title", "")) for t in tasks]
+    overlap = [m for m in case.get("must_not", []) if any(all(_has(x, w) for w in m) for x in titles)]
     assigned = [x for x in texts if MEMBER.search(x)]
     count_ok = 2 <= len(tasks) <= 6
     if not count_ok:
@@ -73,7 +75,7 @@ def score(case: dict, data: dict, today: date) -> dict:
     return {"n": len(tasks), "must": len(musts), "hits": hits, "bonus": len(bonus), "bonus_hits": bonus_hits, "date_ok": len(tasks) - len(date_bad),
             "crit_ok": len(tasks) - len(crit_bad), "count_ok": count_ok, "assigned": bool(assigned),
             "overlap": bool(overlap), "problems": problems, "ok": not problems,
-            "got": [t.get("title") for t in tasks]}
+            "got": [t.get("title") for t in tasks], "desc": [t.get("description") for t in tasks]}
 
 
 def summarize(rows: list[dict]) -> dict:
@@ -180,7 +182,8 @@ def main(argv=None) -> int:
         record("SPLIT", headline=f"통과 {_pct(s['통과한 사례'])} · 꼭 있어야 할 작업 {_pct(s['꼭 있어야 할 작업'])} · 날짜 "
                                  f"{_pct(s['날짜 지킴'])} · 조건 규칙 {_pct(s['완료 조건 규칙'])}",
                metrics=s, cases=len(cases), model=getattr(base, "model", "?"),
-               prompt_version=plan_ai.SPLIT_PROMPT_VERSION, meter=client, note=f"실패 {s['실패']}, 정답 draft (팀원 확인 전)")
+               prompt_version=plan_ai.SPLIT_PROMPT_VERSION, meter=client, note=f"실패 {s['실패']}, 정답 draft (팀원 확인 전)",
+               scorer="2")
     return 0
 
 

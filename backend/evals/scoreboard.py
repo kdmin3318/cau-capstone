@@ -120,13 +120,13 @@ class Meter:
 
 
 def record(key: str, *, headline: str, metrics: dict, cases: int, model: str, prompt_version: str,
-           meter: Meter | None = None, note: str = "") -> None:
+           meter: Meter | None = None, note: str = "", scorer: str = "") -> None:
     """평가 한 번의 결과를 scoreboard.jsonl에 한 줄 (가짜 AI로 돌린 건 안 남김)."""
     if "fake" in (model or ""):
         return
     row = {"at": datetime.now().astimezone().isoformat(timespec="minutes"), "key": key, "headline": headline,
            "metrics": metrics, "cases": cases, "model": model, "prompt_version": prompt_version,
-           **(meter.summary() if meter else {}), "note": note}
+           **(meter.summary() if meter else {}), "note": note, **({"scorer": scorer} if scorer else {})}
     with LOG.open("a", encoding="utf-8") as f:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
     print(f"성적표에 기록: evals/scoreboard.jsonl ({key}) → python -m evals.scoreboard 로 표 보기")
@@ -206,8 +206,9 @@ def stability(rows: list[dict], latest: dict) -> dict | None:
 
     조건이 하나라도 바뀌면(프롬프트 수정, 문제 추가) 처음부터 다시 셈: 다른 시험의 점수를 섞으면 안 되니까.
     """
-    same = [s for r in rows if (r["key"], r["prompt_version"], r["model"], r["cases"])
-            == (latest["key"], latest["prompt_version"], latest["model"], latest["cases"])
+    # scorer: 채점 방식을 고치면 바뀜 (12/2 작업 쪼개기 '겹침'을 제목만으로) → 예전 점수와 안 섞음
+    same = [s for r in rows if (r["key"], r["prompt_version"], r["model"], r["cases"], r.get("scorer", ""))
+            == (latest["key"], latest["prompt_version"], latest["model"], latest["cases"], latest.get("scorer", ""))
             and (s := _score(r)) is not None][-WINDOW:]
     if not same:
         return None

@@ -84,3 +84,9 @@ def test_pass_rate_allows_one_case_difference():
     assert scoreboard.stability(rows, rows[-1])["verdict"] == "안정"
     rows.append({**rows[0], "metrics": {"통과한 사례": 12 / 16}})
     assert scoreboard.stability(rows, rows[-1])["verdict"] == "흔들림"
+
+
+def test_stability_does_not_mix_scorers():
+    rows = [{"key": "SPLIT", "prompt_version": "v", "model": "m", "cases": 20, "metrics": {"통과한 사례": 0.7}}] * 3
+    new = {**rows[0], "metrics": {"통과한 사례": 0.9}, "scorer": "2"}
+    assert scoreboard.stability(rows + [new], new)["runs"] == 1
