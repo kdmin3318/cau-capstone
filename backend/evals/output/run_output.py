@@ -30,7 +30,8 @@ HERE = Path(__file__).resolve().parent
 
 
 def _sentences(text: str) -> int:
-    parts = [p for p in re.split(r"(?<=[.!?。])\s+|(?<=다)\s+(?=\S)|(?<=요)\s+(?=\S)", text.strip()) if p.strip()]
+    # 12/2: 예전엔 '다'·'요' 뒤 띄어쓰기마다 잘라서 '주요 기능'·'필요 경비'·'기존보다'도 문장 끝으로 셈 → 마침표와 줄 끝만
+    parts = [p for p in re.split(r"(?<=[.!?。])\s+|(?<=[다요])\s*\n+", text.strip()) if p.strip()]
     return len(parts)
 
 

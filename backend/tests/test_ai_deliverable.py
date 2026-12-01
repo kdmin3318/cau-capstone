@@ -311,3 +311,12 @@ def test_shape_fixes_paragraphs_and_long_summary():
     out = _shape("REPORT", data, set(), [])
     assert out["summary"] == "하나예요. 둘이에요. 셋이에요."
     assert out["sections"][0]["body"] == "첫 문단이에요.\n\n둘째 문단이에요.\n\n셋째예요."
+
+
+def test_shape_reads_paragraph_list():
+    """v3: 절 본문을 문단 목록으로 받아 빈 줄로 이어 붙임."""
+    from app.services.ai_deliverable import _shape
+
+    data = {"title": "t", "summary": "요약이에요.",
+            "sections": [{"heading": "h", "paragraphs": ["첫 문단이에요.", " ", "둘째 문단이에요."], "sources": []}]}
+    assert _shape("REPORT", data, set(), [])["sections"][0]["body"] == "첫 문단이에요.\n\n둘째 문단이에요."
