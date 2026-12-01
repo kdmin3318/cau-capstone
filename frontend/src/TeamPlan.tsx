@@ -80,6 +80,7 @@ function TeamPlan({ initialTaskId, onOpenTask, onBack, projectId, projectName, p
   const [addOpen, setAddOpen] = useState(false)
   const [prefillDue, setPrefillDue] = useState("")
   const [prefillStart,setPrefillStart]=useState("")
+  useEffect(()=>{const add=(e:Event)=>{const detail=(e as CustomEvent).detail;if(detail?.projectId!==projectId)return;setPrefillStart(detail.start);setPrefillDue(detail.due);setAddOpen(true)};window.addEventListener("phase-task-add",add);return()=>window.removeEventListener("phase-task-add",add)},[projectId])
   const [selection,setSelection]=useState<string[]>([])
   const drag=useRef<{start:string;end:string;pointer:number}|null>(null)
   function dateAt(e:PointerEvent<HTMLDivElement>){

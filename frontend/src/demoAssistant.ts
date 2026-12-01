@@ -69,6 +69,21 @@ function state(id: string) {
       value.revisions[0].created_at=earlier
       value.revisions.push({version:2,source:"AI",summary:"발표 피드백 4개와 결정 사항, 일정·역할을 정리했어요. (데모 예시)",record_ids:[recordId],records:[source],created_at:now,body:text})
     }
+    if(id==="demo"||id==="demo-empty"){
+      const previous=value.memory.body
+      const third=previous.replace("다음 팀 회의에서 발표 리허설 진행","발표 전날 오후 7시에 온라인 리허설 진행").replace("## 정한 것\n","## 정한 것\n- 발표는 시연 5분과 질의응답 3분으로 진행하기\n")
+      const fourth=third.replace("## 피드백\n","## 피드백\n- 시연 시작 전에 테스트 계정과 예시 자료 확인하기\n").replace("## 역할\n","## 역할\n- 박지훈: 시연 환경 점검과 질의응답 준비\n")
+      value.revisions[0].created_at=new Date(Date.now()-3*86400000).toISOString()
+      value.revisions[1].created_at=new Date(Date.now()-2*86400000).toISOString()
+      for(const [index,content] of [third,fourth].entries()){
+        const version=index+3,recordId=value.nextRecord++,at=new Date(Date.now()-(1-index)*86400000).toISOString()
+        const source={id:recordId,title:index===0?"발표 일정 확정 (데모)":"리허설 점검 회의 (데모)",kind:"MEETING",deleted:false}
+        value.records.push({id:recordId,kind:"MEETING",title:source.title,source:"팀 회의 (데모)",occurred_on:at.slice(0,10),body:content,preview:index===0?"발표 시간과 온라인 리허설 일정을 정했어요.":"시연 준비 사항과 담당 역할을 추가했어요.",version:1,created_by:{name:"김민준"},can_delete:true,tasks:[]})
+        value.revisions.push({version,source:"AI",summary:index===0?"발표 시간과 리허설 일정을 반영했어요. (데모 예시)":"시연 전 점검 사항과 박지훈의 역할을 추가했어요. (데모 예시)",record_ids:[recordId],records:[source],created_at:at,body:content})
+        let section=""
+        value.memory={...value.memory,body:content,version,updated_at:at,lines:content.split("\n").flatMap((line,index)=>{if(line.startsWith("## ")){section=line.slice(3);return []}return line.trim()?[{index,text:line.replace(/^- /,""),section,kind:"RECORD" as const,records:[source],chat_message_ids:[],author:null,needs_check:false}]:[]})}
+      }
+    }
     states.set(id, value)
   }
 
