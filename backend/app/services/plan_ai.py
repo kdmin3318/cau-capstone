@@ -37,6 +37,7 @@ MAX_APPLY_TASKS = 40
 PHASE_TITLE_MAX = 40
 PHASE_DESC_MAX = 200
 SPLIT_MAX = 8
+TASK_MAX_DAYS = 7  # 작업 하나는 시작일·마감일 포함 7일 이하 (프롬프트 "1~7일"과 같음)
 TASK_TITLE_MAX = 100
 TASK_DESC_MAX = 300
 FAR_LIMIT = timedelta(days=365)
@@ -47,21 +48,24 @@ STYLE_TEXT = {
 }
 
 # 시스템 프롬프트를 고치면 올리기: AI 호출 기록(ai_calls)에서 버전끼리 속도·실패·비용을 비교함
-PROMPT_VERSION = "v3"  # v2: 단계 설명(description) · v3: 완료 조건 규칙 하나로 (criteria_rules, 11/21)
-SPLIT_PROMPT_VERSION = "v2"  # v2: 완료 조건 규칙 하나로 (11/21) · 작업 쪼개기 (ai_calls feature=SPLIT, 11/20 동민: 첫 계획과 따로 보기)
+PROMPT_VERSION = "v4"  # v2: 단계 설명(description) · v3: 완료 조건 규칙 하나로 (criteria_rules, 11/21) · v4: 7일을 날짜로 세는 법·작업은 단계 안·짧은 프로젝트는 단계 2~3개 (11/29 평가)
+SPLIT_PROMPT_VERSION = "v3"  # v2: 완료 조건 규칙 하나로 (11/21) · v3: 7일을 날짜로 세는 법 (11/29 평가 P04) · 작업 쪼개기 (ai_calls feature=SPLIT, 11/20 동민: 첫 계획과 따로 보기)
 
 SYSTEM_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 팀이 적은 소개·결과물·최종 마감을 보고 첫 계획 초안을 만든다.
 초안은 팀원이 보고 고친 뒤 작업으로 넣는다. 담당자는 사람이 정하므로 정하지 않는다.
 
 만드는 것
-- phases: 오늘부터 최종 마감까지를 나눈 큰 단계 3~5개. 단계마다 title(짧은 이름), description(이 단계에서 하는 일 한 문장), start_date, end_date.
+- phases: 오늘부터 최종 마감까지를 나눈 큰 단계 3~5개 (남은 날이 10일 이하면 2~3개). 단계마다 title(짧은 이름), description(이 단계에서 하는 일 한 문장), start_date, end_date.
   단계는 겹치지 않게 차례로 이어지고, 마지막 단계는 최종 마감에 끝난다.
 - tasks: 구체적인 작업. 몇 개를, 어느 단계까지 만들지는 <project>의 '계획 방식'을 따른다.
   작업마다 title, description(한 문장), start_date, due_date, criteria(완료 조건 2~3개), phase(속한 단계의 title 그대로).
 - 내야 하는 결과물마다 그것을 만드는 작업과 마지막 점검이 어딘가에 들어가야 한다.
 
 좋은 작업
-- 한 사람이 1~7일 안에 끝낼 수 있는 크기. 제목은 '무엇을 만드는지'가 보이게 (예: "경쟁 서비스 3곳 조사", "화면 설계서 초안").
+- 한 사람이 1~7일 안에 끝낼 수 있는 크기. 기간은 시작일과 마감일을 모두 세어 7일 이하
+  (예: 11/17~11/23은 7일이라 괜찮고, 11/17~11/24는 8일이라 안 된다).
+- 작업의 시작일과 마감일은 속한 단계(phase)의 기간 안에 둔다.
+- 제목은 '무엇을 만드는지'가 보이게 (예: "경쟁 서비스 3곳 조사", "화면 설계서 초안").
 - 여러 명이 각자 해 오는 일이면 "각자"를 제목에 넣는다 (예: "아이디어 각자 3개 써 오기").
 - 팀원 수를 보고 같은 때에 할 일이 팀원 수보다 너무 적지 않게 한다.
 - 이미 있는 작업(<existing>)과 같은 일은 다시 만들지 않는다.
@@ -148,18 +152,14 @@ def _existing(db: Session, team_id: int) -> list[Task]:
     ))
 
 
-def build_prompt(db: Session, ctx: ProjectContext, *, final_due: date, style: str, outputs: list[str],
-                 team_size: int | None, goal: str | None, way: str | None, note: str | None,
-                 today: date, names: list[tuple[str, str]]) -> str:
-    team = ctx.team
-    if team_size is None:  # 만든 직후엔 1명뿐이라 화면에서 물어본 값을 먼저 씀
-        team_size = db.scalar(
-            select(func.count()).select_from(TeamMember).where(TeamMember.team_id == team.id, TeamMember.left_at.is_(None))
-        ) or 1
+def compose_plan_prompt(*, today: date, final_due: date, team_name: str, team_description: str | None, style: str,
+                        outputs: list[str], team_size: int, goal: str | None, way: str | None, note: str | None,
+                        existing: list[tuple[str, date]]) -> str:
+    """첫 계획에 보낼 글 (이름 가리기 전). 평가(evals/plan)도 이 함수를 그대로 씀. existing: (제목, 마감일)."""
     lines = [f"오늘: {_fmt(today)}", f"최종 마감: {_fmt(final_due)}", f"남은 날: {(final_due - today).days}일",
-             "<project>", f"프로젝트: {team.name}"]
-    if team.description:
-        lines.append(f"프로젝트 소개: {team.description}")
+             "<project>", f"프로젝트: {team_name}"]
+    if team_description:
+        lines.append(f"프로젝트 소개: {team_description}")
     if goal:
         lines.append(f"만들 것(목표): {goal}")
     if outputs:
@@ -171,12 +171,25 @@ def build_prompt(db: Session, ctx: ProjectContext, *, final_due: date, style: st
     if note:
         lines.append(f"참고 메모: {note}")
     lines.append("</project>")
-    existing = _existing(db, team.id)
     if existing:
         lines.append("<existing>")
-        lines += [f"- {t.title} (마감 {kst_date(t.due_at).month}/{kst_date(t.due_at).day})" for t in existing]
+        lines += [f"- {t} (마감 {d.month}/{d.day})" for t, d in existing]
         lines.append("</existing>")
-    return _scrub("\n".join(lines), names)
+    return "\n".join(lines)
+
+
+def build_prompt(db: Session, ctx: ProjectContext, *, final_due: date, style: str, outputs: list[str],
+                 team_size: int | None, goal: str | None, way: str | None, note: str | None,
+                 today: date, names: list[tuple[str, str]]) -> str:
+    team = ctx.team
+    if team_size is None:  # 만든 직후엔 1명뿐이라 화면에서 물어본 값을 먼저 씀
+        team_size = db.scalar(
+            select(func.count()).select_from(TeamMember).where(TeamMember.team_id == team.id, TeamMember.left_at.is_(None))
+        ) or 1
+    existing = [(t.title, kst_date(t.due_at)) for t in _existing(db, team.id)]
+    return _scrub(compose_plan_prompt(today=today, final_due=final_due, team_name=team.name,
+                                      team_description=team.description, style=style, outputs=outputs,
+                                      team_size=team_size, goal=goal, way=way, note=note, existing=existing), names)
 
 
 # ---------- 결과 다듬기 (서버가 직접) ----------
@@ -249,8 +262,11 @@ def interpret(data: dict, *, today: date, final_due: date, existing_titles: list
         due = min(max(due or start, start), final_due)
         seen.add(_key(title))
         phase = by_title.get(_key(_clean(t.get("phase"), PHASE_TITLE_MAX)))
-        if phase is None:
-            phase = _phase_for(phases, start)
+        if phase is None or not phase["start_date"] <= start <= phase["end_date"]:
+            phase = _phase_for(phases, start)  # 이름은 맞아도 시작일이 다른 단계면 시작일 쪽 단계로
+        # 11/29 평가: AI가 날짜 계산을 자주 틀림(8일짜리, 단계 끝을 넘김) → 코드로 맞춤
+        start = min(max(start, phase["start_date"]), phase["end_date"])
+        due = min(max(due, start), phase["end_date"], start + timedelta(days=TASK_MAX_DAYS - 1))
         tasks.append((phase, {
             "title": title,
             "description": _clean(t.get("description"), TASK_DESC_MAX),
@@ -411,6 +427,7 @@ SPLIT_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 큰 �
 - tasks: 2~6개. 작업마다 title, description(한 문장), start_date, due_date, criteria(완료 조건 2~3개).
 - 작업끼리 서로 기다리지 않고 따로 할 수 있게 나눈다. 앞 작업 결과가 꼭 필요하면 날짜를 뒤로 둔다.
 - 날짜는 단계 기간(<phase>의 시작~끝) 안. 한 사람이 1~7일 안에 끝낼 크기.
+  기간은 시작일과 마감일을 모두 세어 7일 이하 (11/17~11/23은 7일, 11/17~11/24는 8일이라 안 됨).
 - 이미 이 단계에 있는 작업(<existing>)과 같은 일은 만들지 않는다.
 
 """ + CRITERIA_RULES + """

@@ -265,3 +265,21 @@ def test_apply_keeps_unassigned_tasks_unassigned(client, project, people):
     client.patch(f"/api/projects/{project['id']}/tasks/{tasks['미정 작업']['id']}", json={"assignee_ids": [s.id]},
                  headers=lead.headers)
     assert client.get(f"/api/projects/{project['id']}/attention", headers=lead.headers).json() == []
+
+
+def test_interpret_fixes_task_dates_into_phase_and_seven_days():
+    """11/29 평가: AI가 8일짜리 작업, 단계 끝을 넘는 작업을 자주 냄 → 서버가 맞춤."""
+    from datetime import date
+
+    from app.services.plan_ai import interpret
+
+    data = {"phases": [{"title": "조사", "start_date": "2026-11-17", "end_date": "2026-11-23"},
+                       {"title": "작성", "start_date": "2026-11-24", "end_date": "2026-12-05"}],
+            "tasks": [{"title": "8일짜리", "start_date": "2026-11-24", "due_date": "2026-12-01", "phase": "작성"},
+                      {"title": "단계 넘김", "start_date": "2026-11-20", "due_date": "2026-11-26", "phase": "조사"},
+                      {"title": "이름만 다른 단계", "start_date": "2026-11-25", "due_date": "2026-11-27", "phase": "조사"}]}
+    out = interpret(data, today=date(2026, 11, 17), final_due=date(2026, 12, 5), existing_titles=[], style="full")
+    got = {t["title"]: (p["title"], t["start_date"], t["due_date"]) for p in out["phases"] for t in p["tasks"]}
+    assert got["8일짜리"] == ("작성", date(2026, 11, 24), date(2026, 11, 30))
+    assert got["단계 넘김"] == ("조사", date(2026, 11, 20), date(2026, 11, 23))
+    assert got["이름만 다른 단계"] == ("작성", date(2026, 11, 25), date(2026, 11, 27))

@@ -26,7 +26,7 @@ def test_meter_records_time_and_tokens_and_scoreboard_table(tmp_path, monkeypatc
     md = scoreboard.table()
     row = next(x for x in md.splitlines() if x.startswith("| AI 팀원 기억 반영"))
     assert "반영 100%" in row and "$0.00020/회" in row and "| 22 |" in row
-    assert "| 첫 계획 초안 | 평가셋 없음 |" in md  # 평가셋 없는 기능도 줄은 있음
+    assert "| 계획 수정 | 평가셋 없음 |" in md  # 평가셋 없는 기능도 줄은 있음
     assert len((tmp_path / "s.jsonl").read_text(encoding="utf-8").splitlines()) == 1  # 가짜 AI는 안 남김
 
 

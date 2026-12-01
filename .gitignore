@@ -49,3 +49,4 @@ backend/evals/qa/.cache/
 backend/evals/memory/results/
 backend/evals/criteria/results/
 backend/evals/split/results/
+backend/evals/plan/results/
