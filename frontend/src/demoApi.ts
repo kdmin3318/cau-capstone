@@ -10,14 +10,20 @@ const projects = [
 ]
 const monday=getWeek(dateKey(new Date()))[0]
 const day=(offset:number)=>{const value=new Date(monday);value.setDate(value.getDate()+offset);return dateKey(value)}
+// Relative to today so the schedule examples remain useful on any test date.
+const relativeDay=(offset:number)=>{const value=new Date();value.setDate(value.getDate()+offset);return dateKey(value)}
 type DemoTask = {ai_assignment?:{formats:string[];instructions:string}|null;id:string;title:string;start_date:string;due_at:string;status:string;assignees:typeof people;created_by:string;completion_criteria:string[];deliverable_type?:string}
 const tasks:Record<string,DemoTask[]> = {demo:[
  {id:"1",title:"프로젝트 목표 정리",start_date:day(0),due_at:day(2),status:"SUBMITTED",assignees:[people[0]],created_by:demoEmail,completion_criteria:["목표 3개 정리","역할 분담 확인"]},
  {id:"2",title:"메인화면 UI 검토",start_date:day(1),due_at:day(4),status:"DRAFTING",assignees:[people[0],people[1]],created_by:demoEmail,completion_criteria:["화면 흐름 확인","모바일 화면 검토"]},
  {id:"3",title:"API 연결 검토",start_date:day(4),due_at:day(9),status:"NOT_STARTED",assignees:[people[2],people[3]],created_by:demoEmail,completion_criteria:["요청 형식 확인","꼼꼼하게 오류 처리 확인하기"]},
  {id:"4",title:"팀원 피드백 반영",start_date:day(2),due_at:day(5),status:"MISSED",assignees:[people[1]],created_by:demoEmail,completion_criteria:["피드백 정리","수정 사항 확인"]},
+ {id:"5",title:"모바일 화면 검토 · 일부 미충족 예시",start_date:relativeDay(-5),due_at:relativeDay(2),status:"SUBMITTED_PARTIAL",assignees:[people[0]],created_by:demoEmail,completion_criteria:["주요 화면 흐름 정리","모바일 화면 검토 결과 첨부"]},
+ {id:"6",title:"중간 점검 시점 지난 작업",start_date:relativeDay(-6),due_at:relativeDay(2),status:"NOT_STARTED",assignees:[people[0]],created_by:demoEmail,completion_criteria:["검토 결과 정리"]},
+ {id:"7",title:"마감 기한 지난 작업",start_date:relativeDay(-10),due_at:relativeDay(-3),status:"MISSED",assignees:[people[0]],created_by:demoEmail,completion_criteria:["최종 결과물 제출"]},
  ],"demo-empty":[{id:"90",title:"탈퇴 계정 표시 확인",start_date:day(0),due_at:day(2),status:"SUBMITTED",assignees:[people[0],{...people[1],id:"90",withdrawn:true}],created_by:demoEmail,completion_criteria:["예전 계정에만 (탈퇴) 표시","현재 계정과 댓글 작성자 구분"]}]}
 const pages: Record<string,{content:string;version:number;last_saved_at:string|null;last_edited_by?:{name:string;withdrawn?:boolean}}> = {"demo-empty/90":{content:"# 탈퇴 계정 표시 테스트\n\n같은 이름인 이서연의 예전 계정과 현재 계정을 비교해 보세요.\n\n- 예전 계정: 이서연 (탈퇴), 사용자 ID 90\n- 현재 계정: 이서연, 사용자 ID 2\n\n아래 댓글과 최근 활동, 관련 기록에서 표시를 확인할 수 있어요.",version:2,last_saved_at:new Date().toISOString(),last_edited_by:{name:"이서연",withdrawn:true}}}
+pages["demo/5"]={content:"# 모바일 화면 검토\n\n주요 화면 흐름을 정리했어요.\n\n- 팀 홈 → 작업 목록 → 작업 상세\n- 모바일 검토 결과는 아직 첨부하지 않았어요.\n\n데모용 일부 미충족 예시예요.",version:1,last_saved_at:new Date().toISOString()}
 const links: Record<string,{id:string;url:string;title:string}[]> = {}
 type DemoComment = { id: string; author: {user_id:number;name:string;withdrawn?:boolean}; body:string|null; deleted:boolean;created_at:string;edited_at:string|null;can_edit:boolean;can_delete:boolean }
 const comments:Record<string,DemoComment[]> = {"demo/2":[
@@ -137,7 +143,7 @@ export async function demoRequest(path:string, init:RequestInit={}):Promise<unkn
   const project=projects.find(p=>p.id===id)
   if(!project||!tasks[id])throw new Error("프로젝트를 찾을 수 없어요.")
   const permissions=(task:DemoTask)=>({can_edit:project.my_role==="LEADER"||task.created_by===demoEmail||task.assignees.some(p=>p.email===demoEmail),can_edit_body:task.assignees.some(p=>p.email===demoEmail),can_submit:task.assignees.some(p=>p.email===demoEmail),can_edit_due:project.my_role==="LEADER",can_delete:project.my_role==="LEADER"||task.created_by===demoEmail})
-  const response=(task:DemoTask)=>({...structuredClone(task),files:[...uploads.values()].filter(f=>f.download_path.startsWith("/projects/"+id+"/tasks/"+task.id+"/files/")),comment_count:(comments[`${id}/${task.id}`]||[]).filter(c=>!c.deleted).length,deliverable_type:task.deliverable_type||"TEXT",ai:{available:false,reason:"AI_OFF",message:"이 로컬 데모에는 AI 서버가 연결되지 않았어요.",used_today:0,daily_limit:10},ai_check:null,permissions:permissions(task),page:pages[`${id}/${task.id}`]||{content:"",version:0,last_saved_at:null},links:links[`${id}/${task.id}`]||[]})
+  const response=(task:DemoTask)=>({...structuredClone(task),files:[...uploads.values()].filter(f=>f.download_path.startsWith("/projects/"+id+"/tasks/"+task.id+"/files/")),comment_count:(comments[`${id}/${task.id}`]||[]).filter(c=>!c.deleted).length,deliverable_type:task.deliverable_type||"TEXT",ai:{available:false,reason:"AI_OFF",message:"이 로컬 데모에는 AI 서버가 연결되지 않았어요.",used_today:0,daily_limit:10},ai_check:id==="demo"&&task.id==="5"&&task.status==="SUBMITTED_PARTIAL"?{status:"DONE",criteria_changed:false,items:[{index:0,criterion:task.completion_criteria[0],verdict:"MET",quote:"팀 홈 → 작업 목록 → 작업 상세",quote_verified:true,feedback:null},{index:1,criterion:task.completion_criteria[1],verdict:"NOT_MET",quote:null,quote_verified:false,feedback:"모바일 화면 검토 결과를 첨부해 주세요. (데모 예시)"}]}:null,permissions:permissions(task),page:pages[`${id}/${task.id}`]||{content:"",version:0,last_saved_at:null},links:links[`${id}/${task.id}`]||[]})
   if(!taskId&&(!init.method||init.method==="GET"))return tasks[id].map(response)
   const existing=tasks[id].find(t=>t.id===taskId)
   if(existing&&(!init.method||init.method==="GET"))return response(existing)
