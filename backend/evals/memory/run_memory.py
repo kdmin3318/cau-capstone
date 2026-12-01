@@ -67,7 +67,7 @@ def _has(text: str, word: str) -> bool:
 
 def _find(lines, words, section=None):
     for sec, text in lines:
-        if all(_has(text, w) for w in words) and (not section or sec == section):
+        if all(_has(text, w) for w in words) and (not section or sec in section.split("|")):
             return text
     return None
 

@@ -13,6 +13,15 @@ import argparse
 import subprocess
 import sys
 import time
+from pathlib import Path
+
+LOG = Path(__file__).resolve().parent / "scoreboard.jsonl"
+STOP_AFTER = 2  # 성적표에 못 남긴 평가가 연달아 이만큼이면 멈춤 (11/28: 하루 한도에 걸려 밤새 429만 남)
+
+
+def _rows() -> int:
+    return len(LOG.read_text(encoding="utf-8").splitlines()) if LOG.exists() else 0
+
 
 EVALS = {
     "judge": ("마감 판정", ["evals.run_eval"]),
@@ -32,7 +41,7 @@ def main(argv=None) -> int:
     if bad:
         p.error(f"모르는 평가: {', '.join(bad)} (judge, memory, qa 중에서)")
 
-    failed = []
+    failed, skipped, streak, stopped = [], [], 0, False
     total = a.times * len(names)
     step = 0
     for t in range(1, a.times + 1):
@@ -40,14 +49,31 @@ def main(argv=None) -> int:
             step += 1
             title, cmd = EVALS[name]
             print(f"\n===== [{step}/{total}] {title} ({t}번째) =====", flush=True)
+            before = _rows()
             code = subprocess.call([sys.executable, "-m", *cmd])
             if code != 0:
                 failed.append(f"{title} {t}번째")
+            # 실패가 많아 성적표에 안 남은 평가 (호출 실패 20% 넘음)
+            if _rows() == before:
+                skipped.append(f"{title} {t}번째")
+                streak += 1
+            else:
+                streak = 0
+            if streak >= STOP_AFTER:
+                stopped = True
+                break
             if step < total and a.pause:
                 time.sleep(a.pause)
+        if stopped:
+            break
 
     print("\n===== 성적표 =====", flush=True)
     subprocess.call([sys.executable, "-m", "evals.scoreboard"])
+    if skipped:
+        print("\n성적표에 못 남긴 평가 (호출 실패가 많음): " + ", ".join(skipped))
+    if stopped:
+        print(f"평가 {STOP_AFTER}개가 연달아 실패해서 멈췄어요. 대부분 HTTP 429면 하루 사용 한도에 걸린 거예요."
+              " 한도는 한국 시간 오후 5시쯤 풀리니 그 뒤에 다시 돌려 주세요.")
     if failed:
         print("\n중간에 멈춘 평가: " + ", ".join(failed) + " (위 에러를 보내 주세요)")
     return 1 if failed else 0

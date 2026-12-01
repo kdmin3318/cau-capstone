@@ -25,7 +25,7 @@ def test_meter_records_time_and_tokens_and_scoreboard_table(tmp_path, monkeypatc
     scoreboard.record("MEMORY", headline="가짜", metrics={}, cases=10, model="fake-keyword-v1", prompt_version="v3")
     md = scoreboard.table()
     row = next(x for x in md.splitlines() if x.startswith("| AI 팀원 기억 반영"))
-    assert "반영 100%" in row and "$0.00020/회" in row and "| 16 |" in row
+    assert "반영 100%" in row and "$0.00020/회" in row and "| 22 |" in row
     assert "| 첫 계획 초안 | 평가셋 없음 |" in md  # 평가셋 없는 기능도 줄은 있음
     assert len((tmp_path / "s.jsonl").read_text(encoding="utf-8").splitlines()) == 1  # 가짜 AI는 안 남김
 
@@ -65,3 +65,13 @@ def test_run_all_rejects_unknown_name():
     from evals import run_all
     with pytest.raises(SystemExit):
         run_all.main(["--only", "nope"])
+
+
+def test_run_all_stops_when_nothing_gets_recorded(tmp_path, monkeypatch):
+    from evals import run_all
+    monkeypatch.setattr(run_all, "LOG", tmp_path / "s.jsonl")
+    calls = []
+    monkeypatch.setattr(run_all.subprocess, "call", lambda cmd: calls.append(cmd) or 0)
+    assert run_all.main(["--times", "3", "--pause", "0"]) == 0
+    # 평가 2개가 연달아 성적표에 안 남으면 멈추고 표만 만듦 (9번 + 표 대신 2번 + 표)
+    assert len(calls) == 3 and calls[-1][-1] == "evals.scoreboard"
