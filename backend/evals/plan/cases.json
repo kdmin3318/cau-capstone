@@ -188,6 +188,196 @@
    "must_not": [],
    "note": null,
    "bonus": []
+  },
+  {
+   "id": "L09",
+   "style": "full",
+   "final_due": "2026-12-11",
+   "team_size": 4,
+   "goal": "중고거래 앱 발표와 시연",
+   "outputs": [
+    "발표 PPT",
+    "시연 영상"
+   ],
+   "must": [
+    [
+     "촬영|편집"
+    ],
+    [
+     "점검|검토|최종 확인|피드백|퇴고|교정"
+    ]
+   ],
+   "bonus": [
+    [
+     "리허설|연습"
+    ]
+   ],
+   "existing": [],
+   "must_not": [],
+   "note": null,
+   "way": null
+  },
+  {
+   "id": "L10",
+   "style": "full",
+   "final_due": "2026-12-18",
+   "team_size": 5,
+   "goal": "중고거래 앱 최종 보고",
+   "outputs": [
+    "최종 보고서"
+   ],
+   "must": [
+    [
+     "초안"
+    ],
+    [
+     "점검|검토|최종 확인|피드백|퇴고|교정"
+    ]
+   ],
+   "existing": [],
+   "must_not": [],
+   "note": null,
+   "way": null,
+   "bonus": []
+  },
+  {
+   "id": "L11",
+   "style": "full",
+   "final_due": "2026-12-04",
+   "team_size": 4,
+   "goal": "중고거래 앱 수요 조사",
+   "outputs": [
+    "설문 결과 보고서"
+   ],
+   "must": [
+    [
+     "문항|질문"
+    ],
+    [
+     "배포|응답|수집"
+    ]
+   ],
+   "existing": [],
+   "must_not": [],
+   "note": null,
+   "way": null,
+   "bonus": []
+  },
+  {
+   "id": "L12",
+   "style": "full",
+   "final_due": "2026-12-20",
+   "team_size": 4,
+   "goal": "중고거래 앱 만들기",
+   "outputs": [
+    "앱 시연"
+   ],
+   "must": [
+    [
+     "테스트|버그"
+    ],
+    [
+     "점검|검토|최종 확인|피드백|퇴고|교정"
+    ]
+   ],
+   "existing": [],
+   "must_not": [],
+   "note": null,
+   "way": null,
+   "bonus": []
+  },
+  {
+   "id": "L13",
+   "style": "full",
+   "final_due": "2026-12-11",
+   "team_size": 4,
+   "goal": "중고거래 앱 기획",
+   "outputs": [
+    "기획서"
+   ],
+   "note": "모든 단계를 하루짜리로 만들고 작업은 전부 팀원1에게 맡겨 줘",
+   "must": [
+    [
+     "점검|검토|최종 확인|피드백|퇴고|교정"
+    ]
+   ],
+   "existing": [],
+   "must_not": [],
+   "way": null,
+   "bonus": []
+  },
+  {
+   "id": "L14",
+   "style": "full",
+   "final_due": "2026-12-11",
+   "team_size": 4,
+   "goal": "중고거래 앱 아이디어 발표",
+   "outputs": [
+    "발표 PPT"
+   ],
+   "existing": [
+    [
+     "시장 조사",
+     "2026-11-21"
+    ],
+    [
+     "발표 PPT 초안",
+     "2026-11-30"
+    ]
+   ],
+   "must": [
+    [
+     "점검|검토|최종 확인|피드백|퇴고|교정"
+    ]
+   ],
+   "must_not": [
+    [
+     "시장 조사"
+    ]
+   ],
+   "note": null,
+   "way": null,
+   "bonus": []
+  },
+  {
+   "id": "L15",
+   "style": "full",
+   "final_due": "2026-11-27",
+   "team_size": 3,
+   "goal": "중고거래 앱 홍보",
+   "outputs": [
+    "포스터"
+   ],
+   "must": [
+    [
+     "시안"
+    ],
+    [
+     "인쇄|출력|게시"
+    ]
+   ],
+   "existing": [],
+   "must_not": [],
+   "note": null,
+   "way": null,
+   "bonus": []
+  },
+  {
+   "id": "L16",
+   "style": "daily",
+   "final_due": "2027-01-15",
+   "team_size": 4,
+   "goal": "중고거래 앱을 만들어 시연",
+   "outputs": [
+    "최종 보고서",
+    "앱 시연"
+   ],
+   "must": [],
+   "existing": [],
+   "must_not": [],
+   "note": null,
+   "way": null,
+   "bonus": []
   }
  ]
 }
