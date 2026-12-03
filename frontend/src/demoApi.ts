@@ -1,3 +1,4 @@
+import type {AiCheck} from "./taskApi"
 import {demoPlan,checkDemoPlan,applyDemoPlan,demoRevisionPlan} from "./demoPlan"
 import { demoAssistant } from "./demoAssistant"
 import { dateKey, getWeek } from "./schedule"
@@ -13,6 +14,8 @@ const day=(offset:number)=>{const value=new Date(monday);value.setDate(value.get
 // Relative to today so the schedule examples remain useful on any test date.
 const relativeDay=(offset:number)=>{const value=new Date();value.setDate(value.getDate()+offset);return dateKey(value)}
 type DemoTask = {ai_assignment?:{formats:string[];instructions:string}|null;id:string;title:string;start_date:string;due_at:string;status:string;assignees:typeof people;created_by:string;completion_criteria:string[];deliverable_type?:string}
+const demoChecks:Record<string,AiCheck>={}
+const demoCheckCounts:Record<string,number>={}
 const tasks:Record<string,DemoTask[]> = {demo:[
  {id:"1",title:"프로젝트 목표 정리",start_date:day(0),due_at:day(2),status:"SUBMITTED",assignees:[people[0]],created_by:demoEmail,completion_criteria:["목표 3개 정리","역할 분담 확인"]},
  {id:"2",title:"메인화면 UI 검토",start_date:day(1),due_at:day(4),status:"DRAFTING",assignees:[people[0],people[1]],created_by:demoEmail,completion_criteria:["화면 흐름 확인","모바일 화면 검토"]},
@@ -40,6 +43,13 @@ const withdrawnActivity=[
  {type:"TASK_EDITED",detail:{field:"TITLE",key:"title",from:"기존 계정 기록",to:"탈퇴 계정 표시 확인"},actor:{name:"김민준",withdrawn:false}},
  {type:"COMMENT_ADDED",detail:{comment_id:"withdrawn-old",preview:"탈퇴 전에 예전 계정으로 남긴 댓글이에요."},actor:{name:"이서연",withdrawn:true}}
 ].map((a,i)=>({...a,at:new Date(Date.now()-i*60000).toISOString(),task:{id:90,title:"탈퇴 계정 표시 확인",deleted:false}}))
+type DemoActivity={type:string;detail:Record<string,unknown>;actor:{name:string};at:string;task:{id:number;title:string;deleted:boolean}}
+const demoTaskActivity:DemoActivity[]=[
+ {type:"TASK_EDITED",detail:{key:"assignees",from:["이서연","최유진"],to:["박지훈","최유진"]}},
+ {type:"TASK_EDITED",detail:{key:"due_date",from:day(7),to:day(9)}},
+ {type:"TASK_EDITED",detail:{key:"completion_criteria",from:["요청 형식 확인"],to:["요청 형식 확인","꼼꼼하게 오류 처리 확인하기"]}},
+ {type:"TASK_CREATED",detail:{}},
+].map((a,i)=>({...a,actor:{name:i===2?"최유진":"김민준"},at:new Date(Date.now()-(i+1)*3600000).toISOString(),task:{id:3,title:"API 연결 검토",deleted:false}}))
 let consentAt: string | null = null
 const demoProfile: Record<string, unknown> = {id:1,email:demoEmail,name:"김민준",email_verified:true,contact_hours:"평일 10:00 - 22:00",bio:"샘플 데이터예요. 실제 서비스에서는 내가 적은 소개가 보여요.",completed_task_count:3}
 let nextFileId=1
@@ -86,7 +96,7 @@ export async function demoRequest(path:string, init:RequestInit={}):Promise<unkn
  if(path==="/users/me")return {...demoProfile,llm_consent_at:consentAt}
  // Team files and activity are not simulated in the demo: show empty lists instead of an error
  if(/^\/projects\/[^/]+\/files$/.test(path))return [...uploads.values()].filter(f=>f.download_path.startsWith(path.slice(0,-5)+"tasks/")&&tasks[path.split("/")[2]]?.some(t=>t.id===f.task.id))
- if(/^\/projects\/[^/]+\/activity(\?.*)?$/.test(path)){const u=new URL(path,location.origin);return u.pathname.includes("/demo-empty/")?structuredClone(withdrawnActivity.filter(a=>(!u.searchParams.get("task_id")||u.searchParams.get("task_id")==="90")&&(!u.searchParams.get("before")||a.at<u.searchParams.get("before")!)).slice(0,Number(u.searchParams.get("limit")||20))):[]}
+ if(/^\/projects\/[^/]+\/activity(\?.*)?$/.test(path)){const u=new URL(path,location.origin);const list=u.pathname.includes("/demo-empty/")?withdrawnActivity:u.pathname.includes("/demo/")?demoTaskActivity:[];return structuredClone(list.filter(a=>(!u.searchParams.get("task_id")||String(a.task.id)===u.searchParams.get("task_id"))&&(!u.searchParams.get("before")||a.at<u.searchParams.get("before")!)).sort((a,b)=>b.at.localeCompare(a.at)).slice(0,Number(u.searchParams.get("limit")||20)))}
  if(path==="/projects/demo-empty/tasks/90/page/revisions/90")return {id:90,version:2,summary:"계정 구분 안내 추가",content:pages["demo-empty/90"].content,previous:"# 탈퇴 계정 표시 테스트\n기존 계정 기록이에요."}
  if(path==="/projects" && (!init.method||init.method==="GET"))return structuredClone(projects)
  if(path==="/projects" && init.method==="POST"){
@@ -137,13 +147,24 @@ export async function demoRequest(path:string, init:RequestInit={}):Promise<unkn
    return demoRequest(`/projects/${projectId}/tasks/${taskId}`)
   }
  }
+ const checkMatch=path.match(/^\/projects\/([^/]+)\/tasks\/([^/]+)\/ai-check$/)
+ if(checkMatch&&init.method==="POST"){
+  const projectId=decodeURIComponent(checkMatch[1]),taskId=decodeURIComponent(checkMatch[2]),key=`${projectId}/${taskId}`
+  const task=tasks[projectId]?.find(t=>t.id===taskId)
+  if(!task)throw new Error("작업을 찾을 수 없어요.")
+  if(!task.completion_criteria.length)throw new Error("완료 조건을 먼저 추가해 주세요.")
+  if((demoCheckCounts[key]??0)>=10)throw new Error("오늘 데모 AI 확인 횟수를 모두 사용했어요.")
+  const check:AiCheck={status:"DONE",criteria_changed:false,items:task.completion_criteria.map((criterion,index)=>({index,criterion,verdict:index%3===0?"MET":index%3===1?"NOT_MET":"UNKNOWN",quote:null,quote_verified:false,feedback:index%3===0?"이 조건을 충족한 예시예요. 실제 AI 분석 결과는 아닙니다. (데모)":index%3===1?"이 조건을 확인할 수 있는 설명이나 자료를 더 추가해 주세요. (데모 예시)":"현재 자료만으로는 확인하기 어려운 조건의 예시예요. (데모)"}))}
+  demoChecks[key]=check;demoCheckCounts[key]=(demoCheckCounts[key]??0)+1
+  return check
+ }
  const match=path.match(/^\/projects\/([^/]+)\/tasks(?:\/([^/]+))?$/)
  if(match){
   const id=decodeURIComponent(match[1]);const taskId=match[2]?decodeURIComponent(match[2]):undefined
   const project=projects.find(p=>p.id===id)
   if(!project||!tasks[id])throw new Error("프로젝트를 찾을 수 없어요.")
   const permissions=(task:DemoTask)=>({can_edit:project.my_role==="LEADER"||task.created_by===demoEmail||task.assignees.some(p=>p.email===demoEmail),can_edit_body:task.assignees.some(p=>p.email===demoEmail),can_submit:task.assignees.some(p=>p.email===demoEmail),can_edit_due:project.my_role==="LEADER",can_delete:project.my_role==="LEADER"||task.created_by===demoEmail})
-  const response=(task:DemoTask)=>({...structuredClone(task),files:[...uploads.values()].filter(f=>f.download_path.startsWith("/projects/"+id+"/tasks/"+task.id+"/files/")),comment_count:(comments[`${id}/${task.id}`]||[]).filter(c=>!c.deleted).length,deliverable_type:task.deliverable_type||"TEXT",ai:{available:false,reason:"AI_OFF",message:"이 로컬 데모에는 AI 서버가 연결되지 않았어요.",used_today:0,daily_limit:10},ai_check:id==="demo"&&task.id==="5"&&task.status==="SUBMITTED_PARTIAL"?{status:"DONE",criteria_changed:false,items:[{index:0,criterion:task.completion_criteria[0],verdict:"MET",quote:"팀 홈 → 작업 목록 → 작업 상세",quote_verified:true,feedback:null},{index:1,criterion:task.completion_criteria[1],verdict:"NOT_MET",quote:null,quote_verified:false,feedback:"모바일 화면 검토 결과를 첨부해 주세요. (데모 예시)"}]}:null,permissions:permissions(task),page:pages[`${id}/${task.id}`]||{content:"",version:0,last_saved_at:null},links:links[`${id}/${task.id}`]||[]})
+  const response=(task:DemoTask)=>({...structuredClone(task),files:[...uploads.values()].filter(f=>f.download_path.startsWith("/projects/"+id+"/tasks/"+task.id+"/files/")),comment_count:(comments[`${id}/${task.id}`]||[]).filter(c=>!c.deleted).length,deliverable_type:task.deliverable_type||"TEXT",ai:{available:task.completion_criteria.length>0&&(demoCheckCounts[`${id}/${task.id}`]??0)<10,reason:null,message:"실제 AI 호출 없이 예시 결과를 보여줍니다.",used_today:demoCheckCounts[`${id}/${task.id}`]??0,daily_limit:10},ai_check:demoChecks[`${id}/${task.id}`]?{...demoChecks[`${id}/${task.id}`],criteria_changed:JSON.stringify(demoChecks[`${id}/${task.id}`].items.map(item=>item.criterion))!==JSON.stringify(task.completion_criteria)}:id==="demo"&&task.id==="5"&&task.status==="SUBMITTED_PARTIAL"?{status:"DONE",criteria_changed:false,items:[{index:0,criterion:task.completion_criteria[0],verdict:"MET",quote:"팀 홈 → 작업 목록 → 작업 상세",quote_verified:true,feedback:null},{index:1,criterion:task.completion_criteria[1],verdict:"NOT_MET",quote:null,quote_verified:false,feedback:"모바일 화면 검토 결과를 첨부해 주세요. (데모 예시)"}]}:null,permissions:permissions(task),page:pages[`${id}/${task.id}`]||{content:"",version:0,last_saved_at:null},links:links[`${id}/${task.id}`]||[]})
   if(!taskId&&(!init.method||init.method==="GET"))return tasks[id].map(response)
   const existing=tasks[id].find(t=>t.id===taskId)
   if(existing&&(!init.method||init.method==="GET"))return response(existing)
@@ -159,11 +180,31 @@ export async function demoRequest(path:string, init:RequestInit={}):Promise<unkn
    const assignees=project.members.filter(p=>body.assignee_ids.map(String).includes(p.id))
    if(assignees.length!==new Set(body.assignee_ids).size)throw new Error("프로젝트 멤버만 담당자로 선택할 수 있어요.")
    if(body.start_date>due)throw new Error("시작일은 마감일보다 늦을 수 없어요.")
-   if(existing){Object.assign(existing,{...(body.ai_assignment!==undefined?{ai_assignment:body.ai_assignment}:{}),title:body.title,start_date:body.start_date,due_at:due,assignees,deliverable_type:body.deliverable_type,completion_criteria:body.completion_criteria});return response(existing)}
+   if(existing){if(id==="demo"&&JSON.stringify(existing.assignees.map(p=>p.id))!==JSON.stringify(assignees.map(p=>p.id)))demoTaskActivity.unshift({type:"TASK_EDITED",detail:{key:"assignees",from:existing.assignees.map(p=>p.name),to:assignees.map(p=>p.name)},actor:{name:"김민준"},at:new Date().toISOString(),task:{id:Number(existing.id),title:existing.title,deleted:false}});Object.assign(existing,{...(body.ai_assignment!==undefined?{ai_assignment:body.ai_assignment}:{}),title:body.title,start_date:body.start_date,due_at:due,assignees,deliverable_type:body.deliverable_type,completion_criteria:body.completion_criteria});return response(existing)}
    const task:DemoTask={ai_assignment:body.ai_assignment,id:crypto.randomUUID(),title:body.title,start_date:body.start_date,due_at:due,status:"NOT_STARTED",assignees,created_by:demoEmail,completion_criteria:body.completion_criteria,deliverable_type:body.deliverable_type}
    tasks[id].push(task);return response(task)
   }
  }
 
  throw new Error("테스트 모드에서 제공하지 않는 요청이에요.")
+}
+
+// Multiple pending reassignments and notification history for the demo project.
+export const demoAttention: import("./api").AttentionItem[] = [
+ [2,"메인화면 UI 검토","2","이서연","HELP_REQUESTED","화면 검토를 도와줄 팀원이 필요해요."],
+ [3,"API 연결 검토","3","박지훈","NO_RESPONSE",null],
+ [4,"팀원 피드백 반영","2","이서연","HELP_REQUESTED","피드백 정리를 나눠 맡고 싶어요."],
+ [7,"마감 기한 지난 작업","1","김민준","NO_RESPONSE",null],
+].map(([id,title,userId,userName,kind,note],i)=>({key:`demo-attention-${i}`,kind:String(kind),taskId:Number(id),taskTitle:String(title),userId:String(userId),userName:String(userName),since:new Date(Date.now()-(25+i)*3600000).toISOString(),flagId:null,requestedDueDate:null,note:note as string|null}))
+export const demoNotifications: import("./api").NotificationItem[] = [2,3,4,6,7,1].map((id,i)=>({id:900+i,type:"ASSIGNED",message:`[데모] ${tasks.demo.find(t=>t.id===String(id))!.title} 작업이 재배정되어 담당 작업에 추가됐어요.`,projectName:"캡스톤 협업 프로젝트",projectId:"demo",taskIds:[id],taskTitle:tasks.demo.find(t=>t.id===String(id))!.title,canRespond:false,options:[],response:null,read:i>=4,createdAt:new Date(Date.now()-i*1800000).toISOString(),linkPath:`/projects/demo/tasks/${id}`}))
+export function dismissDemoAttention(projectId:string,key:string){if(projectId!=="demo")return;const index=demoAttention.findIndex(a=>a.key===key);if(index>=0)demoAttention.splice(index,1)}
+export function reassignDemoTask(projectId:string,taskId:number,fromUserId:string,toUserId:string){
+ const task=tasks[projectId]?.find(t=>t.id===String(taskId)),person=people.find(p=>p.id===toUserId)
+ if(!task||!person)throw new Error("작업이나 팀원을 찾지 못했어요.")
+ const previousAssignees=task.assignees.map(p=>p.name)
+ task.assignees=task.assignees.filter(p=>p.id!==fromUserId&&p.id!==toUserId).concat(person)
+ if(projectId==="demo")demoTaskActivity.unshift({type:"TASK_EDITED",detail:{key:"assignees",from:previousAssignees,to:task.assignees.map(p=>p.name)},actor:{name:"김민준"},at:new Date().toISOString(),task:{id:taskId,title:task.title,deleted:false}})
+ for(let i=demoAttention.length-1;i>=0;i--)if(demoAttention[i].taskId===taskId&&demoAttention[i].userId===fromUserId)demoAttention.splice(i,1)
+ if(toUserId==="1")demoNotifications.unshift({id:Date.now(),type:"ASSIGNED",message:`${task.title} 작업이 나에게 재배정됐어요.`,projectName:"캡스톤 협업 프로젝트",projectId,taskIds:[taskId],taskTitle:task.title,canRespond:false,options:[],response:null,read:false,createdAt:new Date().toISOString(),linkPath:`/projects/${projectId}/tasks/${taskId}`})
+ window.dispatchEvent(new CustomEvent("team-plan-changed",{detail:{projectId}}))
 }

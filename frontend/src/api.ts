@@ -1,5 +1,5 @@
 import { personName } from "./people"
-import { demoMode, demoRequest, demoBlob } from "./demoApi"
+import { demoMode, demoRequest, demoBlob, demoAttention, demoNotifications, dismissDemoAttention, reassignDemoTask } from "./demoApi"
 import { parsePeople } from "./people"
 import type { Project } from "./projectStore"
 
@@ -223,30 +223,32 @@ function parseNotification(raw: unknown): NotificationItem {
   return { id: Number(n.id), type: String(n.type), message: String(n.message ?? ""), projectName: String(n.project?.name ?? ""), projectId: String(n.project?.id??""), taskIds: Array.isArray(n.task_ids)?n.task_ids.filter((id:unknown)=>typeof id==="number"):[], taskTitle: n.task?.title ?? null, canRespond: n.can_respond === true, options: Array.isArray(n.options)?n.options:["IN_PROGRESS","HELP","EXTEND"], response: n.response ?? null, read: n.read === true, createdAt: String(n.created_at ?? ""), linkPath: typeof n.link_path === "string" ? n.link_path : null }
 }
 export async function listNotifications(signal?: AbortSignal) {
-  if (demoMode) return [] as NotificationItem[]
+  if (demoMode) return demoNotifications.map(n=>({...n}))
   const value = unwrap(await request("/notifications?limit=30", { signal }))
   return Array.isArray(value) ? value.map(parseNotification) : []
 }
 export async function unreadNotificationCount(signal?: AbortSignal) {
-  if (demoMode) return 0
+  if (demoMode) return demoNotifications.filter(n=>!n.read).length
   const body = unwrap(await request("/notifications/unread-count", { signal })) as Record<string, unknown>
   return typeof body?.unread === "number" ? body.unread : 0
 }
-export async function markNotificationRead(id: number) { if (!demoMode) await request(`/notifications/${id}/read`, { method: "POST" }) }
-export async function markAllNotificationsRead() { if (!demoMode) await request("/notifications/read-all", { method: "POST" }) }
+export async function markNotificationRead(id: number) { if (demoMode) { const n=demoNotifications.find(n=>n.id===id); if(n)n.read=true; return } if (!demoMode) await request(`/notifications/${id}/read`, { method: "POST" }) }
+export async function markAllNotificationsRead() { if (demoMode) { demoNotifications.forEach(n=>n.read=true); return } if (!demoMode) await request("/notifications/read-all", { method: "POST" }) }
 export async function respondNotification(id: number, response: "IN_PROGRESS" | "HELP" | "EXTEND", note?: string, requestedDueDate?: string) {
   return parseNotification(await request(`/notifications/${id}/respond`, { method: "POST", body: JSON.stringify({ response, note: note || null, requested_due_date: requestedDueDate || null }) }))
 }
 export type AttentionItem = { key: string; kind: string; taskId: number; taskTitle: string; userId: string; userName: string; since: string; flagId: number | null; requestedDueDate: string | null; note: string | null }
 export async function listAttention(projectId: string, signal?: AbortSignal): Promise<AttentionItem[]> {
-  if (demoMode) return []
+  if (demoMode) return projectId==="demo"?demoAttention.map(a=>({...a})):[]
   const value = unwrap(await request(`/projects/${encodeURIComponent(projectId)}/attention`, { signal }))
   return Array.isArray(value) ? value.map(raw => { const a = raw as Record<string, any>; return { key: String(a.key ?? (typeof a.flag_id === "number" ? `FLAG:${a.flag_id}` : "")), kind: String(a.kind), taskId: Number(a.task?.id), taskTitle: String(a.task?.title ?? ""), userId: a.user ? String(a.user.user_id) : "", userName: a.user ? String(a.user.name ?? "") : "", since: String(a.since ?? ""), flagId: typeof a.flag_id === "number" ? a.flag_id : null, requestedDueDate: a.requested_due_date ?? null, note: a.note ?? null } }) : []
 }
 // Works for every banner item (no response, help, extension, no assignee) — PR #22 review
 export async function dismissAttention(projectId: string, key: string) {
+  if(demoMode){dismissDemoAttention(projectId,key);return}
   await request(`/projects/${encodeURIComponent(projectId)}/attention/dismiss`, { method: "POST", body: JSON.stringify({ key }) })
 }
 export async function reassignTask(projectId: string, taskId: number, fromUserId: string, toUserId: string) {
+  if(demoMode){reassignDemoTask(projectId,taskId,fromUserId,toUserId);return}
   await request(`/projects/${encodeURIComponent(projectId)}/tasks/${taskId}/reassign`, { method: "POST", body: JSON.stringify({ from_user_id: Number(fromUserId), to_user_id: Number(toUserId) }) })
 }
