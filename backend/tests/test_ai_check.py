@@ -418,3 +418,16 @@ def test_real_provider_needs_key_and_model():
         Settings(APP_ENV="local", LLM_PROVIDER="anthropic", _env_file=None)
     s = Settings(APP_ENV="local", LLM_PROVIDER="openai", LLM_API_KEY="k", LLM_MODEL="m", _env_file=None)
     assert s.LLM_PROVIDER == "openai"
+
+
+def test_quote_can_be_a_sum_of_numbers_in_text():
+    """12/3 동민 S55: 계산식 인용은 셈이 맞고 더한 숫자가 원문에 다 있을 때만 인정."""
+    from app.services.ai_check import quote_in_text
+
+    text = "1. 문제 (1분)\n2. 서비스 (1분)\n3. 시연 (4분)\n4. 다른 점 (1분)\n5. 인터뷰 (2분)\n6. 다음 단계 (1분)"
+    assert quote_in_text("1분 + 1분 + 4분 + 1분 + 2분 + 1분 = 10분", text)
+    assert quote_in_text("1+1+4+1+2+1 = 10", text)
+    assert not quote_in_text("1분+1분+4분+1분+2분+1분 = 9분", text)  # 셈이 틀림
+    assert not quote_in_text("1분+1분+1분+1분+1분+4분 = 9분", text)  # 1분은 4번뿐
+    assert not quote_in_text("3분 + 4분 = 7분", text)  # 3분은 원문에 없음
+    assert not quote_in_text("10분", text)
