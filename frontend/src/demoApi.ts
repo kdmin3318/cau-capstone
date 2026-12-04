@@ -24,14 +24,14 @@ function demoCriteriaChecks(projectId:string,task:DemoTask){
   const ai=check?.status==="DONE"?check.items.find(item=>item.index===index&&item.criterion===criterion):undefined
   const verdict=ai?.verdict??(projectId==="demo"&&task.id==="5"?(index===0?"MET":"NOT_MET"):"UNKNOWN")
   const isManual=manual?.criterion===criterion,checked=isManual?manual.checked:verdict==="MET"
-  return {index,criterion,checked,state:checked?"CHECKED":isManual||verdict==="NOT_MET"?"UNCHECKED":"UNKNOWN",source:isManual?"MANUAL":ai||projectId==="demo"&&task.id==="5"?"AI":null}
+  return {index,criterion,checked,state:checked?"CHECKED":isManual||verdict==="NOT_MET"?"FAILED":"UNKNOWN",source:isManual?"MANUAL":ai||projectId==="demo"&&task.id==="5"?"AI":null}
  })
 }
 function updateDemoCheckStatus(projectId:string,task:DemoTask){
  if(!["SUBMITTED","COMPLETED","SUBMITTED_PARTIAL"].includes(task.status))return
  const checks=demoCriteriaChecks(projectId,task)
  if(!checks?.length)return
- task.status=checks.every(c=>c.checked)?"COMPLETED":checks.some(c=>c.state==="UNCHECKED")?"SUBMITTED_PARTIAL":"SUBMITTED"
+ task.status=checks.every(c=>c.checked)?"COMPLETED":checks.some(c=>c.state==="FAILED")?"SUBMITTED_PARTIAL":"SUBMITTED"
 }
 const demoCheckCounts:Record<string,number>={}
 const tasks:Record<string,DemoTask[]> = {demo:[
@@ -71,6 +71,12 @@ const demoTaskActivity:DemoActivity[]=[
  {type:"TASK_EDITED",detail:{key:"completion_criteria",from:["요청 형식 확인"],to:["요청 형식 확인","꼼꼼하게 오류 처리 확인하기"]}},
  {type:"TASK_CREATED",detail:{}},
 ].map((a,i)=>({...a,actor:{name:i===2?"최유진":"김민준"},at:new Date(Date.now()-(i+1)*3600000).toISOString(),task:{id:3,title:"API 연결 검토",deleted:false}}))
+// Seed both directions without changing the current checked state of the demo task.
+const checkActivityTask=tasks.demo.find(task=>task.id==="8")!
+for(const [offset,checked] of [[20,true],[10,false]] as const){
+ demoTaskActivity.unshift({type:"TASK_EDITED",detail:{key:"criteria_check",field:"CRITERIA_CHECK",from:{index:2,criterion:checkActivityTask.completion_criteria[2],checked:!checked,source:"MANUAL"},to:{index:2,criterion:checkActivityTask.completion_criteria[2],checked,source:"MANUAL"}},actor:{name:"김민준"},at:new Date(Date.now()-offset*60000).toISOString(),task:{id:8,title:checkActivityTask.title,deleted:false}})
+}
+demoManualChecks["demo/8"]={2:{criterion:checkActivityTask.completion_criteria[2],checked:false}}
 let consentAt: string | null = null
 pages["demo/8"]={content:"# AI 인용 표시 테스트\n\n"+quoteDemoText,version:1,last_saved_at:new Date().toISOString()}
 const demoProfile: Record<string, unknown> = {id:1,email:demoEmail,name:"김민준",email_verified:true,contact_hours:"평일 10:00 - 22:00",bio:"샘플 데이터예요. 실제 서비스에서는 내가 적은 소개가 보여요.",completed_task_count:3}
@@ -178,6 +184,10 @@ export async function demoRequest(path:string, init:RequestInit={}):Promise<unkn
   if(task.completion_criteria[index]===undefined)throw new Error("완료 조건을 찾을 수 없어요.")
   if(task.completion_criteria[index]!==body.criterion)throw new Error("완료 조건이 변경됐어요. 다시 확인해 주세요.")
   if(typeof body.checked!=="boolean")throw new Error("체크 값이 올바르지 않아요.")
+  const previous=demoCriteriaChecks(projectId,task)?.[index]
+  if(projectId==="demo"&&previous&&previous.checked!==body.checked){
+   demoTaskActivity.unshift({type:"TASK_EDITED",detail:{key:"criteria_check",field:"CRITERIA_CHECK",from:{index,criterion:previous.criterion,checked:previous.checked,source:previous.source},to:{index,criterion:body.criterion,checked:body.checked,source:"MANUAL"}},actor:{name:"김민준"},at:new Date().toISOString(),task:{id:Number(task.id),title:task.title,deleted:false}})
+  }
   ;(demoManualChecks[key]??={})[index]={criterion:body.criterion,checked:body.checked}
   updateDemoCheckStatus(projectId,task)
   return demoRequest(`/projects/${projectId}/tasks/${taskId}`)

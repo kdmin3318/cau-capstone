@@ -1,3 +1,4 @@
+import {criteriaCheckAction} from "./criteriaActivity"
 import type {ActivityItem} from "./api"
 import ActivityDetail, {activityLabels} from "./ActivityDetail"
 import {personName} from "./people"
@@ -9,7 +10,8 @@ export default function ActivityTimeline({item,projectId}:{item:ActivityItem;pro
  const d=item.detail,key=String(d.key??""),actor=item.actor??"시스템",date=new Date(item.at)
  const before=values(d.from_people??d.from),after=values(d.to_people??d.to),added=after.filter(v=>!before.includes(v)),removed=before.filter(v=>!after.includes(v)),kept=after.filter(v=>before.includes(v))
  let action=activityLabels[item.type]??"작업을 변경했어요",body=null,tone="neutral"
- if(item.type==="TASK_CREATED")action="작업을 만들었어요"
+ if(criteriaCheckAction(item)){action=criteriaCheckAction(item)!;tone="criteria"}
+ else if(item.type==="TASK_CREATED")action="작업을 만들었어요"
  else if(item.type==="TASK_EDITED"&&(key==="assignees"||key==="completion_criteria")){
  const subject=key==="assignees"?"담당자를":"완료 조건을"
  action=`${subject} ${added.length&&removed.length?"바꿨어요":added.length?"추가했어요":removed.length?"삭제했어요":"수정했어요"}`;tone=key==="assignees"?"people":"criteria"
