@@ -29,3 +29,11 @@ def test_problems_are_caught():
 def test_fake_run_does_not_crash(capsys):
     assert ro.main(["--fake", "--only", "O01"]) == 0
     assert "통과한 결과물" in capsys.readouterr().out
+
+
+def test_sentences_ignore_words_ending_in_da_yo():
+    """12/2: '주요'·'필요'·'보다' 뒤를 문장 끝으로 세던 것."""
+    from evals.output.run_output import _sentences
+
+    assert _sentences("주요 기능은 거래예요. 기존 앱보다 안전하고 필요 경비가 적어요.") == 2
+    assert _sentences("첫 문장이다\n둘째 문장이에요") == 2

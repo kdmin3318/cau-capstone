@@ -39,7 +39,7 @@ from app.services.projects import ProjectContext
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "v2"  # v2: 자료 속 부탁을 옮겨 적지 않기, 개수·길이 규칙을 숫자로 (11/29 평가: 형식 43%, 숨은 지시 21번 중 1번)
+PROMPT_VERSION = "v3"  # v3 (12/2): 절 본문을 문단 목록(paragraphs)으로 받음 (v2.1에서도 문단이 [1,1,1]: AI가 줄바꿈 없이 한 덩어리로 씀) · v2.1: 서비스가 빈 줄 맞추고 요약 3문장으로 자름 · v2: 자료 속 부탁을 옮겨 적지 않기, 개수·길이 규칙을 숫자로 (11/29 평가: 형식 43%, 숨은 지시 21번 중 1번)
 FORMAT_CODE = {"보고서": "REPORT", "PPT": "PPT"}
 FORMAT_NAME = {"REPORT": "보고서", "PPT": "PPT"}
 TOTAL_CHARS = 60_000  # 자료 전체 (예전 자료 하나 4,000자·전체 24,000자). 모델 입력 한도에 비하면 아주 작음
@@ -58,7 +58,7 @@ SYSTEM_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 팀�
 출력은 JSON 하나만."""
 
 REPORT_RULES = """5. 보고서: title(제목), summary(요약, 꼭 3문장 이하), sections(꼭 3개 이상 8개 이하).
-   절마다 heading(절 제목), body(문단 2~4개, 문단 사이는 빈 줄 하나. 문단 하나는 2~4문장), sources.
+   절마다 heading(절 제목), paragraphs(문단 목록, 꼭 2개 이상 4개 이하. 문단 하나는 2~4문장), sources.
    자료가 적어도 절은 3개 이상으로 나눈다 (예: 배경 / 내용 / 다음 단계).
    자료를 순서대로 붙이지 말고 주제별로 묶어 하나의 글로 이어지게 쓴다."""
 
@@ -74,8 +74,8 @@ REPORT_SCHEMA = {
         "summary": {"type": "STRING"},
         "sections": {"type": "ARRAY", "items": {
             "type": "OBJECT",
-            "properties": {"heading": {"type": "STRING"}, "body": {"type": "STRING"}, "sources": _SRC},
-            "required": ["heading", "body", "sources"],
+            "properties": {"heading": {"type": "STRING"}, "paragraphs": _SRC, "sources": _SRC},
+            "required": ["heading", "paragraphs", "sources"],
         }},
     },
     "required": ["title", "summary", "sections"],
@@ -239,15 +239,34 @@ def _clean_sources(keys, allowed: set[str]) -> list[str]:
     return out
 
 
+def _paras(body: str) -> str:
+    """문단 사이를 빈 줄 하나로 (12/2 평가: AI가 줄바꿈 하나로만 나눠서 문단이 1개로 보임)."""
+    return "\n\n".join(x.strip() for x in re.split(r"\n+", body) if x.strip())
+
+
+def _body(s: dict) -> str:
+    """v3부터 문단 목록(paragraphs)으로 받음. 예전 모양(body 글 하나)도 받아 줌."""
+    paras = s.get("paragraphs")
+    if isinstance(paras, list):
+        return "\n\n".join(str(x) for x in paras if str(x).strip())
+    return str(s.get("body") or "")
+
+
+def _first_sentences(text: str, n: int) -> str:
+    """요약은 앞 n문장만 (12/2 평가: 요약이 4~5문장으로 길어짐)."""
+    parts = [x for x in re.split(r"(?<=[.!?])\s+", text.strip()) if x]
+    return " ".join(parts[:n])
+
+
 def _shape(fmt: str, data: dict, allowed: set[str], names) -> dict:
     r = lambda x: _restore(str(x or "").strip(), names)
     if fmt == "REPORT":
-        sections = [{"heading": r(s.get("heading"))[:120], "body": r(s.get("body"))[:4000],
+        sections = [{"heading": r(s.get("heading"))[:120], "body": _paras(r(_body(s)))[:4000],
                      "sources": _clean_sources(s.get("sources"), allowed)}
-                    for s in (data.get("sections") or [])[:12] if isinstance(s, dict) and s.get("body")]
+                    for s in (data.get("sections") or [])[:12] if isinstance(s, dict) and _body(s)]
         if not sections:
             raise LlmError("보고서 절이 비어 있음")
-        return {"title": r(data.get("title"))[:120] or "보고서", "summary": r(data.get("summary"))[:600], "sections": sections}
+        return {"title": r(data.get("title"))[:120] or "보고서", "summary": _first_sentences(r(data.get("summary")), 3)[:600], "sections": sections}
     slides = [{"title": r(s.get("title"))[:80], "bullets": [r(b)[:120] for b in (s.get("bullets") or [])[:7] if str(b).strip()],
                "note": r(s.get("note"))[:800], "sources": _clean_sources(s.get("sources"), allowed)}
               for s in (data.get("slides") or [])[:20] if isinstance(s, dict) and s.get("title")]

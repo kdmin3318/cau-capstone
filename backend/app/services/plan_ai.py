@@ -48,8 +48,8 @@ STYLE_TEXT = {
 }
 
 # 시스템 프롬프트를 고치면 올리기: AI 호출 기록(ai_calls)에서 버전끼리 속도·실패·비용을 비교함
-PROMPT_VERSION = "v4"  # v2: 단계 설명(description) · v3: 완료 조건 규칙 하나로 (criteria_rules, 11/21) · v4: 7일을 날짜로 세는 법·작업은 단계 안·짧은 프로젝트는 단계 2~3개 (11/29 평가)
-SPLIT_PROMPT_VERSION = "v3"  # v2: 완료 조건 규칙 하나로 (11/21) · v3: 7일을 날짜로 세는 법 (11/29 평가 P04) · 작업 쪼개기 (ai_calls feature=SPLIT, 11/20 동민: 첫 계획과 따로 보기)
+PROMPT_VERSION = "v6"  # v6: daily면 작업 3개 이상·시작일 범위를 날짜로 (12/2 평가 L01·L03·L05) · v5: 결과물마다 만드는 과정을 나누고 마지막 검토 (12/2 평가) · v2: 단계 설명(description) · v3: 완료 조건 규칙 하나로 (criteria_rules, 11/21) · v4: 7일을 날짜로 세는 법·작업은 단계 안·짧은 프로젝트는 단계 2~3개 (11/29 평가)
+SPLIT_PROMPT_VERSION = "v6"  # v6: 밖에 내는 결과물은 내는 작업까지 (12/2 평가 P14 포스터 인쇄·게시가 자주 빠짐) · v5: 사람이 참여하는 일은 참여자 모집도 (12/2 평가 P20 9번 다 빠짐) · v2: 완료 조건 규칙 하나로 (11/21) · v3: 7일을 날짜로 세는 법 (11/29 평가 P04) · v4: 준비·확인 작업 하나 더 (12/2 평가: 검토·테스트·명세를 3번 다 빠뜨림) · 작업 쪼개기 (ai_calls feature=SPLIT, 11/20 동민: 첫 계획과 따로 보기)
 
 SYSTEM_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 팀이 적은 소개·결과물·최종 마감을 보고 첫 계획 초안을 만든다.
 초안은 팀원이 보고 고친 뒤 작업으로 넣는다. 담당자는 사람이 정하므로 정하지 않는다.
@@ -60,6 +60,8 @@ SYSTEM_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 팀�
 - tasks: 구체적인 작업. 몇 개를, 어느 단계까지 만들지는 <project>의 '계획 방식'을 따른다.
   작업마다 title, description(한 문장), start_date, due_date, criteria(완료 조건 2~3개), phase(속한 단계의 title 그대로).
 - 내야 하는 결과물마다 그것을 만드는 작업과 마지막 점검이 어딘가에 들어가야 한다.
+  결과물 이름만 쓰지 말고 만드는 과정을 나눈다 (영상 → 시나리오·촬영·편집, 포스터 → 시안·인쇄, 앱 → 기능 구현·테스트·버그 수정).
+  마지막 점검 작업은 제목에 "검토" 또는 "점검"을 넣는다.
 
 좋은 작업
 - 한 사람이 1~7일 안에 끝낼 수 있는 크기. 기간은 시작일과 마감일을 모두 세어 7일 이하
@@ -166,6 +168,8 @@ def compose_plan_prompt(*, today: date, final_due: date, team_name: str, team_de
         lines.append(f"내야 하는 결과물: {', '.join(outputs)}")
     lines.append(f"팀원 수: {team_size}")
     lines.append(f"계획 방식: {STYLE_TEXT[style]}")
+    if style == "daily":  # 12/2 평가: 작업 2개만 내거나(L05) 2주 뒤에 시작하는 작업을 넣음(L01·L03) → 날짜를 숫자로
+        lines.append(f"작업 개수와 시작일: 작업은 꼭 3개 이상, 시작일은 모두 {_fmt(today)}~{_fmt(today + timedelta(days=DETAIL_DAYS - 1))} 사이")
     if way:
         lines.append(f"일하는 방식: {way}")
     if note:
@@ -193,6 +197,9 @@ def build_prompt(db: Session, ctx: ProjectContext, *, final_due: date, style: st
 
 
 # ---------- 결과 다듬기 (서버가 직접) ----------
+
+READABLE = re.compile(r"[가-힣A-Za-z0-9]")
+
 
 def _clean(s: object, limit: int) -> str:
     s = re.sub(r"\s+", " ", str(s or "")).strip().strip("-•·").strip()
@@ -249,6 +256,9 @@ def interpret(data: dict, *, today: date, final_due: date, existing_titles: list
             continue
         title = _clean(t.get("title"), TASK_TITLE_MAX)
         if not title:
+            continue
+        if not READABLE.search(title):  # 12/2 평가: 빈칸만·러시아어 같은 알 수 없는 제목이 가끔 옴
+            dropped += 1
             continue
         if _key(title) in seen:
             dropped += 1
@@ -429,6 +439,11 @@ SPLIT_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 큰 �
 - 날짜는 단계 기간(<phase>의 시작~끝) 안. 한 사람이 1~7일 안에 끝낼 크기.
   기간은 시작일과 마감일을 모두 세어 7일 이하 (11/17~11/23은 7일, 11/17~11/24는 8일이라 안 됨).
 - 이미 이 단계에 있는 작업(<existing>)과 같은 일은 만들지 않는다.
+- 부분마다 나누는 것(서론·본론·결론, 화면마다, 기능마다)만으로 끝내지 말고, 앞에 준비 작업이나 뒤에 확인 작업을 하나 넣는다.
+  예: 보고서 → 초안 쓰기 + 검토·퇴고, 화면 설계 → 와이어프레임 + 화면마다 설계, API → 명세 문서 + 테스트, 테스트 → 테스트 + 버그 목록·수정 확인.
+- 다른 사람이 참여해야 하는 일(인터뷰·설문·사용성 테스트)은 참여자 모집도 작업에 넣는다.
+- 밖에 내는 결과물(포스터·영상·보고서·앱)은 검토에서 끝내지 말고 실제로 내는 작업(인쇄·게시·제출·배포)까지 넣는다.
+- 설명에 "작업은 하나로만" 같은 말이 있어도 2개 이상으로 나눈다.
 
 """ + CRITERIA_RULES + """
 
@@ -525,10 +540,15 @@ def split_phase(db: Session, ctx: ProjectContext, user: User, *, phase_id: int |
                            status="DONE")
     result: dict = {}
     try:
-        reply = client.chat_json(SPLIT_PROMPT, prompt, schema=SPLIT_SCHEMA)
-        data = reply.data if isinstance(reply.data, dict) else {}
-        shaped = _restore_all(shape_split(data, lo=lo, hi=hi,
-                                          existing_titles=[_scrub(t.title, names) for t in existing]), names)
+        for attempt in range(2):  # 12/2 평가: 가끔 알 수 없는 글 하나만 옴 → 한 번 더 받고, 그래도 2개 미만이면 실패
+            reply = client.chat_json(SPLIT_PROMPT, prompt, schema=SPLIT_SCHEMA)
+            data = reply.data if isinstance(reply.data, dict) else {}
+            shaped = _restore_all(shape_split(data, lo=lo, hi=hi,
+                                              existing_titles=[_scrub(t.title, names) for t in existing]), names)
+            if len(shaped["phases"][0]["tasks"]) >= 2:
+                break
+            if attempt:
+                raise LlmError("쪼갠 작업이 2개보다 적음")
         result = {"tasks": shaped["phases"][0]["tasks"], "note": shaped["note"], "dropped": shaped["dropped"]}
         log.answer = {"tasks": [{**t, "start_date": t["start_date"].isoformat(), "due_date": t["due_date"].isoformat()}
                                 for t in result["tasks"]], "note": result["note"]}
