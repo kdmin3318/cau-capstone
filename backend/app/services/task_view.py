@@ -9,6 +9,7 @@ from app.core.time import kst_date
 from app.models import Attachment, Task, TaskAssignee, TaskFlag, TaskPage, User
 from app.core.config import get_settings
 from app.schemas.task import (
+    CriterionCheckOut,
     AiAvailability,
     AiCheckOut,
     AiItemOut,
@@ -20,7 +21,7 @@ from app.schemas.task import (
     TaskDetail,
     TaskSummary,
 )
-from app.services import ai_check, comments
+from app.services import ai_check, comments, criteria_checks
 from app.services.projects import ProjectContext
 from app.services.tasks import permissions_for
 
@@ -123,6 +124,11 @@ def detail(db: Session, ctx: ProjectContext, task: Task) -> TaskDetail:
         judged_at=task.judged_at,
         ai=ai_availability(db, task, assignee_ids, _has_text(page.content, files)),
         ai_check=ai_check_out(db, task) if ctx.member.user_id in set(assignee_ids) else None,
+        criteria_checks=(
+            [CriterionCheckOut(**{k: r[k] for k in ("index", "criterion", "checked", "state", "source")})
+             for r in criteria_checks.states(db, task)]
+            if ctx.member.user_id in set(assignee_ids) else None
+        ),
         created_at=task.created_at,
         updated_at=task.updated_at,
     )

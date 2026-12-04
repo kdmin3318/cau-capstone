@@ -400,9 +400,13 @@ def apply_judgment(db: Session, task: Task, ev: LlmEvaluation, now: datetime) ->
     if latest != ev.submission_id or task.status != SUBMITTED:
         return False
     reason = "LLM_RECHECKED" if ev.attempt_count > 1 else "LLM_JUDGED"
-    if ev.result == "ALL_MET":
+    # 사람이 직접 고친 체크가 있으면 그게 이김 (12/4 완료 조건 체크). 없으면 예전과 같음: 모두 충족 → 완료, 미충족 → 보완 필요/일부 미충족
+    from app.services import criteria_checks
+
+    v = criteria_checks.verdict(criteria_checks.states(db, task, ev, use_latest=False))
+    if v == "ALL_CHECKED":
         task_state.set_status(db, task, COMPLETED, reason, changed_by=None, submission_id=ev.submission_id)
-    elif ev.result == "PARTIAL":
+    elif v == "HAS_FAILED":
         to = NEEDS_REVISION if now < task.due_at else SUBMITTED_PARTIAL
         task_state.set_status(db, task, to, reason, changed_by=None, submission_id=ev.submission_id)
     else:

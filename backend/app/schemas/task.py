@@ -220,6 +220,19 @@ class AiCheckOut(BaseModel):
     completed_at: datetime | None
 
 
+class CriterionCheckOut(BaseModel):
+    index: int
+    criterion: str = Field(description="완료 조건 문구")
+    checked: bool = Field(description="체크박스에 보여 줄 값")
+    state: str = Field(description="CHECKED(체크됨) / FAILED(안 됨: 사람이 풀었거나 AI 미충족) / UNKNOWN(AI 판단 불가·확인 전)")
+    source: str | None = Field(description="MANUAL(사람이 직접) / AI(최근 AI 확인) / null(아직 아무도)")
+
+
+class CriterionCheckSave(RequestModel):
+    criterion: str = Field(description="화면에 보이던 조건 문구. 그사이 바뀌었으면 409 CRITERIA_CHANGED")
+    checked: bool
+
+
 class AiAvailability(BaseModel):
     available: bool = Field(description="지금 'AI로 미리 확인'을 누를 수 있는지 (권한과 별개)")
     reason: str | None = Field(
@@ -241,6 +254,10 @@ class TaskDetail(TaskSummary):
     ai: AiAvailability
     ai_check: AiCheckOut | None = Field(
         description="가장 최근 AI 확인 결과 ('완료까지'). 담당자에게만 보이고 다른 사람에겐 null"
+    )
+    criteria_checks: list[CriterionCheckOut] | None = Field(
+        default=None,
+        description="완료 조건 체크 (사람이 고친 것 + 최근 AI 충족). AI 결과가 섞여 있어 담당자에게만, 다른 사람에겐 null",
     )
     created_at: datetime
     updated_at: datetime

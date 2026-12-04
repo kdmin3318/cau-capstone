@@ -90,6 +90,8 @@ class Task(Base):
     completion_criteria: Mapped[list] = mapped_column(
         JSONB, nullable=False, server_default=text("'[]'::jsonb")
     )
+    # 사람이 직접 체크·해제한 완료 조건 (12/4, 0023): {"0": {"text", "checked", "by", "at"}}. AI 충족은 여기 안 넣고 화면에서 합침
+    criteria_checks: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     # 속한 큰 단계 (11/17). 단계를 지우면 작업은 남고 여기만 비움
