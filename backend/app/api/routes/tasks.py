@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse, Response
 
 from app.api.deps import CurrentUser, DbSession, get_project
 from app.schemas.task import (
+    CriterionCheckSave,
     DeliverableOut,
     DeliverableRequest,
     DeliverableSource,
@@ -140,6 +141,21 @@ def delete_link(task_id: int, link_id: int, ctx: Project, db: DbSession) -> None
 )
 def submit_task(task_id: int, ctx: Project, db: DbSession) -> TaskDetail:
     task = task_service.submit_task(db, ctx, task_id)
+    return task_view.detail(db, ctx, task)
+
+
+@router.put(
+    "/{task_id}/criteria-checks/{index}",
+    response_model=TaskDetail,
+    summary="완료 조건 직접 체크·해제 (담당자. 제출 뒤면 체크로 상태가 바뀜)",
+    responses={
+        **_common,
+        404: {"description": "CRITERION_NOT_FOUND: 그 번호의 조건이 없음"},
+        409: {"description": "CRITERIA_CHANGED: 화면이 본 조건 문구와 지금 문구가 다름"},
+    },
+)
+def set_criterion_check(task_id: int, index: int, body: CriterionCheckSave, ctx: Project, db: DbSession) -> TaskDetail:
+    task = task_service.set_criterion_check(db, ctx, task_id, index, criterion=body.criterion, checked=body.checked)
     return task_view.detail(db, ctx, task)
 
 
