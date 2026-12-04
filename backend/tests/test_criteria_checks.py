@@ -74,3 +74,18 @@ def test_changed_criterion_and_permissions(client, project, people, ai_task, use
     assert any(_check(client, project, ai_task, p, 0, True).status_code == 403 for p in others)
     body = client.get(_url(project, ai_task), headers=others[0].headers).json()
     assert body["criteria_checks"] is None  # 담당자가 아니면 안 보임
+
+
+def test_manual_check_shows_in_team_activity(client, project, people, ai_task, use_client, db):
+    """12/4 동민: 직접 체크로 완료된 걸 조장이 활동 기록에서 볼 수 있어야 함."""
+    use_client(ScriptedClient(["MET", "MET", "NOT_MET"]))
+    s, lead = people["seoyeon"], people["minjun"]
+    _write(client, project, ai_task, s, GOOD)
+    assert _check(client, project, ai_task, s, 2, True).status_code == 200
+    assert _submit(client, project, ai_task, s)["status"] == "COMPLETED"
+    feed = client.get(f"/api/projects/{project['id']}/activity", headers=lead.headers).json()
+    items = feed["items"] if isinstance(feed, dict) else feed
+    checks = [a for a in items if a.get("detail", {}).get("key") == "criteria_check"]
+    assert checks and checks[0]["detail"]["to"]["checked"] is True and checks[0]["detail"]["from"]["checked"] is False
+    status = [a for a in items if a["type"] == "STATUS_CHANGED" and a["detail"].get("to") == "COMPLETED"]
+    assert status and status[0]["detail"]["reason"] == "MANUAL_CORRECTION"
