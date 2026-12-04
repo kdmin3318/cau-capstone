@@ -4,7 +4,7 @@ import AiDeliverablePreview from "./AiDeliverablePreview"
 import TaskTimeline from "./TaskTimeline"
 import TaskComments from "./TaskComments"
 import { downloadFile } from "./api"
-import AiPanel from "./AiPanel"
+import AiPanel, {ConditionCheckResult} from "./AiPanel"
 import TaskStatusBadge, { statusLabel } from "./TaskStatusBadge"
 import { useEffect, useRef, useState } from "react"
 import { EditorContent, useEditor } from "@tiptap/react"
@@ -35,6 +35,25 @@ function Workspace({ initial, projectId, taskId, projectName, people, onBack, on
  const [data, setData] = useState(initial)
  const [editing,setEditing]=useState<"people"|"dates"|"conditions"|null>(null)
  const [checkedConditions, setCheckedConditions] = useState<number[]>([])
+ const manualKey=`task-manual-checks:${path}`
+ const [manualChecks,setManualChecks]=useState<Record<string,boolean>>(()=>{try{return JSON.parse(localStorage.getItem(manualKey)||"{}")}catch{return {}}})
+ const [manualSaveError,setManualSaveError]=useState(false)
+ function setManual(index:number,checked:boolean){
+  const next={...manualChecks,[JSON.stringify([index,data.task.conditions[index]])]:checked}
+  setManualChecks(next)
+  try{localStorage.setItem(manualKey,JSON.stringify(next));setManualSaveError(false)}catch{setManualSaveError(true)}
+ }
+ const conditionSignature=JSON.stringify(data.task.conditions)
+ const checkSignature=JSON.stringify(data.aiCheck)
+ useEffect(()=>{
+  const check=data.aiCheck
+  setCheckedConditions(data.task.conditions.flatMap((condition,index)=>{
+   const key=JSON.stringify([index,condition])
+   const checked=Object.prototype.hasOwnProperty.call(manualChecks,key)?manualChecks[key]:check?.status==="DONE"&&!check.criteria_changed&&check.items.some(item=>item.index===index&&item.criterion===condition&&item.verdict==="MET")
+   return checked?[index]:[]
+  }))
+ },[conditionSignature,checkSignature,manualChecks])
+
  const [commentCount, setCommentCount] = useState(initial.task.commentCount ?? 0)
  const [saveLabel, setSaveLabel] = useState(initial.page.last_saved_at ? `저장됨 ${time(initial.page.last_saved_at)}` : "아직 저장하지 않았어요")
  const [error, setError] = useState("")
@@ -199,8 +218,9 @@ function Workspace({ initial, projectId, taskId, projectName, people, onBack, on
    <TaskComments path={path} count={commentCount} onCountChange={count => { setCommentCount(count); onChanged() }} />
    </div>
    <aside aria-label="작업 완료 확인" className="task-document-aside min-w-0 space-y-4">
-   <section className="document-panel compact-conditions"><div className="flex justify-between"><h2>완료 조건 {data.task.permissions?.can_edit && <button disabled={busy} className="ml-1 text-xs font-normal text-brand" onClick={()=>setEditing("conditions")}>수정</button>}</h2><span className="text-xs text-muted">{checkedConditions.filter(i => i < data.task.conditions.length).length} / {data.task.conditions.length}</span></div>{data.ai && <p className="mt-2 text-xs text-muted">오늘 AI 확인 {data.ai.used_today} / {data.ai.daily_limit}회</p>}{editing==="conditions" ? editForm("conditions") : <><div className="condition-progress"><i style={{width: `${data.task.conditions.length ? checkedConditions.filter(i => i < data.task.conditions.length).length / data.task.conditions.length * 100 : 0}%`}}/></div><ul className="condition-list">{data.task.conditions.map((condition, i) => <li key={i}><label><input type="checkbox" checked={checkedConditions.includes(i)} onChange={e => setCheckedConditions(current => e.target.checked ? [...current,i] : current.filter(value => value !== i))}/>{condition}</label></li>)}</ul>{!data.task.conditions.length && <p className="mt-3 text-sm text-muted">등록된 완료 조건이 없어요.</p>}</>}
-   <AiPanel data={data} busy={busy} onPreview={() => { void act(async () => { const check = unwrap(await request(`${path}/ai-check`, { method: "POST" })) as AiCheck; setData(old => ({ ...old, aiCheck: check })); await refresh() }) }}/></section>
+   <section className="document-panel compact-conditions"><div className="flex justify-between"><h2>완료 조건 {data.task.permissions?.can_edit && <button disabled={busy} className="ml-1 text-xs font-normal text-brand" onClick={()=>setEditing("conditions")}>수정</button>}</h2><span className="text-xs text-muted">{checkedConditions.filter(i => i < data.task.conditions.length).length} / {data.task.conditions.length}</span></div>{data.ai && <p className="mt-2 text-xs text-muted">오늘 AI 확인 {data.ai.used_today} / {data.ai.daily_limit}회</p>}{editing==="conditions" ? editForm("conditions") : <><div className="condition-progress"><i style={{width: `${data.task.conditions.length ? checkedConditions.filter(i => i < data.task.conditions.length).length / data.task.conditions.length * 100 : 0}%`}}/></div><ul className="condition-list">{data.task.conditions.map((condition, i) => <li key={i}><label><input type="checkbox" checked={checkedConditions.includes(i)} onChange={e => setManual(i,e.target.checked)}/>{condition}</label>{manualChecks[JSON.stringify([i,condition])]===true?<div className="condition-manual-notice"><strong>직접 체크함</strong><p>AI가 충족으로 확인한 체크가 아니에요.</p><small>제출 상태와 AI 판정은 바뀌지 않아요.</small></div>:data.aiCheck?.status==="DONE"&&!data.aiCheck.criteria_changed&&data.aiCheck.items.filter(item=>item.index===i&&item.criterion===condition).map((item,index)=><ConditionCheckResult key={index} item={item}/>)}</li>)}</ul>{!data.task.conditions.length && <p className="mt-3 text-sm text-muted">등록된 완료 조건이 없어요.</p>}</>}
+   {manualSaveError&&<p role="alert" className="text-xs text-danger">체크를 저장하지 못했어요. 브라우저 저장 설정을 확인해 주세요.</p>}<p className="text-xs text-muted mt-2">수동 체크는 이 브라우저에 저장돼요.</p>
+   <AiPanel inlineResults data={data} busy={busy} onPreview={() => { void act(async () => { const check = unwrap(await request(`${path}/ai-check`, { method: "POST" })) as AiCheck; setManualChecks({});try{localStorage.removeItem(manualKey)}catch{setManualSaveError(true)} setData(old => ({ ...old, aiCheck: check })); await refresh() }) }}/></section>
    <TaskRecentActivity projectId={projectId} taskId={taskId} refreshKey={data.page.last_saved_at+":"+commentCount+":"+JSON.stringify(data.task)}/>
    </aside>
    </div>

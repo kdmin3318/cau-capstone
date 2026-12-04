@@ -463,6 +463,20 @@ def submit_task(db: Session, ctx: ProjectContext, task_id: int) -> Task:
     return task
 
 
+def set_criterion_check(db: Session, ctx: ProjectContext, task_id: int, index: int, *, criterion: str, checked: bool) -> Task:
+    """완료 조건 하나를 직접 체크·해제 (담당자). 제출한 뒤면 체크로 상태가 바뀜 (criteria_checks 설명)."""
+    from app.services import criteria_checks
+
+    now = now_utc()
+    task = lock_and_judge(db, ctx, task_id, now)
+    _require_body_permission(db, ctx, task, "담당자만 체크할 수 있어요.")
+    criteria_checks.set_check(db, task, index=index, criterion=criterion, checked=checked,
+                              user_id=ctx.member.user_id, now=now)
+    db.commit()
+    db.refresh(task)
+    return task
+
+
 def finish_as_is(db: Session, ctx: ProjectContext, task_id: int) -> Task:
     """보완 필요에서 '이대로 마치기' → 제출됨(일부 미충족) (US-09 ②)."""
     now = now_utc()

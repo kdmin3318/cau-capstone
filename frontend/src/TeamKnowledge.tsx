@@ -1,3 +1,4 @@
+import AiTeamUsage from "./AiTeamUsage"
 import { personName } from "./people"
 import KnowledgeMarkdown from "./KnowledgeMarkdown"
 import { navigate, useRoute } from "./router"
@@ -647,33 +648,22 @@ function Memory({ projectId }: { projectId: string }) {
 
   return (
     <div className="knowledge-memory memory-redesign">
-      <section className="memory-sync-banner"><div><h2>{running?"AI 팀원이 기록을 정리하고 있어요":data.ai_pending?"새로 반영할 팀 기록이 있어요":"팀 기록이 모두 반영되어 있어요"}</h2><p>새 기록이 올라오면 AI가 결정 사항과 피드백을 정리해요.</p></div><span className="memory-sync-state">{running?"반영 중":data.ai_pending?"반영 대기":"✓ 최신 상태"}</span><div className="memory-sync-action">          <button
+      <section className="memory-sync-banner"><div><h2>{running?"AI 팀원이 기록을 정리하고 있어요":data.ai_pending?"새로 반영할 팀 기록이 있어요":"팀 기록이 모두 반영되어 있어요"}</h2><p>새 기록이 올라오면 AI가 결정 사항과 피드백을 정리해요.</p></div><div className="memory-usage"><AiTeamUsage projectId={projectId}/></div><div className="memory-sync-controls"><span className="memory-sync-state">{running?"반영 중":data.ai_pending?"반영 대기":"✓ 최신 상태"}</span><div className="memory-sync-action">          <button
             className={button}
             disabled={!!selectedVersion || busy || running || dirty || conflict || !data.ai_available || !data.ai_pending}
             onClick={() => void mutate("/refresh", "POST")}
           >
             AI 지금 반영
-          </button><small>읽을 새 기록 {data.pending?.count??0}개</small></div>        {data.pending && <section className="memory-pending">
+          </button><small>읽을 새 기록 {data.pending?.count??0}개</small></div></div>        {data.pending && <section className="memory-pending">
           <h2>기록에서 반영</h2>
           <p>읽을 새 기록 {data.pending.count}개</p>
           {data.pending.count>0 && <><small>예상 {data.pending.estimated_seconds}초</small><details><summary>읽을 기록 보기</summary><div className="memory-source-links"><MemorySources records={data.pending.records} projectId={projectId}/></div></details></>}
           {data.pending.waiting_consent>0 && <p className="text-warning">동의를 기다리는 기록 {data.pending.waiting_consent}개 · 작성자가 동의하면 다음 반영 때 읽어요.</p>}
           {dirty && <p>작성 중인 메모를 먼저 저장해 주세요.</p>}
         </section>}</section>
-      <section className="memory-editor-card"><header className="memory-editor-heading"><h2>팀 메모 <small>버전 {selectedVersion?.revision.version??data.version}{selectedVersion?" · 미리보기":""}</small></h2>        <button
-          className="mt-3 text-sm text-brand"
-          disabled={busy}
-          onClick={() => {
-            if (
-              !dirty ||
-              window.confirm("작성 중인 내용을 최신 메모로 바꿀까요?")
-            )
-              setRetry((v) => v + 1)
-          }}
-        >
-          최신 메모 불러오기
-        </button></header><div className="memory-editor-hint"><span>AI 팀원이 일할 때 먼저 확인하는 우리 팀의 메모</span><span>{selectedVersion?"이전 버전 확인 중":"직접 수정할 수 있어요"}</span></div>
-        {selectedVersion&&<div className="memory-version-review" role="status"><div><strong>버전 {selectedVersion.revision.version} 확인 중</strong><p>아직 적용하지 않았어요. 내용을 확인한 뒤 적용해 주세요.{dirty?" 적용하면 저장하지 않은 수정 내용은 사라져요.":""}</p>{selectedVersion.baseVersion!==data.version&&<p>현재 메모가 변경됐어요. 취소한 뒤 버전을 다시 선택해 주세요.</p>}</div><div><button className={button} disabled={busy||running||conflict||selectedVersion.baseVersion!==data.version} onClick={()=>void mutate("/revert","POST",{version:selectedVersion.revision.version,base_version:selectedVersion.baseVersion})}>이 버전 적용</button><button className={button} disabled={busy} onClick={()=>setSelectedVersion(null)}>취소</button></div></div>}
+      <section className="memory-editor-card"><header className="memory-editor-heading"><h2>팀 메모 <small>버전 {selectedVersion?.revision.version??data.version}{selectedVersion?" · 미리보기":""}</small></h2>        {selectedVersion&&<button className={button+" memory-version-apply"} disabled={busy||running||conflict||selectedVersion.baseVersion!==data.version} onClick={()=>{if(dirty&&!window.confirm("저장하지 않은 수정 내용을 버리고 이 버전을 적용할까요?"))return;void mutate("/revert","POST",{version:selectedVersion.revision.version,base_version:selectedVersion.baseVersion})}}>이 버전 적용</button>}</header><div className="memory-editor-hint"><span>AI 팀원이 일할 때 먼저 확인하는 우리 팀의 메모</span><span>{selectedVersion?"이전 버전 확인 중":"직접 수정할 수 있어요"}</span></div>
+        {selectedVersion&&selectedVersion.baseVersion!==data.version&&<p role="alert" className="px-6 text-sm text-danger">현재 메모가 변경됐어요. 현재 버전으로 돌아간 뒤 다시 선택해 주세요.</p>}
+        {conflict&&<p role="alert" className="px-6 text-sm text-danger">최신 메모를 확인해 주세요. <button onClick={()=>{if(!dirty||window.confirm("작성 중인 내용을 최신 메모로 바꿀까요?"))setRetry(v=>v+1)}}>최신 메모 확인</button></p>}
         <label className="sr-only" htmlFor="team-memory">
           AI 팀원 기억 본문
         </label>
@@ -711,9 +701,10 @@ function Memory({ projectId }: { projectId: string }) {
           {revisions.map((rev) => (
             <li key={rev.version} data-current={rev.version===data.version} data-selected={rev.version===selectedVersion?.revision.version}>
               <button
-                disabled={busy || running || conflict || rev.version===data.version}
+                disabled={busy || (rev.version!==data.version && (running || conflict))}
                 onClick={async () => {
                   if(lock.current)return
+                  if(rev.version===data.version){setSelectedVersion(null);return}
                   lock.current=true;setBusy(true);setError("");setNotice("")
                   try{
                     const revision=unwrap(await request(base+"/revisions/"+rev.version)) as Revision
