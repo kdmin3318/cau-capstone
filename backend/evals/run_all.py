@@ -26,7 +26,7 @@ def _rows() -> int:
 EVALS = {
     "judge": ("마감 판정", ["evals.run_eval"]),
     "memory": ("기억 반영 + 채팅 중 기억·조언", ["evals.memory.run_memory"]),
-    "qa": ("채팅 답변", ["evals.qa.run_qa", "--methods", "B", "--delay", "8"]),
+    "qa": ("채팅 답변", ["evals.qa.run_qa", "--methods", "S", "--delay", "8"]),  # 12/4: 서비스 프롬프트 그대로 (전엔 B)
     "criteria": ("완료 조건 추천·점검", ["evals.criteria.run_criteria"]),
     "split": ("작업 쪼개기", ["evals.split.run_split"]),
     "plan": ("첫 계획 초안", ["evals.plan.run_plan"]),
