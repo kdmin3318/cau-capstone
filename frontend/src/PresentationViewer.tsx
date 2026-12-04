@@ -1,5 +1,5 @@
 import {useState,useRef,useEffect,type ReactNode} from "react"
-type Slide={title:string;bullets:string[];note:string;sources:string[]}
+type Slide={title:string;bullets:string[];note?:string;sources:string[]}
 export default function PresentationViewer({title,slides,renderSources,editable=false}:{title:string;slides:Slide[];renderSources:(keys:string[])=>ReactNode;editable?:boolean}){
  const [draft,setDraft]=useState(slides)
  const [editing,setEditing]=useState<{index:number;title:string;body:string}|null>(null)
