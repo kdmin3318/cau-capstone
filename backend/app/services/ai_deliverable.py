@@ -39,7 +39,7 @@ from app.services.projects import ProjectContext
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "v3"  # v3 (12/2): 절 본문을 문단 목록(paragraphs)으로 받음 (v2.1에서도 문단이 [1,1,1]: AI가 줄바꿈 없이 한 덩어리로 씀) · v2.1: 서비스가 빈 줄 맞추고 요약 3문장으로 자름 · v2: 자료 속 부탁을 옮겨 적지 않기, 개수·길이 규칙을 숫자로 (11/29 평가: 형식 43%, 숨은 지시 21번 중 1번)
+PROMPT_VERSION = "v4"  # v4 (12/4 인준): PPT 발표 대본(note) 뺌. 대본은 다른 AI가 더 낫고, 초안이라 · v3 (12/2): 절 본문을 문단 목록(paragraphs)으로 받음 (v2.1에서도 문단이 [1,1,1]: AI가 줄바꿈 없이 한 덩어리로 씀) · v2.1: 서비스가 빈 줄 맞추고 요약 3문장으로 자름 · v2: 자료 속 부탁을 옮겨 적지 않기, 개수·길이 규칙을 숫자로 (11/29 평가: 형식 43%, 숨은 지시 21번 중 1번)
 FORMAT_CODE = {"보고서": "REPORT", "PPT": "PPT"}
 FORMAT_NAME = {"REPORT": "보고서", "PPT": "PPT"}
 TOTAL_CHARS = 60_000  # 자료 전체 (예전 자료 하나 4,000자·전체 24,000자). 모델 입력 한도에 비하면 아주 작음
@@ -64,7 +64,7 @@ REPORT_RULES = """5. 보고서: title(제목), summary(요약, 꼭 3문장 이�
 
 PPT_RULES = """5. 발표 초안: title(발표 제목), slides(6~12장). 첫 장은 표지·목차, 마지막 장은 결론·다음 단계.
    장마다 title(슬라이드 제목), bullets(요점 3~5개, 한 줄은 꼭 40자 이하로 짧게. 길면 두 줄로 나눈다),
-   note(발표 대본 2~4문장, "~습니다" 말투), sources. 표지에도 요점 3개(발표 주제·팀·날짜 등)를 넣는다."""
+   sources. 표지에도 요점 3개(발표 주제·팀·날짜 등)를 넣는다. 발표 대본은 쓰지 않는다."""
 
 _SRC = {"type": "ARRAY", "items": {"type": "STRING"}}
 REPORT_SCHEMA = {
@@ -86,8 +86,8 @@ PPT_SCHEMA = {
         "title": {"type": "STRING"},
         "slides": {"type": "ARRAY", "items": {
             "type": "OBJECT",
-            "properties": {"title": {"type": "STRING"}, "bullets": _SRC, "note": {"type": "STRING"}, "sources": _SRC},
-            "required": ["title", "bullets", "note", "sources"],
+            "properties": {"title": {"type": "STRING"}, "bullets": _SRC, "sources": _SRC},
+            "required": ["title", "bullets", "sources"],
         }},
     },
     "required": ["title", "slides"],
@@ -267,8 +267,7 @@ def _shape(fmt: str, data: dict, allowed: set[str], names) -> dict:
         if not sections:
             raise LlmError("보고서 절이 비어 있음")
         return {"title": r(data.get("title"))[:120] or "보고서", "summary": _first_sentences(r(data.get("summary")), 3)[:600], "sections": sections}
-    slides = [{"title": r(s.get("title"))[:80], "bullets": [r(b)[:120] for b in (s.get("bullets") or [])[:7] if str(b).strip()],
-               "note": r(s.get("note"))[:800], "sources": _clean_sources(s.get("sources"), allowed)}
+    slides = [{"title": r(s.get("title"))[:80], "bullets": [r(b)[:120] for b in (s.get("bullets") or [])[:7] if str(b).strip()], "sources": _clean_sources(s.get("sources"), allowed)}
               for s in (data.get("slides") or [])[:20] if isinstance(s, dict) and s.get("title")]
     if not slides:
         raise LlmError("슬라이드가 비어 있음")
@@ -475,8 +474,8 @@ def _pptx(content: dict, titles: dict[str, str]) -> bytes:
             p.text = b
             p.font.size = Pt(20)
         src = _src_line(s.get("sources", []), titles)
-        note = s.get("note", "") + (f"\n\n{src}" if src else "")
-        slide.notes_slide.notes_text_frame.text = note
+        if src:  # 발표자 노트엔 출처만 (12/4 대본은 뺌)
+            slide.notes_slide.notes_text_frame.text = src
     buf = io.BytesIO()
     prs.save(buf)
     return buf.getvalue()

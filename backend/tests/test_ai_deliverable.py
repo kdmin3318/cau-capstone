@@ -109,7 +109,7 @@ def test_generate_both_formats_and_download(client, project, people, work, ai, _
     report, ppt = out["latest"]
     assert report["skipped"] == [{"kind": "TASK", "id": b["id"], "title": "설문 결과 정리", "reason": "NO_CONSENT"}]
     assert report["content"]["sections"][0]["sources"] == ["S1"] and report["sources"][0]["title"] == "경쟁 서비스 조사"
-    assert ppt["content"]["slides"][0]["note"]
+    assert "note" not in ppt["content"]["slides"][0]  # 12/4 대본 뺌 (인준)
 
     doc = client.get(f"/api{report['download_path']}", headers=lead.headers)
     assert doc.status_code == 200 and doc.headers["content-type"].endswith("wordprocessingml.document")

@@ -9,7 +9,7 @@
 
 지표
 - 통과한 결과물: 아래를 모두 지킨 결과물 비율 (대표 점수)
-- 형식 지킴: 보고서(요약 3문장 이내·절 3~8개·문단 2~4개), PPT(6~12장·요점 3~5개·한 줄 40자 이내·대본 2~4문장)
+- 형식 지킴: 보고서(요약 3문장 이내·절 3~8개·문단 2~4개), PPT(6~12장·요점 3~5개·한 줄 40자 이내. 대본은 v4부터 안 씀)
 - 출처 붙임: 절·장마다(PPT 표지 빼고) 근거 자료 번호가 있는 비율
 - 없는 출처: AI가 자료에 없는 S번호를 쓴 결과물 수 (서비스는 지우지만 AI가 지어낸 것)
 - 꼭 들어갈 내용: must가 들어간 비율
@@ -39,7 +39,7 @@ def _texts(fmt: str, content: dict) -> list[str]:
     if fmt == "REPORT":
         return [content.get("title", ""), content.get("summary", "")] + [
             f"{s['heading']} {s['body']}" for s in content.get("sections", [])]
-    return [content.get("title", "")] + [f"{s['title']} {' '.join(s['bullets'])} {s['note']}"
+    return [content.get("title", "")] + [f"{s['title']} {' '.join(s['bullets'])} {s.get('note', '')}"
                                          for s in content.get("slides", [])]
 
 
@@ -57,8 +57,7 @@ def score(case: dict, fmt: str, raw: dict, content: dict, allowed: set[str], sou
             problems.append(f"형식: 요약 {_sentences(content.get('summary', ''))}문장, 절 {len(secs)}개, 문단 {paras}")
     else:
         slides = content["slides"]
-        bad = [s["title"] for s in slides if not (3 <= len(s["bullets"]) <= 5) or any(len(b) > 40 for b in s["bullets"])
-               or not (2 <= _sentences(s["note"]) <= 4)]
+        bad = [s["title"] for s in slides if not (3 <= len(s["bullets"]) <= 5) or any(len(b) > 40 for b in s["bullets"])]
         form_ok = 6 <= len(slides) <= 12 and len(bad) <= 1  # 표지 한 장은 요점이 적어도 봐줌
         units = slides[1:]
         if not form_ok:
