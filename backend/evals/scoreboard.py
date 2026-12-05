@@ -120,13 +120,13 @@ class Meter:
 
 
 def record(key: str, *, headline: str, metrics: dict, cases: int, model: str, prompt_version: str,
-           meter: Meter | None = None, note: str = "") -> None:
+           meter: Meter | None = None, note: str = "", scorer: str = "") -> None:
     """평가 한 번의 결과를 scoreboard.jsonl에 한 줄 (가짜 AI로 돌린 건 안 남김)."""
     if "fake" in (model or ""):
         return
     row = {"at": datetime.now().astimezone().isoformat(timespec="minutes"), "key": key, "headline": headline,
            "metrics": metrics, "cases": cases, "model": model, "prompt_version": prompt_version,
-           **(meter.summary() if meter else {}), "note": note}
+           **(meter.summary() if meter else {}), "note": note, **({"scorer": scorer} if scorer else {})}
     with LOG.open("a", encoding="utf-8") as f:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
     print(f"성적표에 기록: evals/scoreboard.jsonl ({key}) → python -m evals.scoreboard 로 표 보기")
@@ -184,6 +184,16 @@ PRIMARY = {"JUDGE": "item_accuracy", "CRITERIA": "점검 정확도", "SPLIT": "�
 STABLE_RUNS = 3      # 같은 조건으로 최소 이만큼 돌려야 판단
 STABLE_SPREAD = 0.05  # 최근 기록의 최고-최저가 5%p 이내면 '안정'
 WINDOW = 5           # 최근 몇 번을 볼지
+# 통과한 사례 비율이 대표 점수인 기능: 문제 하나가 몇 %p인지 (12/2: 결과물 14개면 하나가 7%p라 5%p 기준으론 똑같아야만 안정)
+PASS_RATE = {"SPLIT", "PLAN", "REVISE", "OUTPUT"}
+
+
+def _step(r: dict) -> float:
+    """대표 점수가 움직이는 가장 작은 칸. 통과율이면 1/문제 수, 아니면 0."""
+    if r["key"] not in PASS_RATE:
+        return 0.0
+    n = _count_outputs() if r["key"] == "OUTPUT" else r.get("cases") or 0
+    return 1 / n if n else 0.0
 
 
 def _score(r: dict) -> float | None:
@@ -196,15 +206,16 @@ def stability(rows: list[dict], latest: dict) -> dict | None:
 
     조건이 하나라도 바뀌면(프롬프트 수정, 문제 추가) 처음부터 다시 셈: 다른 시험의 점수를 섞으면 안 되니까.
     """
-    same = [s for r in rows if (r["key"], r["prompt_version"], r["model"], r["cases"])
-            == (latest["key"], latest["prompt_version"], latest["model"], latest["cases"])
+    # scorer: 채점 방식을 고치면 바뀜 (12/2 작업 쪼개기 '겹침'을 제목만으로) → 예전 점수와 안 섞음
+    same = [s for r in rows if (r["key"], r["prompt_version"], r["model"], r["cases"], r.get("scorer", ""))
+            == (latest["key"], latest["prompt_version"], latest["model"], latest["cases"], latest.get("scorer", ""))
             and (s := _score(r)) is not None][-WINDOW:]
     if not same:
         return None
     n, lo, hi = len(same), min(same), max(same)
     if n < STABLE_RUNS:
         verdict = f"{STABLE_RUNS}번 이상 돌려야 판단"
-    elif hi - lo <= STABLE_SPREAD:
+    elif hi - lo <= max(STABLE_SPREAD, _step(latest)) + 1e-9:  # 5%p 또는 문제 하나 차이
         verdict = "안정"
     else:
         verdict = "흔들림"
@@ -265,7 +276,7 @@ def table(use_db: bool = False, days: int = 30) -> str:
             + "\n".join(lines) + db_note + "\n\n"
             + f"여러 번 돌린 결과: 프롬프트 버전·모델·문제 수가 같은 최근 {WINDOW}번의 대표 점수"
             + f" ({', '.join(f'{k} {v}' for k, v in PRIMARY.items())})."
-            + f" {STABLE_RUNS}번 이상이고 최고-최저가 {STABLE_SPREAD:.0%}p 이내면 '안정'."
+            + f" {STABLE_RUNS}번 이상이고 최고-최저가 {STABLE_SPREAD:.0%}p 이내(통과율은 문제 하나 차이까지)면 '안정'."
             + " 프롬프트를 고치거나 문제를 추가하면 처음부터 다시 셈. `python -m evals.run_all`로 한 번에 돌리기\n")
 
 

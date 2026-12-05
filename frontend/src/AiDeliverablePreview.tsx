@@ -1,3 +1,5 @@
+import PresentationViewer from "./PresentationViewer"
+import AiTeamUsage from "./AiTeamUsage"
 import { demoMode } from "./demoApi"
 import AiDeliverableResult from "./AiDeliverableResult"
 import { useState } from "react"
@@ -6,8 +8,11 @@ import { navigate } from "./router"
 function DemoDeliverablePreview({task,projectId,projectName,onBack}:{task:Task;projectId:string;projectName:string;onBack:()=>void}) {
  const assignment=task.aiAssignment!
  const [format,setFormat]=useState(assignment.formats[0])
+ const [previewRevision,setPreviewRevision]=useState(0)
  const sources=assignment.sources||[]
  const confirmed=sources.filter(s=>s.confirmed).length
+ const slides=[{title:projectName,bullets:["프로젝트 발표 초안","선택한 자료를 바탕으로 구성할 슬라이드예요."],note:"",sources:[]},...sources.map((source,i)=>({title:source.title,bullets:[source.confirmed?"확인된 작업 · 내용을 정리할 자리예요.":"확인 전 자료 · 내용을 검토한 뒤 채워 주세요."],note:"실제 AI 생성 전의 구성 예시입니다.",sources:[String(i)]}))]
+ if(format==="PPT")return <main className="ai-deliverable slide-gallery-page"><button onClick={onBack} className="text-sm text-muted">← {projectName} / 팀 홈</button><div className="slide-gallery-heading"><div><h1>{projectName} · 발표 초안</h1><p>구성 미리보기 · 자료 {sources.length}개 · 슬라이드 {slides.length}장</p></div><AiTeamUsage projectId={projectId}/></div><div className="slide-gallery-toolbar">{assignment.formats.map(f=><button key={f} aria-pressed={format===f} onClick={()=>setFormat(f)}>{f==="PPT"?"발표 초안":"보고서"}</button>)}<button disabled title="실제 생성된 PPT 파일이 없는 데모 구성 미리보기입니다.">PPT 내려받기 · 생성 후 가능</button><button type="button" onClick={()=>{if(window.confirm("수정한 내용을 지우고 처음 데모 구성으로 되돌릴까요?"))setPreviewRevision(v=>v+1)}}>구성 초기화 (데모)</button></div><PresentationViewer key={`${task.id}-${previewRevision}`} title={projectName} slides={slides} editable renderSources={keys=><>{keys.map(key=>{const source=sources[Number(key)];return source?.kind==="TASK"?<button key={key} onClick={()=>navigate(`/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(source.id)}`)}>출처 · {source.title} ↗</button>:source?<span key={key}>출처 · {source.title}</span>:null})}</>}/></main>
  return <main className="ai-deliverable">
  <button onClick={onBack} className="text-sm text-muted">← {projectName} / 팀 홈</button>
  <header><h1>{task.title}</h1><span className="ai-preview-tag">구성 미리보기</span><p>✦ AI 팀원 담당 · 결과물 {assignment.formats.map(f=>f==="PPT"?"발표 초안 (pptx)":"보고서 취합본").join(", ")}</p></header>

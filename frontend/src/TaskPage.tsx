@@ -1,17 +1,18 @@
+import {demoMode} from "./demoApi"
 import { TaskRecentActivity, RelatedRecords } from "./ActivityDetail"
 import { personName } from "./people"
 import AiDeliverablePreview from "./AiDeliverablePreview"
 import TaskTimeline from "./TaskTimeline"
 import TaskComments from "./TaskComments"
 import { downloadFile } from "./api"
-import AiPanel from "./AiPanel"
+import AiPanel, {ConditionCheckResult} from "./AiPanel"
 import TaskStatusBadge, { statusLabel } from "./TaskStatusBadge"
 import { useEffect, useRef, useState } from "react"
 import { EditorContent, useEditor } from "@tiptap/react"
 import StarterKit from "@tiptap/starter-kit"
 import { Markdown } from "@tiptap/markdown"
 import { request, unwrap, ApiError } from "./api"
-import { saveTask, type TaskInput, getTaskDetail, parseTaskDetail, taskPath, type AiCheck, type TaskDetailData, type TaskPageData } from "./taskApi"
+import { saveCriterionCheck, saveTask, type TaskInput, getTaskDetail, parseTaskDetail, taskPath, type AiCheck, type TaskDetailData, type TaskPageData } from "./taskApi"
 import { ConditionRows, TaskActions } from "./TaskEditor"
 import type { Person } from "./people"
 
@@ -34,7 +35,24 @@ function Workspace({ initial, projectId, taskId, projectName, people, onBack, on
  const path = taskPath(projectId, taskId)
  const [data, setData] = useState(initial)
  const [editing,setEditing]=useState<"people"|"dates"|"conditions"|null>(null)
- const [checkedConditions, setCheckedConditions] = useState<number[]>([])
+ const [checkSaving,setCheckSaving]=useState(false)
+ const checkLock=useRef(false)
+ const [checkMessage,setCheckMessage]=useState("")
+ const matchingCheck=(index:number)=>data.criteriaChecks?.find(item=>item.index===index&&item.criterion===data.task.conditions[index])
+ const checkedConditions=data.task.conditions.flatMap((_,index)=>matchingCheck(index)?.checked?[index]:[])
+ async function setManual(index:number,checked:boolean){
+  if(checkLock.current||locked.current||!matchingCheck(index))return
+  checkLock.current=true;setCheckSaving(true);setCheckMessage("")
+  try{
+   const next=await saveCriterionCheck(projectId,taskId,index,data.task.conditions[index],checked)
+   if(alive.current){setData(next);setCheckMessage("체크를 저장했어요.");onChanged();window.dispatchEvent(new CustomEvent("team-plan-changed",{detail:{projectId}}))}
+  }catch(e){
+   if(alive.current){setCheckMessage(e instanceof ApiError&&e.body.code==="CRITERIA_CHANGED"?"완료 조건이 변경됐어요. 최신 조건을 확인하고 다시 체크해 주세요.":e instanceof ApiError&&e.status===403?"담당자만 완료 조건을 체크할 수 있어요.":e instanceof Error?e.message:"체크를 저장하지 못했어요. 다시 시도해 주세요.")
+    if(e instanceof ApiError&&(e.status===403||e.status===404||e.status===409)){try{const next=await getTaskDetail(projectId,taskId);if(alive.current)setData(next)}catch{}}
+   }
+  }finally{checkLock.current=false;if(alive.current)setCheckSaving(false)}
+ }
+
  const [commentCount, setCommentCount] = useState(initial.task.commentCount ?? 0)
  const [saveLabel, setSaveLabel] = useState(initial.page.last_saved_at ? `저장됨 ${time(initial.page.last_saved_at)}` : "아직 저장하지 않았어요")
  const [error, setError] = useState("")
@@ -112,7 +130,7 @@ function Workspace({ initial, projectId, taskId, projectName, people, onBack, on
    }
    void act(async()=>{
     if(Object.keys(patch).length)await saveTask(projectId,patch,taskId)
-    if(kind==="conditions")setCheckedConditions([])
+
     await refresh()
     setEditing(null)
    })
@@ -125,7 +143,7 @@ function Workspace({ initial, projectId, taskId, projectName, people, onBack, on
  }
  async function refresh() { const next = await getTaskDetail(projectId, taskId); setData(next); onChanged() }
  async function act(action: () => Promise<void>) {
-  if (locked.current) return
+  if (locked.current||checkLock.current) return
   locked.current = true; setBusy(true); setError(""); clearTimeout(timer.current)
   try { if (!(await save())) return; await action() } catch (e) { setError(e instanceof Error ? e.message : "처리하지 못했어요.") } finally { locked.current = false; setBusy(false) }
  }
@@ -199,9 +217,10 @@ function Workspace({ initial, projectId, taskId, projectName, people, onBack, on
    <TaskComments path={path} count={commentCount} onCountChange={count => { setCommentCount(count); onChanged() }} />
    </div>
    <aside aria-label="작업 완료 확인" className="task-document-aside min-w-0 space-y-4">
-   <section className="document-panel compact-conditions"><div className="flex justify-between"><h2>완료 조건 {data.task.permissions?.can_edit && <button disabled={busy} className="ml-1 text-xs font-normal text-brand" onClick={()=>setEditing("conditions")}>수정</button>}</h2><span className="text-xs text-muted">{checkedConditions.filter(i => i < data.task.conditions.length).length} / {data.task.conditions.length}</span></div>{data.ai && <p className="mt-2 text-xs text-muted">오늘 AI 확인 {data.ai.used_today} / {data.ai.daily_limit}회</p>}{editing==="conditions" ? editForm("conditions") : <><div className="condition-progress"><i style={{width: `${data.task.conditions.length ? checkedConditions.filter(i => i < data.task.conditions.length).length / data.task.conditions.length * 100 : 0}%`}}/></div><ul className="condition-list">{data.task.conditions.map((condition, i) => <li key={i}><label><input type="checkbox" checked={checkedConditions.includes(i)} onChange={e => setCheckedConditions(current => e.target.checked ? [...current,i] : current.filter(value => value !== i))}/>{condition}</label></li>)}</ul>{!data.task.conditions.length && <p className="mt-3 text-sm text-muted">등록된 완료 조건이 없어요.</p>}</>}
-   <AiPanel data={data} busy={busy} onPreview={() => { void act(async () => { const check = unwrap(await request(`${path}/ai-check`, { method: "POST" })) as AiCheck; setData(old => ({ ...old, aiCheck: check })); await refresh() }) }}/></section>
-   <TaskRecentActivity projectId={projectId} taskId={taskId} refreshKey={data.page.last_saved_at+":"+commentCount+":"+JSON.stringify(data.task)}/>
+   <section className="document-panel compact-conditions"><div className="flex justify-between"><h2>완료 조건 {data.task.permissions?.can_edit && <button disabled={busy} className="ml-1 text-xs font-normal text-brand" onClick={()=>setEditing("conditions")}>수정</button>}</h2><span className="text-xs text-muted">{checkedConditions.filter(i => i < data.task.conditions.length).length} / {data.task.conditions.length}</span></div>{data.ai && <p className="mt-2 text-xs text-muted">오늘 AI 확인 {data.ai.used_today} / {data.ai.daily_limit}회</p>}{editing==="conditions" ? editForm("conditions") : <><div className="condition-progress"><i style={{width: `${data.task.conditions.length ? checkedConditions.filter(i => i < data.task.conditions.length).length / data.task.conditions.length * 100 : 0}%`}}/></div><ul className="condition-list">{data.task.conditions.map((condition, i) => <li key={i}><label><input type="checkbox" checked={checkedConditions.includes(i)} disabled={busy||checkSaving||!matchingCheck(i)} onChange={e => void setManual(i,e.target.checked)}/>{condition}</label>{matchingCheck(i)?.source==="MANUAL"?<div className="condition-manual-notice"><strong>{matchingCheck(i)?.checked?"직접 체크함":"직접 체크 해제함"}</strong><p>직접 변경한 체크가 AI 판정보다 우선해요.</p></div>:data.aiCheck?.status==="DONE"&&!data.aiCheck.criteria_changed&&data.aiCheck.items.filter(item=>item.index===i&&item.criterion===condition).map((item,index)=><ConditionCheckResult key={index} item={item} previousItems={data.aiCheck!.items.filter(previous=>previous.index<i&&previous.criterion===data.task.conditions[previous.index]&&matchingCheck(previous.index)?.source!=="MANUAL")}/>)}</li>)}</ul>{!data.task.conditions.length && <p className="mt-3 text-sm text-muted">등록된 완료 조건이 없어요.</p>}</>}
+   <p role="status" className="text-xs text-muted mt-2">{checkSaving?"체크 저장 중…":checkMessage||(data.criteriaChecks===null?"담당자만 완료 조건을 체크할 수 있어요.":demoMode?"데모 체크는 새로고침하면 초기화돼요. AI 재확인 시에는 유지돼요.":"체크는 서버에 저장돼요. 직접 변경한 체크는 AI 재확인 후에도 유지돼요.")}</p>
+   <AiPanel inlineResults data={data} busy={busy||checkSaving} onPreview={() => { void act(async () => { const check = unwrap(await request(`${path}/ai-check`, { method: "POST" })) as AiCheck; setData(old => ({ ...old, aiCheck: check })); await refresh() }) }}/></section>
+   <TaskRecentActivity projectId={projectId} taskId={taskId} refreshKey={data.page.last_saved_at+":"+commentCount+":"+JSON.stringify(data.task)+":"+JSON.stringify(data.criteriaChecks)}/>
    </aside>
    </div>
    {data.task.status === "보완 필요" && <div className="flex flex-wrap gap-3">{data.canEditBody && <button disabled={busy} className={button} onClick={() => editor?.commands.focus("end")}>계속 쓰기</button>}{data.canSubmit && <button disabled={busy || conflict} className={button} onClick={() => { void act(async () => { const result = await request(`${path}/finish-as-is`, { method: "POST" }); setData(parseTaskDetail(result)); onChanged() }) }}>이대로 마치기</button>}</div>}

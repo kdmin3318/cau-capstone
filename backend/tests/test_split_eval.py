@@ -29,3 +29,18 @@ def test_problems_are_caught():
 def test_fake_run_does_not_crash(capsys):
     assert rs.main(["--fake", "--only", "P01"]) == 0
     assert "통과한 사례" in capsys.readouterr().out
+
+
+def test_overlap_looks_at_titles_only():
+    """12/2: 설명에 '당근마켓은 빼고'라고 쓴 건 겹침이 아님."""
+    from datetime import date
+
+    from evals.split.run_split import score
+
+    case = {"start": "2026-12-01", "end": "2026-12-07", "must": [], "must_not": [["당근"]]}
+    task = {"start_date": "2026-12-01", "due_date": "2026-12-02", "criteria": ["비교표 1장", "서비스 3곳"]}
+    ok = score(case, {"tasks": [{**task, "title": "경쟁 앱 비교", "description": "당근마켓은 빼고 봐요."}] * 2},
+               date(2026, 12, 1))
+    bad = score(case, {"tasks": [{**task, "title": "당근마켓 다시 조사", "description": "다시 봐요."}] * 2},
+                date(2026, 12, 1))
+    assert not ok["overlap"] and bad["overlap"]

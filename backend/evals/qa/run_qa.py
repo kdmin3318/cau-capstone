@@ -4,6 +4,8 @@
     B  서버 검색      작업 목록·팀 메모 + 질문과 맞는 조각 6개(BM25)를 넣고 호출. 모자라면 AI가 도구로 더 찾음 (최대 3번)
     C  도구만         작업 목록·팀 메모만 주고 AI가 검색·읽기 도구로 찾아서 답함 (최대 3번)
     D  B + 임베딩     B의 검색에 '뜻으로 찾기'(Gemini 임베딩)를 섞음 (동의어 대비)
+    S  서비스 그대로  지금 서비스의 프롬프트(assistant.SYSTEM_PROMPT)·응답 형식으로 B처럼 고른 자료를 넣고 호출 1번 (12/4)
+                      채점은 화면에 보이는 것: 답 + 조언 + 인용 + 작업 카드(제목·담당·상태). 성적표 '채팅 답변'은 이걸로
 
 재는 것: 답 정확도, 근거 찾음(정답이 있는 원문이 AI에게 들어갔나), 질문당 호출 수, 응답 시간, 보낸 글자 수.
 
@@ -30,8 +32,9 @@ from datetime import date, datetime
 from pathlib import Path
 
 QA_DIR = Path(__file__).resolve().parent
-METHODS = ("A", "B", "C", "D")
-METHOD_NAMES = {"A": "지금 방식 (앞 1,500자)", "B": "서버 검색 + 필요할 때 도구", "C": "도구만", "D": "B + 임베딩"}
+METHODS = ("A", "B", "C", "D", "S")
+METHOD_NAMES = {"A": "지금 방식 (앞 1,500자)", "B": "서버 검색 + 필요할 때 도구", "C": "도구만", "D": "B + 임베딩",
+                "S": "서비스 프롬프트 그대로"}
 PAGE_EXCERPT = 1_500  # 지금 서비스(assistant.PAGE_EXCERPT)와 같은 값
 TOP_K = 6
 RETRY_WAITS = (10, 30)  # 일시 오류(503·429·시간 초과)면 이만큼 기다렸다 다시
@@ -282,8 +285,12 @@ class FakeQA:
         from app.services.llm_client import LlmReply
         from app.services.retrieval import query_terms
 
-        question = user.rsplit("[질문]", 1)[-1].strip()
-        if "search" in schema["properties"]["action"]["enum"] and "[검색 결과" not in user and "[도구 결과" not in user:
+        if "action" not in schema["properties"]:  # 방식 S (서비스 응답 형식)
+            question = user.rsplit("<question>", 1)[-1].replace("</question>", "").strip()
+            user = user.replace("<question>", "[질문]")
+        else:
+            question = user.rsplit("[질문]", 1)[-1].strip()
+        if "action" in schema["properties"] and "search" in schema["properties"]["action"]["enum"] and "[검색 결과" not in user and "[도구 결과" not in user:
             return LlmReply({"action": "search", "query": question, "chunk": "", "answer": "", "sources": []}, self.model)
         terms = set(query_terms(question))
         best, score = "", 0
@@ -291,13 +298,52 @@ class FakeQA:
             s = sum(1 for t in terms if t in line.lower())
             if s > score:
                 best, score = line.strip(), s
-        return LlmReply({"action": "answer", "answer": best or "자료에서 찾지 못했어요", "sources": [], "query": "", "chunk": ""},
-                        self.model)
+        return LlmReply({"action": "answer", "answer": best or "자료에서 찾지 못했어요", "sources": [], "query": "", "chunk": "",
+                         "advice": "", "quote": "", "quote_source": "", "task_ids": [], "memory": []}, self.model)
+
+
+def run_service(q, corpus, index, searcher, client):
+    """S: 서비스 프롬프트·응답 형식 그대로. 화면에 보이는 글(답·조언·인용·작업 카드)을 이어 붙여 채점."""
+    from app.services import assistant
+    from app.services.llm_client import LlmError
+
+    started = time.monotonic()
+    # 서비스(assistant.focus)처럼: 작업 목록·팀 메모는 다 + 질문과 맞는 조각만 (도구 없이 호출 1번)
+    context = context_base(corpus, index) + "\n\n" + show_chunks(
+        [c for _, c in searcher.search(q["question"], TOP_K)], "검색 결과: 질문과 맞는 조각")
+    user = assistant.compose_user_prompt(context, "", q["question"])
+    reply, error = None, ""
+    for wait in (*RETRY_WAITS, None):
+        try:
+            reply = client.chat_json(assistant.SYSTEM_PROMPT, user, schema=assistant.RESPONSE_SCHEMA)
+            break
+        except LlmError as e:
+            error = str(e)
+            if wait is None or not any(m in error for m in ("429", "500", "503", "Timeout", "시간")):
+                break
+            time.sleep(wait)
+    d = reply.data if reply is not None and isinstance(reply.data, dict) else {}
+    tasks = {t["key"]: t for t in corpus["tasks"]}
+    cards = []
+    for tid in d.get("task_ids") or []:
+        t = tasks.get(f"T{tid}")
+        if t:
+            cards.append(f"{t['title']} · {', '.join(t['assignees'])} · {STATUS_KO.get(t['status'], t['status'])}")
+    shown = "\n".join(x for x in [str(d.get("answer") or ""), str(d.get("advice") or ""), str(d.get("quote") or ""), *cards] if x)
+    return {
+        "method": "S", "id": q["id"], "category": q["category"], "answer": shown,
+        "sources": [str(s) for s in d.get("sources") or []], "calls": 1 if reply is not None else 0, "tool_uses": 0,
+        "chars": len(assistant.SYSTEM_PROMPT) + len(user), "seconds": round(time.monotonic() - started, 2),
+        "error": "" if reply is not None else error, "evidence_found": evidence_found(q, context),
+        "correct": reply is not None and is_correct(q, shown),
+    }
 
 
 def run_one(method, q, corpus, index, searcher, client, delay):
     from app.services.llm_client import LlmError
 
+    if method == "S":
+        return run_service(q, corpus, index, searcher, client)
     started = time.monotonic()
     if method == "A":
         context = context_current(corpus)
@@ -517,17 +563,21 @@ def main(argv=None) -> int:
     out.write_text(json.dumps({"model": client.model, "embed_model": getattr(embedder, "model", None), "summary": summ,
                                "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"\n자세한 결과: {out}")
-    if not fake and "B" in summ and summ["B"]["errors"] > len(questions) * 0.2:
-        print(f"\n방식 B 호출 실패가 {summ['B']['errors']}번이라 성적표에 안 남겼어요 (20% 넘으면 숫자를 믿기 어려움). 나중에 다시 돌려 주세요.")
-    elif not fake and "B" in summ:  # 서비스와 같은 방식(B)만 성적표에
+    # 성적표엔 서비스 그대로(S)를, 없으면 예전처럼 B를 (12/4: B는 검색 실험용 프롬프트라 서비스 프롬프트를 못 봄)
+    m = "S" if "S" in summ else "B"
+    if not fake and m in summ and summ[m]["errors"] > len(questions) * 0.2:
+        print(f"\n방식 {m} 호출 실패가 {summ[m]['errors']}번이라 성적표에 안 남겼어요 (20% 넘으면 숫자를 믿기 어려움). 나중에 다시 돌려 주세요.")
+    elif not fake and m in summ:
+        from app.services import assistant
         from evals.scoreboard import record
 
-        b = summ["B"]
+        b = summ[m]
         record("ASK", headline=f"정답률 {b['accuracy']:.0%} · 지어냄 {b['made_up']:.0%}" if b.get("made_up") is not None
                else f"정답률 {b['accuracy']:.0%}",
                metrics={k: b.get(k) for k in ("accuracy", "evidence", "made_up", "errors")},
-               cases=len(questions), model=client.model, prompt_version="qa-B (검색 실험용 프롬프트)",
-               meter=client, note="방식 B: 서버 검색 + 필요할 때 도구")
+               cases=len(questions), model=client.model,
+               prompt_version=assistant.PROMPT_VERSION if m == "S" else "qa-B (검색 실험용 프롬프트)",
+               meter=client, note="방식 S: 서비스 프롬프트 그대로" if m == "S" else "방식 B: 서버 검색 + 필요할 때 도구")
     if not args.no_log and not fake:
         log = QA_DIR / "experiment-log.md"
         if not log.exists():

@@ -64,7 +64,7 @@ def _match(rule: dict, c: dict) -> bool:
         return False
     if "max" in rule and not (v and v <= rule["max"]):
         return False
-    if "words" in rule and not all(w in _text(c) for w in rule["words"]):
+    if "words" in rule and not all(any(x in _text(c) for x in w.split("|")) for w in rule["words"]):  # | 는 '또는'
         return False
     return not ("due_max" in rule and not (after.get("due_date") and after["due_date"] <= rule["due_max"]))
 

@@ -1,3 +1,4 @@
+import {criteriaCheckAction} from "./criteriaActivity"
 import {request} from "./api"
 import ActivityDetail, { activityLabels } from "./ActivityDetail"
 import AssistantChat from "./AssistantChat"
@@ -17,7 +18,7 @@ import TeamPlan from "./TeamPlan"
 import ProjectHome from "./ProjectHome"
 
 import type { Project } from "./projectStore"
-import { ApiError, changePassword, deleteProject, dismissAttention, listAttention, listNotifications, markAllNotificationsRead, markNotificationRead, reassignTask, respondNotification, unreadNotificationCount, type AttentionItem, type NotificationItem, downloadFile, leaveProject, listActivity, listTeamFiles, regenerateInviteCode, removeMember, transferLeader, updateProjectInfo, type ActivityItem, type TeamFileItem, confirmEmail, confirmPasswordReset, errorMessage, fetchMe, fetchProfile, getProject, hasAccessToken, listProjects, login, logoutEverywhere, requestPasswordReset, resendVerificationCode, setAccessToken, signup, updateProfile, withdraw, type AuthUser, type Profile } from "./api"
+import { unwrap, ApiError, changePassword, deleteProject, dismissAttention, listAttention, listNotifications, markAllNotificationsRead, markNotificationRead, reassignTask, respondNotification, unreadNotificationCount, type AttentionItem, type NotificationItem, downloadFile, leaveProject, listActivity, listTeamFiles, regenerateInviteCode, removeMember, transferLeader, updateProjectInfo, type ActivityItem, type TeamFileItem, confirmEmail, confirmPasswordReset, errorMessage, fetchMe, fetchProfile, getProject, hasAccessToken, listProjects, login, logoutEverywhere, requestPasswordReset, resendVerificationCode, setAccessToken, signup, updateProfile, withdraw, type AuthUser, type Profile } from "./api"
 import { navigate, useRoute, returnPath } from "./router"
 
 
@@ -779,7 +780,34 @@ function AttentionBanner({ project, onOpenTask }: { project: Project; onOpenTask
   const [items, setItems] = useState<AttentionItem[]>([])
   const [reload, setReload] = useState(0)
   const [message, setMessage] = useState("")
-  const [target, setTarget] = useState<Record<string, string>>({})
+  const [filter,setFilter]=useState("ALL"),[collapsed,setCollapsed]=useState(false),[picker,setPicker]=useState<string|null>(null),[busy,setBusy]=useState(false)
+  const [assigned,setAssigned]=useState<string[]>([])
+  const [pending,setPending]=useState<{key:string;text:string;timer:ReturnType<typeof setTimeout>;unload:(e:BeforeUnloadEvent)=>void}|null>(null)
+  function queueAction(key:string,text:string,job:()=>Promise<void>){
+    if(busy||pending)return
+    setPicker(null);setMessage("");setBusy(true)
+    const unload=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=""}
+    window.addEventListener("beforeunload",unload)
+    const timer=setTimeout(async()=>{
+      setPending(null)
+      try{await job();setMessage(text);setReload(v=>v+1)}catch(e){setMessage(errorMessage(e,"처리하지 못했어요. 다시 시도해 주세요."))}finally{window.removeEventListener("beforeunload",unload);setBusy(false)}
+    },6000)
+    setPending({key,text,timer,unload})
+  }
+  function undoAction(){if(!pending)return;clearTimeout(pending.timer);window.removeEventListener("beforeunload",pending.unload);setPending(null);setBusy(false);setMessage("처리를 취소했어요.")}
+
+  async function openPicker(a:AttentionItem,key:string){setBusy(true);setMessage("");try{const raw=unwrap(await request(`/projects/${encodeURIComponent(project.id)}/tasks/${a.taskId}`)) as {assignees?:{id?:string|number;user_id?:string|number}[]};setAssigned((raw.assignees??[]).map(p=>String(p.user_id??p.id)));setPicker(key)}catch(e){setMessage(errorMessage(e,"담당자를 불러오지 못했어요."))}finally{setBusy(false)}}
+  async function assign(a:AttentionItem,to:string){
+    if(a.kind!=="HELP_REQUESTED"){await reassignTask(project.id,a.taskId,a.userId,to)}else{
+      const path=`/projects/${encodeURIComponent(project.id)}/tasks/${a.taskId}`
+      const raw=unwrap(await request(path)) as {assignees?:{id?:string|number;user_id?:string|number}[]}
+      const ids=(raw.assignees??[]).map(p=>Number(p.user_id??p.id))
+      await request(path,{method:"PATCH",body:JSON.stringify({assignee_ids:[...new Set([...ids,Number(to)])]})})
+      window.dispatchEvent(new CustomEvent("team-plan-changed",{detail:{projectId:project.id}}))
+      if(a.key)try{await dismissAttention(project.id,a.key)}catch{throw new Error("팀원은 추가됐지만 요청 확인 처리가 실패했어요. ‘확인했어요’를 눌러 주세요.")}
+    }
+    window.dispatchEvent(new CustomEvent("team-plan-changed",{detail:{projectId:project.id}}));setPicker(null)
+  }
   useEffect(() => {
     if (project.my_role !== "LEADER") return
     const controller = new AbortController()
@@ -798,52 +826,19 @@ function AttentionBanner({ project, onOpenTask }: { project: Project; onOpenTask
     load()
     return () => { controller.abort(); stop() }
   }, [project.id, project.my_role, reload])
-  if (project.my_role !== "LEADER" || items.length === 0) return message ? <p role="status" className="mx-auto mt-4 max-w-dashboard px-5 text-sm font-bold text-success md:px-8">{message}</p> : null
-  const run = async (job: () => Promise<void>, done: string) => {
-    setMessage("")
-    try { await job(); setMessage(done); setReload(v => v + 1) } catch (e) { setMessage(errorMessage(e, "처리하지 못했어요.")) }
-  }
-  return (
-    <section aria-label="조장 확인 필요" className="mx-auto mt-4 max-w-dashboard px-5 md:px-8">
-      <div className="rounded-card border border-warning/40 bg-warning-soft p-4">
-        <p className="flex items-center gap-2 text-sm font-extrabold text-warning"><Icon name="warning" className="size-4" /> 확인이 필요한 작업 {items.length}개</p>
-        <ul className="mt-3 grid gap-2">
-          {items.map((a, i) => {
-            const key = a.key || `${a.kind}-${a.taskId}-${a.userId}-${i}`
-            const others = project.people.filter(p => p.id !== a.userId)
-            return (
-              <li key={key} className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 text-sm">
-                <span className="rounded-full bg-warning-soft px-2 py-0.5 text-xs font-bold text-warning">{ATTENTION_LABEL[a.kind] ?? a.kind}</span>
-                <button onClick={() => onOpenTask(a.taskId)} className="font-bold hover:underline">{a.taskTitle}</button>
-                <span className="text-muted">{a.kind === "NO_ASSIGNEE" ? (a.userName ? `· ${a.userName}님이 맡던 작업` : "") : `· ${a.userName}`}{a.requestedDueDate ? ` · ${a.requestedDueDate}까지 원함` : ""}{a.note ? ` · "${a.note}"` : ""}</span>
-                <span className="ml-auto flex flex-wrap items-center gap-2">
-                  {(a.kind === "NO_RESPONSE" || a.kind === "HELP_REQUESTED") && others.length > 0 && (
-                    <>
-                      <select value={target[key] ?? ""} onChange={e => setTarget({ ...target, [key]: e.target.value })} aria-label="재배정할 팀원" className="rounded-lg border border-line px-2 py-1 text-xs">
-                        <option value="">재배정할 팀원</option>
-                        {others.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                      </select>
-                      <button disabled={!target[key]} onClick={() => void run(() => reassignTask(project.id, a.taskId, a.userId, target[key]), "재배정했어요. 새 담당자에게 알림이 갔어요.")} className="rounded-lg bg-brand px-3 py-1 text-xs font-bold text-white disabled:opacity-40">재배정</button>
-                    </>
-                  )}
-                  {a.kind === "EXTENSION_REQUESTED" && <>{a.key&&a.requestedDueDate&&<button onClick={()=>{if(confirm(`${a.requestedDueDate}까지 마감을 연장할까요?`))void run(async()=>{await request(`/projects/${encodeURIComponent(project.id)}/attention/extension/approve`,{method:"POST",body:JSON.stringify({key:a.key})});window.dispatchEvent(new CustomEvent("team-plan-changed",{detail:{projectId:project.id}}))},"연장 요청을 승인했어요.")}} className="rounded-lg bg-brand px-3 py-1 text-xs font-bold text-white">요청 날짜로 승인</button>}<button onClick={() => onOpenTask(a.taskId)} className="rounded-lg border border-line px-3 py-1 text-xs font-bold">다른 날짜로 변경</button></>}
-                  {a.kind === "NO_ASSIGNEE" && <button onClick={() => onOpenTask(a.taskId)} className="rounded-lg border border-line px-3 py-1 text-xs font-bold">담당자 정하러 가기</button>}
-                  {a.key && <button onClick={() => void run(() => dismissAttention(project.id, a.key), "확인 처리했어요.")} className="rounded-lg border border-line px-3 py-1 text-xs font-bold">확인했어요</button>}
-                </span>
-              </li>
-            )
-          })}
-        </ul>
-        {message && <p role="status" className="mt-2 text-xs font-bold text-ink">{message}</p>}
-      </div>
-    </section>
-  )
+  if(project.my_role!=="LEADER"||items.length===0)return message?<p role="status" className="attention-message">{message}</p>:null
+  async function run(job:()=>Promise<void>,done:string){if(busy)return;setBusy(true);setMessage("");try{await job();setMessage(done);setReload(v=>v+1)}catch(e){setMessage(errorMessage(e,"처리하지 못했어요."))}finally{setBusy(false)}}
+  const groups=[["ALL","전체"],["HELP_REQUESTED","도움 요청"],["NO_RESPONSE","응답 없음"],["EXTENSION_REQUESTED","연장 요청"],["NO_ASSIGNEE","담당자 없음"]]
+  return <section aria-label="조장 확인 필요" className="attention-shell mx-auto mt-4 max-w-dashboard px-5 md:px-8"><div className="attention-card"><header><h2>확인이 필요한 작업 <b>{items.length}</b></h2>{!collapsed&&<div className="attention-filters">{groups.filter(([kind])=>kind==="ALL"||items.some(a=>a.kind===kind)).map(([kind,label])=><button key={kind} aria-pressed={filter===kind} onClick={()=>setFilter(kind)}>{label} {kind==="ALL"?items.length:items.filter(a=>a.kind===kind).length}</button>)}</div>}<button aria-label={collapsed?"확인이 필요한 작업 펼치기":"확인이 필요한 작업 접기"} aria-expanded={!collapsed} onClick={()=>setCollapsed(v=>!v)}>{collapsed?"▸":"▾"}</button></header>
+  {!collapsed&&<ul className="attention-list">{items.filter(a=>filter==="ALL"||a.kind===filter).map((a,i)=>{const key=a.key||`${a.kind}-${a.taskId}-${i}`,help=a.kind==="HELP_REQUESTED",hours=Math.max(0,Math.floor((Date.now()-Date.parse(a.since))/3600000));if(pending?.key===key)return <li className="attention-undo" key={key} role="status"><span>✓ {pending.text}<small>6초 후 반영돼요.</small></span><button type="button" onClick={undoAction}>되돌리기</button></li>;return <li className="attention-item" key={key}><span className="attention-avatar">{a.userName?.[0]||"?"}</span><div className="attention-content"><div className="attention-title"><button onClick={()=>onOpenTask(a.taskId)}>{a.taskTitle}</button><span className={help?"help":""}>{ATTENTION_LABEL[a.kind]??a.kind}</span></div><p><b>{a.userName||"담당자 없음"}</b>{Number.isFinite(hours)&&` · ${hours<1?"방금":`${hours}시간 전`} ${help?"요청":"확인 필요"}`}{a.requestedDueDate&&` · ${a.requestedDueDate}까지 원함`}</p>{a.note&&<blockquote>“{a.note}”</blockquote>}</div>
+  <div className="attention-actions">{(help||a.kind==="NO_RESPONSE")&&<button className="primary" disabled={busy} onClick={()=>picker===key?setPicker(null):void openPicker(a,key)}>{help?"팀원 추가":"재배정"}</button>}{a.kind==="NO_ASSIGNEE"&&<button disabled={busy} onClick={()=>onOpenTask(a.taskId)}>담당자 정하기</button>}{a.kind==="EXTENSION_REQUESTED"&&<>{a.key&&a.requestedDueDate&&<button disabled={busy} onClick={()=>{if(confirm(`${a.requestedDueDate}까지 마감을 연장할까요?`))void run(async()=>{await request(`/projects/${encodeURIComponent(project.id)}/attention/extension/approve`,{method:"POST",body:JSON.stringify({key:a.key})});window.dispatchEvent(new CustomEvent("team-plan-changed",{detail:{projectId:project.id}}))},"연장 요청을 승인했어요.")}}>요청 날짜로 승인</button>}<button onClick={()=>onOpenTask(a.taskId)}>날짜 변경</button></>}{a.key&&<button disabled={busy} onClick={()=>queueAction(key,`“${a.taskTitle}” 확인 처리했어요.`,()=>dismissAttention(project.id,a.key))}>확인했어요</button>}</div>
+  {picker===key&&<div className="attention-picker"><span>{help?"함께 도와줄 팀원은?":"누구에게 맡길까요?"}</span>{project.people.filter(p=>!assigned.includes(p.id)).map(p=><button disabled={busy} key={p.id} onClick={()=>queueAction(key,help?`“${a.taskTitle}”에 ${p.name}님을 추가했어요.`:`“${a.taskTitle}”을(를) ${p.name}님에게 재배정했어요.`,()=>assign(a,p.id))}><i>{p.name[0]}</i>{p.name}</button>)}{project.people.every(p=>assigned.includes(p.id))&&<span>추가할 수 있는 팀원이 없어요.</span>}<button disabled={busy} onClick={()=>setPicker(null)}>취소</button></div>}</li>})}{!items.some(a=>filter==="ALL"||a.kind===filter)&&<li className="attention-empty">이 종류는 확인할 작업이 없어요.</li>}</ul>}{message&&<p role="status" className="attention-message">{message}</p>}</div></section>
 }
 
 const ACTIVITY_TEXT: Record<string, (a: ActivityItem) => string> = {
   TASK_CREATED: a => `작업 "${a.taskTitle}"을(를) 추가했어요`,
   STATUS_CHANGED: a => `"${a.taskTitle}" 상태가 ${STATUS_LABEL[String(a.detail.to)] || String(a.detail.to)}(으)로 바뀌었어요`,
-  TASK_EDITED: a => `"${a.taskTitle}"의 ${FIELD_LABEL[String(a.detail.field)] || "정보"}을(를) 바꿨어요`,
+  TASK_EDITED: a => criteriaCheckAction(a) ?? `"${a.taskTitle}"의 ${FIELD_LABEL[String(a.detail.field)] || "정보"}을(를) 바꿨어요`,
   TASK_DELETED: a => `작업 "${a.taskTitle}"을(를) 지웠어요`,
   COMMENT_ADDED: a => `"${a.taskTitle}"에 댓글: ${String(a.detail.preview ?? "")}`,
   FILE_UPLOADED: a => `"${a.taskTitle}"에 파일 ${String(a.detail.name ?? "")}을(를) 올렸어요`,
@@ -884,7 +879,7 @@ function ActivitySection({ projectId, onOpenTask }: { projectId: string; onOpenT
               {a.taskId && !a.taskDeleted && a.type !== "TASK_DELETED"
                 ? <button onClick={() => onOpenTask(a.taskId as number)} className="text-left text-muted hover:text-brand hover:underline">{(ACTIVITY_TEXT[a.type] ?? (() => activityLabels[a.type] ?? "작업 활동"))(a)}</button>
                 : <span className="text-muted">{(ACTIVITY_TEXT[a.type] ?? (() => activityLabels[a.type] ?? "작업 활동"))(a)}</span>}
-              <ActivityDetail item={a} projectId={projectId}/>
+              {!criteriaCheckAction(a)&&<ActivityDetail item={a} projectId={projectId}/>}
             </div>
             <time className="shrink-0 text-xs text-muted">{new Date(a.at).toLocaleString("ko-KR", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time>
           </li>

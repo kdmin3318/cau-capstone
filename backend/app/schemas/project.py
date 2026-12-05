@@ -147,7 +147,8 @@ class ActivityOut(BaseModel):
     task: TaskBrief | None
     detail: dict = Field(
         description="STATUS_CHANGED: {from,to,reason} · "
-        "TASK_EDITED: {field, key, from, to} (ASSIGNEES면 from_people·to_people 이름까지, DUE_AT은 한국 날짜) · "
+        "TASK_EDITED: {field, key, from, to} (ASSIGNEES면 from_people·to_people 이름까지, DUE_AT은 한국 날짜. "
+        "key가 criteria_check면 완료 조건 직접 체크: from/to = {index, criterion, checked, source}) · "
         "BODY_EDITED: {revision_id, version, summary} → 본문 버전 보기 · "
         "COMMENT_ADDED: {comment_id, preview, deleted} · COMMENT_EDITED: {comment_id, preview} · COMMENT_DELETED: {comment_id} · "
         "FILE_UPLOADED: {name, file_id} · FILE_DELETED: {name} · LINK_ADDED: {url, title} · LINK_DELETED: {url}"

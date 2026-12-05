@@ -38,7 +38,7 @@ from app.services.llm_client import LlmClient, LlmError, get_client
 
 logger = logging.getLogger("app.ai_check")
 
-PROMPT_VERSION = "v1.2"  # v1.1: 첨부 파일 내용 / v1.2: 못 읽은 파일·길어서 잘린 부분 표시
+PROMPT_VERSION = "v1.2.1"  # v1.2.1 (12/3): 프롬프트는 그대로, 인용 확인이 "1분+4분=5분" 같은 계산식도 받음 · v1.1: 첨부 파일 내용 / v1.2: 못 읽은 파일·길어서 잘린 부분 표시
 MAX_INPUT_CHARS = 30_000
 QUOTE_MAX = 300
 # 완료하기 직후 그 요청 안에서 먼저 확인하므로, 1분 판정은 이보다 오래된 것만 다시 시도
@@ -137,7 +137,7 @@ def quote_in_text(quote: str | None, text: str) -> bool:
     inner = _norm(q2[1:-1]) if q2[:1] in "([" and q2[-1:] in ")]" else ""
     if len(inner) >= 4 and inner in t2:
         return True
-    return _pieces_in_text(quote or "", t2)
+    return _pieces_in_text(quote or "", t2) or _sum_in_text(q2, t2)
 
 
 _PIECE_SPLIT = re.compile(r"\n+|…|\.{3,}")
@@ -152,6 +152,30 @@ def _pieces_in_text(quote: str, t2: str) -> bool:
     if len(parts) < 2 or max(len(p) for p in parts) < 6:
         return False
     return all(p in t2 for p in parts)
+
+
+_NUM = r"\d+(?:\.\d+)?"
+_UNIT = r"(?:분|초|시간|원|만 ?원|개|장|명|쪽|페이지|곳|일|%)?"
+_TERM = re.compile(rf"({_NUM})\s*({_UNIT})")
+_SUM = re.compile(rf"^\s*{_NUM}\s*{_UNIT}(?:\s*\+\s*{_NUM}\s*{_UNIT})+\s*=\s*{_NUM}\s*{_UNIT}\s*$")
+
+
+def _sum_in_text(quote: str, t2: str) -> bool:
+    """AI가 원문 숫자를 더한 계산식을 인용으로 낸 경우 (12/3 동민 S55: 목차 (1분)(1분)(4분)… → "1분+1분+4분+1분+2분+1분 = 10분").
+    계산식은 원문에 없는 글이라 그대로는 못 찾으니, 셈이 맞고 더한 숫자(단위 포함)가 원문에 그만큼 다 있으면 인정."""
+    if not _SUM.match(quote):
+        return False
+    left, right = quote.rsplit("=", 1)
+    terms = [(_m[1], _m[2].replace(" ", "")) for _m in (_TERM.match(x.strip()) for x in left.split("+")) if _m]
+    total = _TERM.match(right.strip())
+    if len(terms) < 2 or not total or abs(sum(float(n) for n, _ in terms) - float(total[1])) > 1e-9:
+        return False
+    for (num, unit) in set(terms):
+        need = sum(1 for t in terms if t == (num, unit))
+        unit_re = r"\s*" + re.escape(unit) if unit else r"(?![\d.])"
+        if len(re.findall(rf"(?<![\d.]){re.escape(num)}{unit_re}", t2)) < need:
+            return False
+    return True
 
 
 def _files(db: Session, task_id: int, ids: list[int] | None = None) -> list[Attachment]:
@@ -400,9 +424,15 @@ def apply_judgment(db: Session, task: Task, ev: LlmEvaluation, now: datetime) ->
     if latest != ev.submission_id or task.status != SUBMITTED:
         return False
     reason = "LLM_RECHECKED" if ev.attempt_count > 1 else "LLM_JUDGED"
-    if ev.result == "ALL_MET":
+    # 사람이 직접 고친 체크가 있으면 그게 이김 (12/4 완료 조건 체크). 없으면 예전과 같음: 모두 충족 → 완료, 미충족 → 보완 필요/일부 미충족
+    from app.services import criteria_checks
+
+    v = criteria_checks.verdict(criteria_checks.states(db, task, ev, use_latest=False))
+    if criteria_checks.overrides_ai(db, task, ev):
+        reason = "MANUAL_CORRECTION"  # AI와 다르게 사람이 직접 체크한 게 결과를 바꿈 → 활동 기록에서 조장이 봄
+    if v == "ALL_CHECKED":
         task_state.set_status(db, task, COMPLETED, reason, changed_by=None, submission_id=ev.submission_id)
-    elif ev.result == "PARTIAL":
+    elif v == "HAS_FAILED":
         to = NEEDS_REVISION if now < task.due_at else SUBMITTED_PARTIAL
         task_state.set_status(db, task, to, reason, changed_by=None, submission_id=ev.submission_id)
     else:

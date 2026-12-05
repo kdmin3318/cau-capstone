@@ -109,7 +109,7 @@ def test_generate_both_formats_and_download(client, project, people, work, ai, _
     report, ppt = out["latest"]
     assert report["skipped"] == [{"kind": "TASK", "id": b["id"], "title": "설문 결과 정리", "reason": "NO_CONSENT"}]
     assert report["content"]["sections"][0]["sources"] == ["S1"] and report["sources"][0]["title"] == "경쟁 서비스 조사"
-    assert ppt["content"]["slides"][0]["note"]
+    assert "note" not in ppt["content"]["slides"][0]  # 12/4 대본 뺌 (인준)
 
     doc = client.get(f"/api{report['download_path']}", headers=lead.headers)
     assert doc.status_code == 200 and doc.headers["content-type"].endswith("wordprocessingml.document")
@@ -300,3 +300,23 @@ def test_stuck_running_counts_as_failed(client, project, people, work, ai, db, m
     st = client.get(f"{_base(project)}/{t['id']}/ai-deliverable", headers=s.headers).json()
     assert st["running"] == [] and st["failed"][0]["format"] == "PPT"
     assert client.post(f"{_base(project)}/{t['id']}/ai-deliverable", json={}, headers=s.headers).status_code == 200
+
+
+def test_shape_fixes_paragraphs_and_long_summary():
+    """12/2 평가: 줄바꿈 하나로 나눈 문단, 4~5문장 요약."""
+    from app.services.ai_deliverable import _shape
+
+    data = {"title": "t", "summary": "하나예요. 둘이에요. 셋이에요. 넷이에요.",
+            "sections": [{"heading": "h", "body": "첫 문단이에요.\n둘째 문단이에요.\n\n\n셋째예요.", "sources": []}]}
+    out = _shape("REPORT", data, set(), [])
+    assert out["summary"] == "하나예요. 둘이에요. 셋이에요."
+    assert out["sections"][0]["body"] == "첫 문단이에요.\n\n둘째 문단이에요.\n\n셋째예요."
+
+
+def test_shape_reads_paragraph_list():
+    """v3: 절 본문을 문단 목록으로 받아 빈 줄로 이어 붙임."""
+    from app.services.ai_deliverable import _shape
+
+    data = {"title": "t", "summary": "요약이에요.",
+            "sections": [{"heading": "h", "paragraphs": ["첫 문단이에요.", " ", "둘째 문단이에요."], "sources": []}]}
+    assert _shape("REPORT", data, set(), [])["sections"][0]["body"] == "첫 문단이에요.\n\n둘째 문단이에요."
