@@ -1,3 +1,4 @@
+import {criteriaCheckAction} from "./criteriaActivity"
 import ActivityTimeline, {activityDay} from "./ActivityTimeline"
 import { useEffect, useState } from "react"
 import { request, unwrap, listActivity, type ActivityItem } from "./api"
@@ -15,7 +16,8 @@ export default function ActivityDetail({item,projectId}:{item:ActivityItem;proje
  const d=item.detail;const [version,setVersion]=useState<{content:string;previous:string|null}|null>(null);const [loading,setLoading]=useState(false);const [error,setError]=useState("")
  async function openVersion(){setLoading(true);setError("");try{setVersion(unwrap(await request(`/projects/${encodeURIComponent(projectId)}/tasks/${item.taskId}/page/revisions/${d.revision_id}`)) as {content:string;previous:string|null})}catch(e){setError(e instanceof Error?e.message:"버전을 불러오지 못했어요.")}finally{setLoading(false)}}
  let content=null
- if(item.type==="TASK_EDITED"){
+ if(criteriaCheckAction(item))content=<p>{criteriaCheckAction(item)}</p>
+ else if(item.type==="TASK_EDITED"){
  const key=String(d.key??"");const from=key==="assignees"?peopleText(d.from_people,d.from):valueText(d.from);const to=key==="assignees"?peopleText(d.to_people,d.to):valueText(d.to)
  content=<p><strong>{fields[key]??String(d.field??"작업 정보")}</strong>{"from" in d || "to" in d ? <><br/><span>{from}</span> → <span>{to}</span></>:null}</p>
  }else if(item.type==="STATUS_CHANGED")content=<p>{states[String(d.from)]??valueText(d.from)} → {states[String(d.to)]??valueText(d.to)}</p>

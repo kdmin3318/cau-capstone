@@ -1,3 +1,4 @@
+import {criteriaCheckAction} from "./criteriaActivity"
 import {request} from "./api"
 import ActivityDetail, { activityLabels } from "./ActivityDetail"
 import AssistantChat from "./AssistantChat"
@@ -837,7 +838,7 @@ function AttentionBanner({ project, onOpenTask }: { project: Project; onOpenTask
 const ACTIVITY_TEXT: Record<string, (a: ActivityItem) => string> = {
   TASK_CREATED: a => `작업 "${a.taskTitle}"을(를) 추가했어요`,
   STATUS_CHANGED: a => `"${a.taskTitle}" 상태가 ${STATUS_LABEL[String(a.detail.to)] || String(a.detail.to)}(으)로 바뀌었어요`,
-  TASK_EDITED: a => `"${a.taskTitle}"의 ${FIELD_LABEL[String(a.detail.field)] || "정보"}을(를) 바꿨어요`,
+  TASK_EDITED: a => criteriaCheckAction(a) ?? `"${a.taskTitle}"의 ${FIELD_LABEL[String(a.detail.field)] || "정보"}을(를) 바꿨어요`,
   TASK_DELETED: a => `작업 "${a.taskTitle}"을(를) 지웠어요`,
   COMMENT_ADDED: a => `"${a.taskTitle}"에 댓글: ${String(a.detail.preview ?? "")}`,
   FILE_UPLOADED: a => `"${a.taskTitle}"에 파일 ${String(a.detail.name ?? "")}을(를) 올렸어요`,
@@ -878,7 +879,7 @@ function ActivitySection({ projectId, onOpenTask }: { projectId: string; onOpenT
               {a.taskId && !a.taskDeleted && a.type !== "TASK_DELETED"
                 ? <button onClick={() => onOpenTask(a.taskId as number)} className="text-left text-muted hover:text-brand hover:underline">{(ACTIVITY_TEXT[a.type] ?? (() => activityLabels[a.type] ?? "작업 활동"))(a)}</button>
                 : <span className="text-muted">{(ACTIVITY_TEXT[a.type] ?? (() => activityLabels[a.type] ?? "작업 활동"))(a)}</span>}
-              <ActivityDetail item={a} projectId={projectId}/>
+              {!criteriaCheckAction(a)&&<ActivityDetail item={a} projectId={projectId}/>}
             </div>
             <time className="shrink-0 text-xs text-muted">{new Date(a.at).toLocaleString("ko-KR", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time>
           </li>

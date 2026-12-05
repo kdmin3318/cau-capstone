@@ -5,7 +5,7 @@ import {ApiError,request,unwrap,downloadFile} from "./api"
 import type {Task} from "./TeamPlan"
 import {navigate} from "./router"
 type Source={key?:string;kind:string;id:number|string;title:string;confirmed?:boolean;reason?:string;sent_chars?:number;total_chars?:number}
-type Result={id:number;format:string;version:number;download_path:string;sources:Source[];skipped:Source[];content:{title:string;summary?:string;sections?:{heading:string;body:string;sources:string[]}[];slides?:{title:string;bullets:string[];note:string;sources:string[]}[]}}
+type Result={id:number;format:string;version:number;download_path:string;sources:Source[];skipped:Source[];content:{title:string;summary?:string;sections?:{heading:string;body:string;sources:string[]}[];slides?:{title:string;bullets:string[];note?:string;sources:string[]}[]}}
 type State={running?:{format:string;version:number;started_at:string;expected_seconds:number}[];failed?:{format:string;version:number;message:string}[];status:string;attempts:number;assignment:{formats:string[];sources:Source[]};latest:Result[]}
 export default function AiDeliverableResult({task,projectId,projectName,onBack}:{task:Task;projectId:string;projectName:string;onBack:()=>void}){
  const path=`/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(task.id)}/ai-deliverable`
