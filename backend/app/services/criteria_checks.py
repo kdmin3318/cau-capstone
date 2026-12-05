@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
-from app.models import LlmEvaluation, Submission, Task
+from app.models import LlmEvaluation, Submission, Task, TaskEditLog
 from app.models.codes import COMPLETED, SUBMITTED, SUBMITTED_PARTIAL
 from app.services import ai_check, task_state
 
@@ -108,7 +108,19 @@ def set_check(db: Session, task: Task, *, index: int, criterion: str, checked: b
         raise AppError(404, "CRITERION_NOT_FOUND", "그 완료 조건이 없어요.")
     if criteria[index] != criterion:
         raise AppError(409, "CRITERIA_CHANGED", "그사이 완료 조건이 바뀌었어요. 새로고침해 주세요.")
+    before = states(db, task)[index]
     checks = dict(task.criteria_checks or {})
     checks[str(index)] = {"text": criterion, "checked": checked, "by": user_id, "at": now.isoformat()}
     task.criteria_checks = checks
+    if before["checked"] != checked:  # 활동 기록에 남김 → 조장도 '누가 직접 체크했는지' 봄 (12/4 동민: 잠수 방지)
+        keep = ("index", "criterion", "checked", "source")
+        db.add(TaskEditLog(task_id=task.id, field="CRITERIA_CHECK", old_value={k: before[k] for k in keep},
+                           new_value={"index": index, "criterion": criterion, "checked": checked, "source": "MANUAL"},
+                           edited_by=user_id))
     apply_to_status(db, task, changed_by=user_id)
+
+
+def overrides_ai(db: Session, task: Task, ev: LlmEvaluation | None) -> bool:
+    """사람이 직접 고친 체크가 AI 판정과 다른지 (그럼 판정 뒤 상태 이유를 '사람이 고침'으로)."""
+    ai = ai_verdicts(db, task, ev)
+    return any((ai.get(i) == "MET") != v for i, v in manual_of(task).items())

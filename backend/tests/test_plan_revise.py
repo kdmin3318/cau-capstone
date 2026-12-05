@@ -312,3 +312,17 @@ def test_memory_sweep_sees_advice(client, project, people, db, monkeypatch):
     monkeypatch.setattr(memory, "get_client", lambda: mem)
     client.post(_p(project, "/plan/prepare"), headers=lead.headers)
     assert "AI 팀원 조언: 발표 앞부분에 넣어 보세요." in mem.prompts[0]
+
+
+def test_note_says_what_was_dropped():
+    """12/4 동민: 서버가 끝난 작업 제안을 버려도 노트는 "두 가지 고쳤어요" 그대로였음."""
+    from types import SimpleNamespace
+
+    tasks = [SimpleNamespace(id=1, status="COMPLETED"), SimpleNamespace(id=2, status="IN_PROGRESS")]
+    data = {"changes": [{"op": "update", "target": "task", "id": 1}, {"op": "update", "target": "task", "id": 2},
+                        {"op": "update", "target": "task", "id": 99}]}
+    kept = [{"id": 2}]
+    note = plan_revise.dropped_note(data, kept, tasks)
+    assert note.startswith("제안 3개 중 1개는 이미 끝난 작업이라, 1개는 계획에 맞지 않아 뺐어요.")
+    assert "새 작업으로" in note
+    assert plan_revise.dropped_note({"changes": [{"op": "add"}]}, [{"id": None}], tasks) == ""

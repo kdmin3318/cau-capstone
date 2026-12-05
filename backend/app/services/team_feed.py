@@ -60,7 +60,9 @@ ACTIVITY_TYPES = (
 
 # 작업 수정 기록의 칸 이름 → 화면용 (11/17 인준: 담당자·시작일·마감일·제목·완료 조건의 전/후)
 EDIT_FIELD_KEYS = {"TITLE": "title", "DESCRIPTION": "description", "ASSIGNEES": "assignees", "START_DATE": "start_date",
-                   "DUE_AT": "due_date", "DELIVERABLE_TYPE": "deliverable_type", "COMPLETION_CRITERIA": "completion_criteria"}
+                   "DUE_AT": "due_date", "DELIVERABLE_TYPE": "deliverable_type", "COMPLETION_CRITERIA": "completion_criteria",
+                   # 완료 조건 직접 체크 (12/4): from/to = {index, criterion, checked, source}. source는 그때 체크를 정한 쪽(AI/MANUAL/null)
+                   "CRITERIA_CHECK": "criteria_check"}
 
 
 def _preview(text: str | None) -> str:

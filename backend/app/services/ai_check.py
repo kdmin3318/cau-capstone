@@ -428,6 +428,8 @@ def apply_judgment(db: Session, task: Task, ev: LlmEvaluation, now: datetime) ->
     from app.services import criteria_checks
 
     v = criteria_checks.verdict(criteria_checks.states(db, task, ev, use_latest=False))
+    if criteria_checks.overrides_ai(db, task, ev):
+        reason = "MANUAL_CORRECTION"  # AI와 다르게 사람이 직접 체크한 게 결과를 바꿈 → 활동 기록에서 조장이 봄
     if v == "ALL_CHECKED":
         task_state.set_status(db, task, COMPLETED, reason, changed_by=None, submission_id=ev.submission_id)
     elif v == "HAS_FAILED":

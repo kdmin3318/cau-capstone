@@ -39,7 +39,7 @@ from app.services.plan_ai import (
 )
 from app.services.projects import ProjectContext
 
-PROMPT_VERSION = "v5"  # v5: 2-1에 기억만 있는 경우 예시 (12/4 R05: 끝난 작업을 고치려다 서버가 버림) · v4: 끝난 작업에 더 할 일이 정해지면 새 작업으로 추가 (12/3 동민: 그냥 무시함) · v3: 조언도 근거(확정됐을 때), 행사 전에 끝낼 작업, 이름 함부로 안 바꾸기 (11/23 동민) · v2: 버튼만 눌러도 기억·최근 대화와 계획을 비교, 근거(evidence), 완료 조건 규칙 하나로 (11/21 동민)
+PROMPT_VERSION = "v6"  # v6: 조건 추가 때 기존 조건을 안 지움 (12/4 동민: 2~3개에 맞추려 지움) · v5: v5: 2-1에 기억만 있는 경우 예시 (12/4 R05: 끝난 작업을 고치려다 서버가 버림) · v4: 끝난 작업에 더 할 일이 정해지면 새 작업으로 추가 (12/3 동민: 그냥 무시함) · v3: 조언도 근거(확정됐을 때), 행사 전에 끝낼 작업, 이름 함부로 안 바꾸기 (11/23 동민) · v2: 버튼만 눌러도 기억·최근 대화와 계획을 비교, 근거(evidence), 완료 조건 규칙 하나로 (11/21 동민)
 MAX_CHANGES = 12
 MAX_TASKS_IN_PROMPT = 60
 RECENT_CHATS = 10  # 최근 대화 (팀 전체, 7일)
@@ -61,8 +61,9 @@ SYSTEM_PROMPT = """너는 대학생 팀 프로젝트의 'AI 팀원'이다. 팀�
 - op: add(새로 만들기) · update(바꾸기) · delete(지우기). target: task(작업) · phase(큰 단계)
 - update·delete는 id에 <plan>의 번호 숫자를 넣는다 ([T12]면 12, [P3]이면 3). add는 id 0.
 - 바꾸는 칸만 채우고 나머지는 빈 문자열·빈 배열로 둔다:
-  title, description(한 문장), start_date, due_date(작업 마감 또는 단계 끝나는 날), criteria(새 작업이거나 조건을 바꿀 때 2~3개),
-  phase(새 작업이 들어갈 단계 이름)
+  title, description(한 문장), start_date, due_date(작업 마감 또는 단계 끝나는 날), criteria, phase(새 작업이 들어갈 단계 이름)
+- criteria: 새 작업은 2~3개. 있는 작업의 조건을 바꿀 때는 바뀐 뒤의 전체 목록을 쓰되, 지우라는 말이 없는 기존 조건은
+  하나도 빼지 않는다 (조건을 하나 추가하라고 하면 기존 조건 + 새 조건, 개수가 3개를 넘어도 된다).
 - reason: 왜 바꾸는지 한 문장 ("~해요" 말투)
 - evidence: 근거가 어디 있는지 짧게. 기억이면 "기억: 일정 '12/9 리허설'", 대화면 "대화 11/21", 요청이면 "요청"
 
@@ -193,6 +194,31 @@ def interpret(data: dict, *, today: date, phases: list[ProjectPhase], tasks: lis
     return out
 
 
+def dropped_note(data: dict, changes: list[dict], tasks: list[Task]) -> str:
+    """AI가 낸 변경 중 서버가 버린 게 있으면 노트 뒤에 붙일 말 (12/4 동민: 버려도 노트는 "두 가지 고쳤어요" 그대로).
+    끝난 작업을 고치려던 건 따로 셈."""
+    raw = [c for c in (data.get("changes") or []) if isinstance(c, dict)][:MAX_CHANGES]
+    gone = len(raw) - len(changes)
+    if gone <= 0:
+        return ""
+    status = {t.id: t.status for t in tasks}
+
+    def _done(c: dict) -> bool:
+        try:
+            return c.get("target") == "task" and c.get("op") in ("update", "delete") and status.get(int(c.get("id") or 0)) in DONE
+        except (TypeError, ValueError):
+            return False
+
+    done = min(sum(_done(c) for c in raw), gone)
+    parts = []
+    if done:
+        parts.append(f"{done}개는 이미 끝난 작업이라")
+    if gone - done:
+        parts.append(f"{gone - done}개는 계획에 맞지 않아")
+    tail = " 끝난 작업에 더 할 일이 있으면 새 작업으로 추가해 달라고 해 주세요." if done else ""
+    return f"제안 {len(raw)}개 중 {', '.join(parts)} 뺐어요.{tail}"
+
+
 def _restore_changes(changes: list[dict], names) -> list[dict]:
     for c in changes:
         for k in ("title", "description"):
@@ -292,6 +318,9 @@ def propose(db: Session, ctx: ProjectContext, user: User, *, request: str | None
         data = reply.data if isinstance(reply.data, dict) else {}
         changes = _restore_changes(interpret(data, today=today, phases=phases, tasks=tasks), names)
         note = _restore(_clean(data.get("note"), 300), names)
+        extra = dropped_note(data, changes, tasks)
+        if extra:  # 다 버렸으면 AI 노트("두 가지 고쳤어요")는 틀린 말이라 버린 이유만
+            note = extra if not changes else f"{note} ({extra})".strip()
         log.answer = {"changes": changes, "note": note}
         log.model = reply.model
     except LlmError as e:
