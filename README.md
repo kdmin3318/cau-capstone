@@ -1,8 +1,29 @@
 # cau-capstone
 
-팀 프로젝트 진행 공유 협업 도구 · 캡스톤디자인(1) 팀 리트리버
+팀 프로젝트 진행 공유 협업 도구 · 캡스톤디자인(1) 팀온(Team-On)
 
 **서비스: https://cau-capstone.vercel.app** (main 브랜치가 배포됨) · 서버 주소·운영 방법은 [docs/deploy.md](docs/deploy.md)
+
+## 팀원 및 역할
+
+중앙대학교 소프트웨어학부 캡스톤디자인(1) · 2026년 2학기 · 팀온(Team-On)
+
+| 이름 | 담당 | 맡은 일 |
+|---|---|---|
+| 김동민 (팀원 A, 조장) | 기획·배포 | PRD·API 명세 등 문서, 배포 서버(EC2)·Vercel 운영 |
+| 김인준 (팀원 B) | 프론트엔드 | 웹 화면 (React + Vite) |
+| 문준호 (팀원 C) | 백엔드·DB·AI | DB 설계와 구현, AI 파이프라인 설계와 구현 |
+
+### 문준호 — DB 설계 및 AI 파이프라인
+
+**DB 설계 (PostgreSQL + Alembic)**
+- 회원, 프로젝트·작업, 댓글, 첨부파일, 알림, 팀 기록, AI 호출 기록 등 서비스 전체 테이블 설계
+- `backend/app/models/`, 마이그레이션 `backend/alembic/versions/`
+
+**AI 파이프라인 (FastAPI 백엔드)**
+- 작업 쪼개기, 첫 계획 만들기, 계획 수정, 완료 조건 확인, 마감 판정, 팀 기억, 자료 검색, 채팅 답변, 결과물 초안
+- 서비스 코드 `backend/app/services/` (`plan_ai.py`, `plan_revise.py`, `criteria_ai.py`, `judgment.py`, `memory.py`, `retrieval.py`, `assistant.py`, `ai_deliverable.py`, `llm_client.py` 등)
+- 기능별 평가 세트와 성적표로 프롬프트 버전 관리: `backend/evals/`
 
 ## 폴더 구조
 
