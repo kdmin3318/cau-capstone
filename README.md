@@ -2,7 +2,9 @@
 
 팀 프로젝트 진행 공유 협업 도구 · 캡스톤디자인(1) 팀 리트리버
 
-**서비스: https://cau-capstone.vercel.app** (main 브랜치가 배포됨) · 서버 주소·운영 방법은 [docs/deploy.md](docs/deploy.md)
+**시연 데모: https://teamon-demo.vercel.app** (서버 없이 샘플 데이터로 도는 최종 발표 시연. → 키나 스페이스바로 장면을 넘겨요. 노트북·PC에서 보세요)
+
+> 프로젝트가 끝나서 실제 서비스(`cau-capstone.vercel.app`)와 배포 서버(AWS EC2)는 2026-12-31에 닫았어요. 코드는 그대로 남아 있고, 아래 방법으로 내 컴퓨터에서 켤 수 있어요. 예전 배포 방법은 [docs/deploy.md](docs/deploy.md)에 기록으로 남겨 뒀어요.
 
 ## 폴더 구조
 
@@ -76,7 +78,6 @@ pnpm dev                                       # http://localhost:5173
 ```
 
 - 백엔드 없이 화면만 보려면 http://localhost:5173/?demo=1 (샘플 데이터)
-- 백엔드를 안 켜고 배포 서버에 붙이려면 `frontend/.env.local`의 주소를 배포 서버 주소([docs/deploy.md](docs/deploy.md))로 바꾸고 `pnpm dev`를 다시 켜세요. 이때 만든 데이터는 **실제 서비스 DB에 저장**돼요.
 - 누가 새 마이그레이션 파일을 올렸으면 `git pull` 뒤에 `alembic upgrade head`를 한 번 더 실행하세요.
 
 ### 끄기
@@ -95,7 +96,6 @@ pnpm dev                                       # http://localhost:5173
 | 서버가 안 뜨고 `APP_ENV` 에러 | `.env`에 `APP_ENV=local`이 있는지 확인하세요 |
 | `frontend/`에 `package-lock.json`이 생김 | `npm install`을 실행해서 생긴 거예요. 지우고 `pnpm install`을 쓰세요. 프론트 패키지 기준은 `pnpm-lock.yaml`이에요 (Vercel도 pnpm으로 빌드) |
 | `pnpm`을 찾을 수 없음 | `npm install -g pnpm`으로 설치한 뒤 터미널을 새로 여세요 |
-| 배포된 화면에서 "서버에 연결할 수 없어요" | 서버 상태 주소([docs/deploy.md](docs/deploy.md))가 열리는지 확인하고, 안 열리면 팀원 A에게 알려 주세요 |
 
 백엔드 테스트·메일·AI 설정 등 자세한 내용은 [backend/README.md](backend/README.md)를 보세요.
 

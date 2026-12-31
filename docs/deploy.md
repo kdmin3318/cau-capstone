@@ -1,5 +1,7 @@
 # 배포 (AWS EC2 + Docker)
 
+> **2026-12-31 종료:** 프로젝트가 끝나서 EC2 서버·탄력적 IP·Vercel 프로젝트를 모두 지웠고, GitHub의 Deploy 워크플로도 꺼 뒀어요. 아래 주소는 더 이상 열리지 않아요. 같은 구성으로 다시 띄울 때 참고하도록 기록으로 남겨 둬요. 시연은 https://teamon-demo.vercel.app 에서 볼 수 있어요.
+
 백엔드·DB·HTTPS를 EC2 한 대에서 Docker로 띄우고, 프론트는 Vercel에 올립니다.
 
 ```
